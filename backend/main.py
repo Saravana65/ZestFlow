@@ -4,50 +4,30 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from typing import Any, Optional
 
-from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
 
-from sim.state_machine import SimulationEngine
-
-DEFAULT_CAMPUS_ROUTE: list[list[float]] = [
-    [17.5165, 78.6272],
-    [17.5181, 78.6288],
-    [17.5198, 78.6305],
-    [17.5214, 78.6321],
-    [17.5230, 78.6338],
-]
-
-
-class CreateOrderRequest(BaseModel):
-    restaurant_name: str = "Campus Tandoor Hub"
-    customer_name: str = "Hostel Block A"
-    items: list[str] = Field(default_factory=lambda: ["Paneer Roll", "Masala Chai"])
-    kpt_mins: float = Field(default=6.0, ge=0.0)
-    freshness_limit_mins: float = Field(default=25.0, ge=1.0)
-    target_delivery_mins: Optional[float] = Field(default=None, ge=0.0)
-    buffer_mins: float = Field(default=2.0, ge=0.0)
-    route_coords: Optional[list[list[float]]] = None
-
-
-class TrafficChaosRequest(BaseModel):
-    multiplier: float = Field(default=3.5, ge=1.0)
-    segment_idx: Optional[int] = Field(default=None, ge=0)
-    rider_id: Optional[str] = None
-
-
-class KitchenDelayRequest(BaseModel):
-    extra_mins: float = Field(default=5.0, ge=0.5)
-    order_id: Optional[str] = None
-
-
-class SpawnPoolOrderRequest(BaseModel):
-    restaurant_name: str = "Zest Campus Kitchen"
-    customer_name: str = "Academic Block C"
-    items: list[str] = Field(default_factory=lambda: ["Veg Biryani", "Raita"])
-    kpt_mins: float = Field(default=5.0, ge=0.0)
-    freshness_limit_mins: float = Field(default=25.0, ge=20.0)
-    route_coords: Optional[list[list[float]]] = None
+from config import settings
+from models.requests import (
+    CreateOrderRequest,
+    KitchenDelayRequest,
+    SpawnPoolOrderRequest,
+    TrafficChaosRequest,
+)
+from models.responses import (
+    ChaosSuccessResponse,
+    CreateOrderResponse,
+    HealthResponse,
+    SimulationControlResponse,
+    SimulationSnapshot,
+    SpawnPoolOrderResponse,
+)
+from sim.state_machine import (
+    ConflictError,
+    NotFoundError,
+    SimulationEngine,
+    ValidationDomainError,
+)
 
 
 class ConnectionManager:
@@ -75,119 +55,185 @@ class ConnectionManager:
             self.disconnect(conn)
 
 
-engine = SimulationEngine(time_scale=10.0)
+engine = SimulationEngine(
+    time_scale=settings.sim_time_scale,
+    demo_mode=settings.sim_demo_mode,
+    timezone=settings.timezone,
+)
 manager = ConnectionManager()
+_simulation_task: Optional[asyncio.Task[None]] = None
 
 
 async def simulation_loop() -> None:
-    """Advance the simulation every 1.0 real second and broadcast snapshots."""
+    """Single background loop advancing simulation every tick interval when running."""
     while True:
-        await asyncio.sleep(1.0)
-        await engine.step(real_dt_seconds=1.0)
-        await manager.broadcast(engine.get_snapshot())
+        await asyncio.sleep(settings.sim_tick_interval_seconds)
+        if engine.running:
+            await engine.step(real_dt_seconds=settings.sim_tick_interval_seconds)
+            await manager.broadcast(engine.get_snapshot())
+
+
+def _ensure_single_simulation_task() -> asyncio.Task[None]:
+    global _simulation_task
+    if _simulation_task is None or _simulation_task.done():
+        _simulation_task = asyncio.create_task(simulation_loop())
+    return _simulation_task
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    task = asyncio.create_task(simulation_loop())
+    task = _ensure_single_simulation_task()
     try:
         yield
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        if not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 app = FastAPI(
     title="ZestFlow Simulation API",
-    version="0.1.0",
-    description="Event-driven campus food delivery & logistics simulator.",
+    version="1.0.0",
+    description="Phase 1 standardized FastAPI + WebSocket campus delivery simulation backend.",
     lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "*"],
+    allow_origins=settings.frontend_origins,
     allow_credentials=False,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
 
-@app.get("/health")
+@app.get("/health", response_model=HealthResponse)
 async def health() -> dict[str, Any]:
     snapshot = engine.get_snapshot()
     return {
         "status": "ok",
+        "running": engine.running,
+        "demo_mode": engine.demo_mode,
         "sim_time": snapshot["sim_time"],
         "active_algorithm": snapshot["active_algorithm"],
-        "active_orders": len(snapshot["orders"]),
+        "active_orders": sum(
+            1 for order in snapshot["orders"] if order["state"] != "DELIVERED"
+        ),
         "riders": len(snapshot["riders"]),
     }
 
 
-@app.post("/orders/create")
+@app.get("/simulation/state", response_model=SimulationSnapshot)
+async def get_simulation_state() -> dict[str, Any]:
+    return engine.get_snapshot()
+
+
+@app.post("/simulation/start", response_model=SimulationControlResponse)
+async def start_simulation() -> dict[str, Any]:
+    _ensure_single_simulation_task()
+    return await engine.start()
+
+
+@app.post("/simulation/pause", response_model=SimulationControlResponse)
+async def pause_simulation() -> dict[str, Any]:
+    return await engine.pause()
+
+
+@app.post("/simulation/reset", response_model=SimulationControlResponse)
+async def reset_simulation() -> dict[str, Any]:
+    _ensure_single_simulation_task()
+    result = await engine.reset()
+    await manager.broadcast(engine.get_snapshot())
+    return result
+
+
+@app.post(
+    "/orders/create",
+    response_model=CreateOrderResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_order(payload: CreateOrderRequest) -> dict[str, Any]:
-    route = (
-        payload.route_coords
-        if payload.route_coords and len(payload.route_coords) >= 2
-        else DEFAULT_CAMPUS_ROUTE
-    )
-    order = await engine.create_order(
-        restaurant_name=payload.restaurant_name,
-        customer_name=payload.customer_name,
-        items=payload.items,
-        route_coords=route,
-        kpt_mins=payload.kpt_mins,
-        freshness_limit_mins=payload.freshness_limit_mins,
-        target_delivery_mins=payload.target_delivery_mins,
-        buffer_mins=payload.buffer_mins,
-    )
-    return {"order": order, "active_algorithm": engine.active_algorithm}
+    try:
+        order = await engine.create_order(
+            restaurant=payload.restaurant,
+            food_item=payload.food_item,
+            location=payload.location,
+            target_time=payload.target_time,
+            restaurant_coords=payload.restaurant_coords,
+            drop_coords=payload.drop_coords,
+            route_coords=payload.route_coords,
+            kpt_mins=payload.kpt_mins,
+            freshness_limit_mins=payload.freshness_limit_mins,
+        )
+    except ValidationDomainError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
+    return {
+        "success": True,
+        "order_id": order["order_id"],
+        "state": order["state"],
+    }
 
 
-@app.post("/chaos/traffic")
-async def chaos_traffic(
-    payload: Optional[TrafficChaosRequest] = Body(default=None),
-) -> dict[str, Any]:
-    req = payload or TrafficChaosRequest()
-    return await engine.inject_traffic_jam(
-        multiplier=req.multiplier,
-        segment_idx=req.segment_idx,
-        rider_id=req.rider_id,
-    )
+@app.post("/chaos/traffic", response_model=ChaosSuccessResponse)
+async def chaos_traffic(payload: TrafficChaosRequest) -> dict[str, Any]:
+    try:
+        return await engine.inject_traffic_jam(
+            rider_id=payload.rider_id,
+            route_version=payload.route_version,
+            segment_index=payload.segment_index,
+            traffic_multiplier=payload.traffic_multiplier,
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValidationDomainError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
 
-@app.post("/chaos/kitchen-delay")
-async def chaos_kitchen_delay(
-    payload: Optional[KitchenDelayRequest] = Body(default=None),
-) -> dict[str, Any]:
-    req = payload or KitchenDelayRequest()
-    return await engine.inject_kitchen_delay(
-        extra_mins=req.extra_mins,
-        order_id=req.order_id,
-    )
+@app.post("/chaos/kitchen-delay", response_model=ChaosSuccessResponse)
+async def chaos_kitchen_delay(payload: KitchenDelayRequest) -> dict[str, Any]:
+    try:
+        return await engine.inject_kitchen_delay(
+            order_id=payload.order_id,
+            delay_minutes=payload.delay_minutes,
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-@app.post("/chaos/spawn-pool-order")
-async def chaos_spawn_pool_order(
-    payload: Optional[SpawnPoolOrderRequest] = Body(default=None),
-) -> dict[str, Any]:
-    req = payload or SpawnPoolOrderRequest()
-    route = (
-        req.route_coords
-        if req.route_coords and len(req.route_coords) >= 2
-        else DEFAULT_CAMPUS_ROUTE
-    )
-    order = await engine.create_order(
-        restaurant_name=req.restaurant_name,
-        customer_name=req.customer_name,
-        items=req.items,
-        route_coords=route,
-        kpt_mins=req.kpt_mins,
-        freshness_limit_mins=max(20.0, req.freshness_limit_mins),
-    )
-    return {"order": order, "active_algorithm": engine.active_algorithm}
+@app.post("/chaos/spawn-pool-order", response_model=SpawnPoolOrderResponse)
+async def chaos_spawn_pool_order(payload: SpawnPoolOrderRequest) -> dict[str, Any]:
+    try:
+        order = await engine.create_order(
+            restaurant=payload.restaurant,
+            food_item=payload.food_item,
+            location=payload.location,
+            target_time=payload.target_time,
+            restaurant_coords=payload.restaurant_coords,
+            drop_coords=payload.drop_coords,
+            route_coords=payload.route_coords,
+            kpt_mins=payload.kpt_mins,
+            freshness_limit_mins=(
+                payload.freshness_limit_mins
+                if payload.freshness_limit_mins is not None
+                else 25.0
+            ),
+        )
+    except ValidationDomainError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
+    return {
+        "success": True,
+        "order_id": order["order_id"],
+        "state": order["state"],
+        "rider_id": order["rider_id"],
+        "is_pooled": order["is_pooled"],
+    }
 
 
 @app.websocket("/ws/simulation")

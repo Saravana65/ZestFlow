@@ -1,3 +1,9 @@
 fastapi
 uvicorn[standard]
 pydantic
+python-dotenv
+tzdata
+httpx
+pytest
+pytest-asyncio
+jsonschema

@@ -1,33 +1,34 @@
 # ZestFlow
 
-**ZestFlow** is an event-driven, real-time campus food delivery and logistics simulator built with **FastAPI**, **OpenStreetMap (OSRM & Nominatim)**, **Gemini Search Grounding**, and **React-Leaflet**. It models end-to-end kitchen preparation, rider batch pooling, traffic disruptions, and dynamic ETA prediction across a campus road network over a live 1-second WebSocket simulation loop.
+**ZestFlow** is an event-driven, real-time campus food delivery and logistics simulator built with **FastAPI** and **WebSockets** (with a **React-Leaflet** frontend developed independently against the shared contract).
 
 ---
 
-## Core Innovations
+## Implementation Status (Phase 1)
 
-### 1. Freshness-Constrained A\* & GBFS Pooling
-ZestFlow scores and pools orders (up to 3 compatible orders per rider where `freshness_limit_mins >= 20.0`) using a freshness-penalized heuristic:
+### Implemented (Verified in Phase 1)
+- **Standardized REST & WebSocket API:** `GET /health`, `GET /simulation/state`, `POST /simulation/start|pause|reset`, `POST /orders/create` (`HTTP 201`), `POST /chaos/traffic`, `POST /chaos/kitchen-delay`, `POST /chaos/spawn-pool-order`, and `WS /ws/simulation` (1000ms broadcast loop).
+- **Authoritative Shared Contract:** Strict JSON Schema ([contracts/simulation.schema.json](contracts/simulation.schema.json)) and API reference ([docs/API_CONTRACT.md](docs/API_CONTRACT.md)).
+- **Simulation State Machine:** `asyncio.Lock`-protected discrete-time engine with:
+  - Order states: `SCHEDULED_HOLD`, `KOT_FIRED_PREPARING`, `RIDER_WAITING_AT_RESTAURANT`, `OUT_FOR_DELIVERY`, `DELIVERED`.
+  - Rider states: `IDLE`, `EN_ROUTE_TO_PICKUP`, `RIDER_WAITING_AT_RESTAURANT`, `OUT_FOR_DELIVERY`.
+  - Reverse-scheduled KOT trigger (`T_trigger = T_target - (KPT + Transit + Buffer)`).
+  - Piecewise dynamic ETA calculation and smooth segment interpolation along `route_coords` divided by `segment_traffic_multipliers`.
+  - Strict Pydantic validation and explicit HTTP `404` / `409` / `422` error handling (`route_version` conflict checks, out-of-range `segment_index` rejection, state-transition guards).
+  - Configurable CORS (`http://localhost:5173`, `http://127.0.0.1:5173`), `Asia/Kolkata` timestamps, and explicit `SIM_DEMO_MODE` temporary route fixtures (`backend/sim/fixtures.py`).
 
-$$h(n) = w_1 \cdot \text{Dist}(n, \text{goal}) + w_2 \cdot \max(0, \text{ETA}(n) - \text{FreshnessLimit})$$
+### Partial / Provisional (Phase 1 Placeholders)
+- **`active_algorithm` Enum (`A_STAR` / `GREEDY_BEST_FIRST`):** Preserved in the contract and toggled by active order threshold (`>= 4` orders), acting solely as a state-machine mode indicator in Phase 1. Genuine A* and GBFS graph search implementations are planned for Phase 2/3.
+- **Provisional Pooling:** Batches up to 3 orders only when `freshness_limit_mins >= 20` **and** pickup/drop-off coordinates are spatially compatible (preventing unrelated routes from pooling).
+- **Temporary Route Geometry:** Hardcoded campus demo fixtures in `backend/sim/fixtures.py` are used only when `SIM_DEMO_MODE=true` and explicit coordinates are omitted.
+- **Unavailable Review Signals:** `live_pulse_score` is always `null` and `review_tags` is always `[]` in Phase 1.
 
-- Under normal load (`active orders < 4`), the dispatcher runs **Freshness-Constrained A\*** (`"A_STAR"`, balancing traveled path cost $g(n)$ and freshness heuristic $h(n)$).
-- When zone congestion rises (`active orders >= 4`), the engine automatically switches to **Greedy Best-First Search** (`"GREEDY_BEST_FIRST"`) to prioritize immediate heuristic minimization and throughput.
-
-### 2. Piecewise Dynamic ETA State Machine
-Unlike naive static ETAs that freeze during kitchen delays, ZestFlow evaluates a continuous piecewise ETA over a **1-second WebSocket simulation loop** across five explicit order states:
-
-`SCHEDULED_HOLD` $\rightarrow$ `KOT_FIRED_PREPARING` $\rightarrow$ `RIDER_WAITING_AT_RESTAURANT` $\rightarrow$ `OUT_FOR_DELIVERY` $\rightarrow$ `DELIVERED`
-
-- While preparing or waiting at the restaurant, `live_eta_mins` continuously incorporates remaining Kitchen Preparation Time (`kpt_remaining_mins`) plus traffic-adjusted transit time.
-- Once out for delivery, `live_eta_mins` integrates remaining partial-segment distance (`seg_km * (1 - prog)`) divided by live `segment_traffic_multipliers`.
-
-### 3. Reverse-Scheduled Timely Ordering & Rolling 48-Hour Live-Pulse Reviews
-- **Reverse-Scheduled Timely Ordering:** Pre-scheduled campus orders are held in `SCHEDULED_HOLD` until the exact Kitchen Order Ticket (KOT) trigger timestamp:
-
-$$T_{\text{trigger}} = T_{\text{target}} - (\text{KPT} + \text{Transit} + \text{Buffer})$$
-
-- **Rolling 48-Hour Live-Pulse Exponential Decay Reviews:** Merchant reliability and kitchen speed signals weight recent fulfillment telemetry over a rolling 48-hour exponential decay window so sudden kitchen bottlenecks surface immediately.
+### Planned (Phases 2–4)
+- OpenStreetMap Nominatim geocoding and OSRM street-level routing (`backend/agents/`).
+- Gemini Search Grounding for dish KPT & perishability estimation.
+- Genuine Freshness-Constrained A* and GBFS graph search + multi-order pooling optimizer (`backend/core/`).
+- Rolling 48-Hour Exponential Decay Live-Pulse review scoring and SQLite persistence (`backend/database/`).
+- React-Leaflet frontend integration (`frontend/`).
 
 ---
 
@@ -36,79 +37,55 @@ $$T_{\text{trigger}} = T_{\text{target}} - (\text{KPT} + \text{Transit} + \text{
 ```text
 ZestFlow/
 ├── backend/
-│   ├── main.py                 # FastAPI app, lifespan 1s simulation loop, REST & WS endpoints
-│   ├── requirements.txt        # Python dependencies (FastAPI, Uvicorn, Pydantic)
-│   └── sim/
-│       ├── __init__.py         # Simulation package initializer
-│       └── state_machine.py    # SimulationEngine, A*/GBFS pooling, piecewise ETA, chaos hooks
-├── frontend/                   # React + React-Leaflet live campus logistics UI (upcoming)
+│   ├── main.py                 # FastAPI app, single simulation loop task, REST & WS endpoints
+│   ├── config.py               # Environment configuration (CORS, port, time scale, demo mode)
+│   ├── models/
+│   │   ├── requests.py         # Strict Pydantic request validators
+│   │   └── responses.py        # Contract response models & state enums
+│   ├── sim/
+│   │   ├── fixtures.py         # Explicit Phase 1 temporary demo route fixtures
+│   │   └── state_machine.py    # SimulationEngine, state transitions, piecewise ETA
+│   ├── agents/                 # Reserved for Phase 2 map & AI grounding agents
+│   ├── core/                   # Reserved for Phase 2/3 graph search & pooling algorithms
+│   ├── database/               # Reserved for Phase 2/3 SQLite persistence
+│   ├── tests/                  # Automated pytest suite
+│   ├── requirements.txt
+│   └── .env.example
+├── frontend/                   # React-Leaflet UI workspace (Person 2)
+├── contracts/
+│   └── simulation.schema.json  # Authoritative JSON Schema for WebSocket & state snapshots
+├── docs/
+│   ├── API_CONTRACT.md
+│   ├── ARCHITECTURE.md
+│   ├── DEVELOPMENT_PHASES.md
+│   ├── PROJECT_PLAN.md
+│   └── TEAM_RESPONSIBILITIES.md
+├── .gitignore
 └── README.md
 ```
 
 ---
 
-## Local Setup & Running the Backend
+## Running the Backend Locally
 
 1. **Install dependencies:**
    ```bash
    pip install -r backend/requirements.txt
    ```
 
-2. **Start the FastAPI simulation server** (from inside `backend/`):
+2. **Optional environment configuration:**
+   ```bash
+   cp backend/.env.example backend/.env
+   ```
+
+3. **Start the FastAPI server** (from inside `backend/`):
    ```bash
    cd backend
    uvicorn main:app --reload --port 8000
    ```
 
-3. **Verify health check:**
+4. **Run the automated test suite** (from inside `backend/`):
    ```bash
-   curl http://127.0.0.1:8000/health
+   cd backend
+   pytest -v
    ```
-
----
-
-## API & WebSocket Contract Reference
-
-| Endpoint / Channel | Method | Description |
-| :--- | :--- | :--- |
-| `/health` | `GET` | Returns service health and current simulation clock/algorithm status. |
-| `/orders/create` | `POST` | Creates an immediate or reverse-scheduled order (`route_coords` defaults to the campus route when omitted). |
-| `/ws/simulation` | `WS` | Streams 1-second JSON snapshots (`sim_time`, `active_algorithm`, `riders`, `orders`). Accepts `"RESET"` text frames to reset state. |
-| `/chaos/traffic` | `POST` | Injects a traffic multiplier on an active route segment to test live ETA & rider slowdown. |
-| `/chaos/kitchen-delay` | `POST` | Adds extra preparation minutes to an active kitchen order to trigger/extend `RIDER_WAITING_AT_RESTAURANT`. |
-| `/chaos/spawn-pool-order` | `POST` | Spawns a pool-eligible order (`freshness_limit_mins >= 20.0`) to demonstrate batching and `A_STAR` $\rightarrow$ `GREEDY_BEST_FIRST` switching at 4+ active orders. |
-
-### WebSocket Snapshot Schema (`WS /ws/simulation`)
-
-```json
-{
-  "sim_time": "2026-12-11T12:00:10+00:00",
-  "active_algorithm": "A_STAR",
-  "riders": [
-    {
-      "rider_id": "RDR-1",
-      "lat": 17.5182,
-      "lon": 78.6289,
-      "bearing": 44.8,
-      "speed_kmh": 24.0,
-      "status": "DELIVERING",
-      "assigned_orders": ["ORD-1"],
-      "current_segment_idx": 1,
-      "segment_progress": 0.42,
-      "segment_traffic_multipliers": [1.0, 1.0, 1.0, 1.0]
-    }
-  ],
-  "orders": [
-    {
-      "order_id": "ORD-1",
-      "state": "OUT_FOR_DELIVERY",
-      "rider_id": "RDR-1",
-      "live_eta_mins": 2.4,
-      "g_cost": 0.35,
-      "h_cost": 0.68,
-      "kpt_remaining_mins": 0.0,
-      "freshness_remaining_mins": 24.1
-    }
-  ]
-}
-```

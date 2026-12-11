@@ -1,0 +1,30 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Node / Frontend build artifacts
+node_modules/
+dist/
+build/
+
+# Logs, OS & editor temp files
+*.log
+.DS_Store
+Thumbs.db
+*.tmp

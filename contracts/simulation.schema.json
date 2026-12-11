@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Saravana65/ZestFlow/blob/main/contracts/simulation.schema.json",
+  "title": "ZestFlow Simulation Snapshot",
+  "description": "Authoritative JSON Schema for WS /ws/simulation and GET /simulation/state payloads (Phase 1).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sim_time", "active_algorithm", "riders", "orders"],
+  "properties": {
+    "sim_time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timezone-aware ISO 8601 simulation timestamp in Asia/Kolkata (+05:30)."
+    },
+    "active_algorithm": {
+      "type": "string",
+      "enum": ["A_STAR", "GREEDY_BEST_FIRST"],
+      "description": "Phase 1 state-machine mode indicator. Genuine graph search implementations are deferred to Phase 2/3."
+    },
+    "riders": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RiderSnapshot"
+      }
+    },
+    "orders": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/OrderSnapshot"
+      }
+    }
+  },
+  "$defs": {
+    "Coordinate": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [
+        {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        }
+      ],
+      "items": false
+    },
+    "RiderSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rider_id",
+        "lat",
+        "lon",
+        "bearing",
+        "speed_kmh",
+        "state",
+        "route_version",
+        "route_coords",
+        "segment_traffic_multipliers",
+        "current_segment_idx",
+        "segment_progress",
+        "pooled_order_ids",
+        "live_eta_mins",
+        "g_cost",
+        "h_cost"
+      ],
+      "properties": {
+        "rider_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360
+        },
+        "speed_kmh": {
+          "type": "number",
+          "minimum": 0
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "IDLE",
+            "EN_ROUTE_TO_PICKUP",
+            "RIDER_WAITING_AT_RESTAURANT",
+            "OUT_FOR_DELIVERY"
+          ]
+        },
+        "route_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "route_coords": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Coordinate"
+          }
+        },
+        "segment_traffic_multipliers": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "current_segment_idx": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "segment_progress": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "pooled_order_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "live_eta_mins": {
+          "type": "number",
+          "minimum": 0
+        },
+        "g_cost": {
+          "type": "number",
+          "minimum": 0
+        },
+        "h_cost": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "OrderSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order_id",
+        "rider_id",
+        "restaurant",
+        "food_item",
+        "location",
+        "restaurant_coords",
+        "drop_coords",
+        "state",
+        "created_at",
+        "target_time",
+        "kot_trigger_time",
+        "kot_fired",
+        "kpt_remaining_mins",
+        "live_eta_mins",
+        "freshness_limit_mins",
+        "freshness_remaining_mins",
+        "live_pulse_score",
+        "review_tags",
+        "is_pooled"
+      ],
+      "properties": {
+        "order_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rider_id": {
+          "type": ["string", "null"]
+        },
+        "restaurant": {
+          "type": "string",
+          "minLength": 1
+        },
+        "food_item": {
+          "type": "string",
+          "minLength": 1
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1
+        },
+        "restaurant_coords": {
+          "$ref": "#/$defs/Coordinate"
+        },
+        "drop_coords": {
+          "$ref": "#/$defs/Coordinate"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "SCHEDULED_HOLD",
+            "KOT_FIRED_PREPARING",
+            "RIDER_WAITING_AT_RESTAURANT",
+            "OUT_FOR_DELIVERY",
+            "DELIVERED"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "target_time": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "kot_trigger_time": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kot_fired": {
+          "type": "boolean"
+        },
+        "kpt_remaining_mins": {
+          "type": "number",
+          "minimum": 0
+        },
+        "live_eta_mins": {
+          "type": "number",
+          "minimum": 0
+        },
+        "freshness_limit_mins": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "freshness_remaining_mins": {
+          "type": "number",
+          "minimum": 0
+        },
+        "live_pulse_score": {
+          "type": ["number", "null"],
+          "minimum": 1,
+          "maximum": 5
+        },
+        "review_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "is_pooled": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}
