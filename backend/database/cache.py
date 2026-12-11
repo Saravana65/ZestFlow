@@ -1,0 +1,306 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Optional, TypeVar
+
+import aiosqlite
+
+T = TypeVar("T")
+
+CACHE_TABLES: dict[str, str] = {
+    "geocoding": "geocoding_cache",
+    "route": "route_cache",
+    "matrix": "matrix_cache",
+}
+
+
+@dataclass
+class CacheStats:
+    hits: int = 0
+    misses: int = 0
+    expirations: int = 0
+    deduplicated: int = 0
+
+
+class SQLiteCacheManager:
+    """Asynchronous SQLite cache backed by aiosqlite with TTL, stats, and request coalescing."""
+
+    def __init__(
+        self,
+        db_path: Path,
+        geocoding_ttl_seconds: int = 2_592_000,
+        route_ttl_seconds: int = 86_400,
+        matrix_ttl_seconds: int = 86_400,
+    ) -> None:
+        self.db_path = Path(db_path)
+        self.ttls: dict[str, int] = {
+            "geocoding": geocoding_ttl_seconds,
+            "route": route_ttl_seconds,
+            "matrix": matrix_ttl_seconds,
+        }
+        self._conn: Optional[aiosqlite.Connection] = None
+        self._db_lock = asyncio.Lock()
+        self._inflight_lock = asyncio.Lock()
+        self._inflight: dict[str, asyncio.Future[Any]] = {}
+        self.stats = CacheStats()
+
+    async def initialize(self) -> None:
+        async with self._db_lock:
+            if self._conn is not None:
+                return
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self._conn = await aiosqlite.connect(self.db_path)
+            await self._conn.execute("PRAGMA journal_mode=WAL;")
+            await self._conn.execute("PRAGMA synchronous=NORMAL;")
+
+            for table in CACHE_TABLES.values():
+                await self._conn.execute(
+                    f"""
+                    CREATE TABLE IF NOT EXISTS {table} (
+                        cache_key TEXT PRIMARY KEY,
+                        normalized_query TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        provider_name TEXT NOT NULL,
+                        created_at REAL NOT NULL,
+                        expires_at REAL NOT NULL
+                    )
+                    """
+                )
+                await self._conn.execute(
+                    f"CREATE INDEX IF NOT EXISTS idx_{table}_expires ON {table}(expires_at)"
+                )
+
+            await self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS provider_request_metadata (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_name TEXT NOT NULL,
+                    endpoint TEXT NOT NULL,
+                    cache_key TEXT NOT NULL,
+                    status_code INTEGER,
+                    cache_status TEXT NOT NULL,
+                    latency_ms REAL NOT NULL,
+                    created_at REAL NOT NULL
+                )
+                """
+            )
+            await self._conn.commit()
+
+    async def close(self) -> None:
+        async with self._db_lock:
+            if self._conn is not None:
+                await self._conn.close()
+                self._conn = None
+
+    async def _ensure_initialized(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            await self.initialize()
+        assert self._conn is not None
+        return self._conn
+
+    async def _get(self, kind: str, cache_key: str) -> Optional[dict[str, Any]]:
+        table = CACHE_TABLES[kind]
+        conn = await self._ensure_initialized()
+        now = time.time()
+        async with self._db_lock:
+            cursor = await conn.execute(
+                f"""
+                SELECT payload_json, expires_at
+                FROM {table}
+                WHERE cache_key = ?
+                """,
+                (cache_key,),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+
+            if row is None:
+                self.stats.misses += 1
+                return None
+
+            payload_json, expires_at = row
+            if expires_at <= now:
+                await conn.execute(f"DELETE FROM {table} WHERE cache_key = ?", (cache_key,))
+                await conn.commit()
+                self.stats.expirations += 1
+                self.stats.misses += 1
+                return None
+
+            self.stats.hits += 1
+            return json.loads(payload_json)
+
+    async def _set(
+        self,
+        kind: str,
+        cache_key: str,
+        normalized_query: str,
+        payload: dict[str, Any],
+        provider_name: str,
+        ttl_seconds: Optional[int] = None,
+    ) -> None:
+        table = CACHE_TABLES[kind]
+        conn = await self._ensure_initialized()
+        now = time.time()
+        ttl = self.ttls[kind] if ttl_seconds is None else ttl_seconds
+        expires_at = now + max(0, ttl)
+        serialized = json.dumps(payload)
+
+        async with self._db_lock:
+            await conn.execute(
+                f"""
+                INSERT INTO {table} (
+                    cache_key, normalized_query, payload_json, provider_name, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    normalized_query = excluded.normalized_query,
+                    payload_json = excluded.payload_json,
+                    provider_name = excluded.provider_name,
+                    created_at = excluded.created_at,
+                    expires_at = excluded.expires_at
+                """,
+                (cache_key, normalized_query, serialized, provider_name, now, expires_at),
+            )
+            await conn.commit()
+
+    async def get_geocoding(self, cache_key: str) -> Optional[dict[str, Any]]:
+        return await self._get("geocoding", cache_key)
+
+    async def set_geocoding(
+        self,
+        cache_key: str,
+        normalized_query: str,
+        payload: dict[str, Any],
+        provider_name: str = "nominatim",
+        ttl_seconds: Optional[int] = None,
+    ) -> None:
+        await self._set("geocoding", cache_key, normalized_query, payload, provider_name, ttl_seconds)
+
+    async def get_route(self, cache_key: str) -> Optional[dict[str, Any]]:
+        return await self._get("route", cache_key)
+
+    async def set_route(
+        self,
+        cache_key: str,
+        normalized_query: str,
+        payload: dict[str, Any],
+        provider_name: str = "osrm",
+        ttl_seconds: Optional[int] = None,
+    ) -> None:
+        await self._set("route", cache_key, normalized_query, payload, provider_name, ttl_seconds)
+
+    async def get_matrix(self, cache_key: str) -> Optional[dict[str, Any]]:
+        return await self._get("matrix", cache_key)
+
+    async def set_matrix(
+        self,
+        cache_key: str,
+        normalized_query: str,
+        payload: dict[str, Any],
+        provider_name: str = "osrm_table",
+        ttl_seconds: Optional[int] = None,
+    ) -> None:
+        await self._set("matrix", cache_key, normalized_query, payload, provider_name, ttl_seconds)
+
+    async def record_provider_request(
+        self,
+        provider_name: str,
+        endpoint: str,
+        cache_key: str,
+        status_code: Optional[int],
+        cache_status: str,
+        latency_ms: float,
+    ) -> None:
+        conn = await self._ensure_initialized()
+        async with self._db_lock:
+            await conn.execute(
+                """
+                INSERT INTO provider_request_metadata (
+                    provider_name, endpoint, cache_key, status_code, cache_status, latency_ms, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    provider_name,
+                    endpoint,
+                    cache_key,
+                    status_code,
+                    cache_status,
+                    round(latency_ms, 2),
+                    time.time(),
+                ),
+            )
+            await conn.commit()
+
+    async def coalesce(
+        self, dedup_key: str, coro_factory: Callable[[], Awaitable[T]]
+    ) -> T:
+        """Prevent duplicate concurrent external requests for the same key."""
+        loop = asyncio.get_running_loop()
+        async with self._inflight_lock:
+            existing = self._inflight.get(dedup_key)
+            if existing is not None:
+                self.stats.deduplicated += 1
+                is_owner = False
+                future = existing
+            else:
+                future = loop.create_future()
+                self._inflight[dedup_key] = future
+                is_owner = True
+
+        if not is_owner:
+            return await asyncio.shield(future)
+
+        try:
+            result = await coro_factory()
+            if not future.done():
+                future.set_result(result)
+            return result
+        except BaseException as exc:
+            if not future.done():
+                future.set_exception(exc)
+                # Mark retrieved on owner path so single-caller errors don't emit GC warnings
+                future.exception()
+            raise
+        finally:
+            async with self._inflight_lock:
+                self._inflight.pop(dedup_key, None)
+
+    async def purge_expired(self) -> int:
+        conn = await self._ensure_initialized()
+        now = time.time()
+        removed = 0
+        async with self._db_lock:
+            for table in CACHE_TABLES.values():
+                cursor = await conn.execute(
+                    f"DELETE FROM {table} WHERE expires_at <= ?", (now,)
+                )
+                removed += cursor.rowcount
+            await conn.commit()
+        return removed
+
+    async def get_stats(self) -> dict[str, Any]:
+        conn = await self._ensure_initialized()
+        counts: dict[str, int] = {}
+        async with self._db_lock:
+            for kind, table in CACHE_TABLES.items():
+                cursor = await conn.execute(f"SELECT COUNT(*) FROM {table}")
+                row = await cursor.fetchone()
+                await cursor.close()
+                counts[kind] = int(row[0]) if row else 0
+
+            cursor = await conn.execute("SELECT COUNT(*) FROM provider_request_metadata")
+            meta_row = await cursor.fetchone()
+            await cursor.close()
+            metadata_count = int(meta_row[0]) if meta_row else 0
+
+        return {
+            "hits": self.stats.hits,
+            "misses": self.stats.misses,
+            "expirations": self.stats.expirations,
+            "deduplicated": self.stats.deduplicated,
+            "entries": counts,
+            "provider_requests_logged": metadata_count,
+        }

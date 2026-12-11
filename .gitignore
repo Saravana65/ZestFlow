@@ -13,10 +13,12 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Local databases
+# Local databases & runtime data
 *.db
 *.sqlite
 *.sqlite3
+data/
+backend/data/
 
 # Node / Frontend build artifacts
 node_modules/

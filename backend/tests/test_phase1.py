@@ -215,7 +215,8 @@ def test_traffic_injection_and_error_cases(client):
     r1_before = next(r for r in snap_before["riders"] if r["rider_id"] == "R1")
     eta_before = r1_before["live_eta_mins"]
     assert r1_before["route_version"] == 1
-    assert len(r1_before["segment_traffic_multipliers"]) == 4
+    assert len(r1_before["segment_traffic_multipliers"]) == len(r1_before["route_coords"]) - 1
+    assert len(r1_before["segment_traffic_multipliers"]) >= 2
 
     # Stale route_version -> 409
     r_stale = client.post(
@@ -451,6 +452,10 @@ def test_websocket_connection_schema_and_reset(client):
                 "target_time": None,
             },
         )
+        created_msg = ws.receive_json()
+        assert_snapshot_valid(created_msg)
+        assert len(created_msg["orders"]) == 1
+
         ws.send_text("RESET")
         reset_msg = ws.receive_json()
         assert_snapshot_valid(reset_msg)

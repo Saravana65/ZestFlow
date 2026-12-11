@@ -1,13 +1,29 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 
+from agents.geocoding import (
+    AmbiguousLocationError,
+    GeocodingProviderError,
+    InvalidLocationInputError,
+    LocationNotFoundError,
+    NominatimGeocoder,
+)
+from agents.grounding import AutonomousGroundingAgent
+from agents.routing_provider import (
+    InvalidRouteCoordinatesError,
+    OSRMRoutingProvider,
+    RoutingProviderError,
+    UnreachableRouteError,
+)
 from config import settings
+from database.cache import SQLiteCacheManager
 from models.requests import (
     CreateOrderRequest,
     KitchenDelayRequest,
@@ -28,6 +44,9 @@ from sim.state_machine import (
     SimulationEngine,
     ValidationDomainError,
 )
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("zestflow.api")
 
 
 class ConnectionManager:
@@ -55,9 +74,37 @@ class ConnectionManager:
             self.disconnect(conn)
 
 
+cache_manager = SQLiteCacheManager(
+    db_path=settings.database_path,
+    geocoding_ttl_seconds=settings.geocoding_cache_ttl_seconds,
+    route_ttl_seconds=settings.route_cache_ttl_seconds,
+    matrix_ttl_seconds=settings.matrix_cache_ttl_seconds,
+)
+geocoder = NominatimGeocoder(
+    cache=cache_manager,
+    base_url=settings.nominatim_url,
+    user_agent=settings.nominatim_user_agent,
+    contact_email=settings.nominatim_contact_email,
+    rate_limit_seconds=settings.nominatim_rate_limit_seconds,
+    timeout_seconds=settings.http_timeout_seconds,
+    max_retries=settings.http_max_retries,
+    campus_radius_km=settings.campus_delivery_radius_km,
+)
+routing_provider = OSRMRoutingProvider(
+    cache=cache_manager,
+    base_url=settings.osrm_url,
+    user_agent=settings.nominatim_user_agent,
+    timeout_seconds=settings.http_timeout_seconds,
+    max_retries=settings.http_max_retries,
+)
+grounding_agent = AutonomousGroundingAgent(
+    geocoder=geocoder,
+    routing_provider=routing_provider,
+    offline_demo_mode=settings.offline_demo_mode,
+)
 engine = SimulationEngine(
     time_scale=settings.sim_time_scale,
-    demo_mode=settings.sim_demo_mode,
+    demo_mode=settings.offline_demo_mode,
     timezone=settings.timezone,
 )
 manager = ConnectionManager()
@@ -82,6 +129,7 @@ def _ensure_single_simulation_task() -> asyncio.Task[None]:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    await cache_manager.initialize()
     task = _ensure_single_simulation_task()
     try:
         yield
@@ -90,12 +138,15 @@ async def lifespan(_: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        await geocoder.aclose()
+        await routing_provider.aclose()
+        await cache_manager.close()
 
 
 app = FastAPI(
     title="ZestFlow Simulation API",
-    version="1.0.0",
-    description="Phase 1 standardized FastAPI + WebSocket campus delivery simulation backend.",
+    version="2.0.0",
+    description="Phase 2 FastAPI + WebSocket simulator with Nominatim geocoding, OSRM routing, and aiosqlite caching.",
     lifespan=lifespan,
 )
 
@@ -106,6 +157,71 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+async def _ground_and_create_order(
+    payload: CreateOrderRequest | SpawnPoolOrderRequest,
+    default_freshness_override: Optional[float] = None,
+) -> dict[str, Any]:
+    try:
+        grounded = await grounding_agent.ground_order(
+            restaurant=payload.restaurant,
+            food_item=payload.food_item,
+            location=payload.location,
+            restaurant_coords=payload.restaurant_coords,
+            drop_coords=payload.drop_coords,
+            route_coords=payload.route_coords,
+        )
+        freshness = (
+            payload.freshness_limit_mins
+            if payload.freshness_limit_mins is not None
+            else (
+                default_freshness_override
+                if default_freshness_override is not None
+                else grounded.estimated_freshness_limit_mins
+            )
+        )
+        kpt = (
+            payload.kpt_mins
+            if payload.kpt_mins is not None
+            else grounded.estimated_kpt_mins
+        )
+        order = await engine.create_order(
+            restaurant=payload.restaurant,
+            food_item=payload.food_item,
+            location=payload.location,
+            target_time=payload.target_time,
+            route_coords=grounded.route_coords,
+            segment_distances_m=grounded.segment_distances_m,
+            segment_durations_s=grounded.segment_durations_s,
+            kpt_mins=kpt,
+            freshness_limit_mins=freshness,
+        )
+    except AmbiguousLocationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"message": str(exc), "candidates": exc.candidates},
+        ) from exc
+    except (
+        InvalidLocationInputError,
+        InvalidRouteCoordinatesError,
+        ValidationDomainError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    except (LocationNotFoundError, UnreachableRouteError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except (GeocodingProviderError, RoutingProviderError) as exc:
+        logger.warning("External map provider failure: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+    await manager.broadcast(engine.get_snapshot())
+    return order
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -154,21 +270,7 @@ async def reset_simulation() -> dict[str, Any]:
     status_code=status.HTTP_201_CREATED,
 )
 async def create_order(payload: CreateOrderRequest) -> dict[str, Any]:
-    try:
-        order = await engine.create_order(
-            restaurant=payload.restaurant,
-            food_item=payload.food_item,
-            location=payload.location,
-            target_time=payload.target_time,
-            restaurant_coords=payload.restaurant_coords,
-            drop_coords=payload.drop_coords,
-            route_coords=payload.route_coords,
-            kpt_mins=payload.kpt_mins,
-            freshness_limit_mins=payload.freshness_limit_mins,
-        )
-    except ValidationDomainError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
-
+    order = await _ground_and_create_order(payload)
     return {
         "success": True,
         "order_id": order["order_id"],
@@ -179,7 +281,7 @@ async def create_order(payload: CreateOrderRequest) -> dict[str, Any]:
 @app.post("/chaos/traffic", response_model=ChaosSuccessResponse)
 async def chaos_traffic(payload: TrafficChaosRequest) -> dict[str, Any]:
     try:
-        return await engine.inject_traffic_jam(
+        result = await engine.inject_traffic_jam(
             rider_id=payload.rider_id,
             route_version=payload.route_version,
             segment_index=payload.segment_index,
@@ -190,13 +292,18 @@ async def chaos_traffic(payload: TrafficChaosRequest) -> dict[str, Any]:
     except ConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValidationDomainError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+
+    await manager.broadcast(engine.get_snapshot())
+    return result
 
 
 @app.post("/chaos/kitchen-delay", response_model=ChaosSuccessResponse)
 async def chaos_kitchen_delay(payload: KitchenDelayRequest) -> dict[str, Any]:
     try:
-        return await engine.inject_kitchen_delay(
+        result = await engine.inject_kitchen_delay(
             order_id=payload.order_id,
             delay_minutes=payload.delay_minutes,
         )
@@ -205,28 +312,13 @@ async def chaos_kitchen_delay(payload: KitchenDelayRequest) -> dict[str, Any]:
     except ConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
+    await manager.broadcast(engine.get_snapshot())
+    return result
+
 
 @app.post("/chaos/spawn-pool-order", response_model=SpawnPoolOrderResponse)
 async def chaos_spawn_pool_order(payload: SpawnPoolOrderRequest) -> dict[str, Any]:
-    try:
-        order = await engine.create_order(
-            restaurant=payload.restaurant,
-            food_item=payload.food_item,
-            location=payload.location,
-            target_time=payload.target_time,
-            restaurant_coords=payload.restaurant_coords,
-            drop_coords=payload.drop_coords,
-            route_coords=payload.route_coords,
-            kpt_mins=payload.kpt_mins,
-            freshness_limit_mins=(
-                payload.freshness_limit_mins
-                if payload.freshness_limit_mins is not None
-                else 25.0
-            ),
-        )
-    except ValidationDomainError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
-
+    order = await _ground_and_create_order(payload, default_freshness_override=25.0)
     return {
         "success": True,
         "order_id": order["order_id"],

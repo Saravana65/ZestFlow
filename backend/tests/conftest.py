@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -10,15 +11,118 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from main import app  # noqa: E402
+import main as main_module  # noqa: E402
+from database.cache import SQLiteCacheManager  # noqa: E402
+
+
+def _mock_external_transport(request: httpx.Request) -> httpx.Response:
+    url = str(request.url)
+    if "nominatim" in url and "/search" in url:
+        q = (request.url.params.get("q") or "").lower()
+        if "cream stone" in q:
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "lat": "17.5080",
+                        "lon": "78.6180",
+                        "display_name": "Cream Stone, Sainikpuri, Hyderabad, Telangana, India",
+                        "osm_type": "node",
+                        "osm_id": 1002,
+                        "importance": 0.72,
+                    }
+                ],
+            )
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "lat": "17.5165",
+                    "lon": "78.6272",
+                    "display_name": "Mehfil Biryani, Keesara, Hyderabad, Telangana, India",
+                    "osm_type": "node",
+                    "osm_id": 1001,
+                    "importance": 0.81,
+                }
+            ],
+        )
+
+    if "/route/v1/driving/" in url:
+        coords_part = url.split("/route/v1/driving/")[1].split("?")[0]
+        pairs = coords_part.split(";")
+        lon1, lat1 = [float(v) for v in pairs[0].split(",")]
+        lon2, lat2 = [float(v) for v in pairs[-1].split(",")]
+        mid_lon = round((lon1 + lon2) / 2.0, 6)
+        mid_lat = round((lat1 + lat2) / 2.0, 6)
+        line = [[lon1, lat1], [mid_lon, mid_lat], [lon2, lat2]]
+        return httpx.Response(
+            200,
+            json={
+                "code": "Ok",
+                "waypoints": [
+                    {"location": [lon1, lat1], "name": "Pickup Road"},
+                    {"location": [lon2, lat2], "name": "Campus Gate Road"},
+                ],
+                "routes": [
+                    {
+                        "distance": 1200.0,
+                        "duration": 180.0,
+                        "geometry": {"type": "LineString", "coordinates": line},
+                        "legs": [
+                            {
+                                "annotation": {
+                                    "distance": [600.0, 600.0],
+                                    "duration": [90.0, 90.0],
+                                },
+                                "steps": [
+                                    {"name": "Pickup Road"},
+                                    {"name": "Campus Gate Road"},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+
+    return httpx.Response(404, json={"error": "Not mocked"})
 
 
 @pytest.fixture()
-def client():
-    with TestClient(app) as test_client:
-        reset_resp = test_client.post("/simulation/reset")
-        assert reset_resp.status_code == 200
-        start_resp = test_client.post("/simulation/start")
-        assert start_resp.status_code == 200
-        yield test_client
-        test_client.post("/simulation/reset")
+def client(tmp_path):
+    db_file = tmp_path / "test_cache.db"
+    test_cache = SQLiteCacheManager(db_path=db_file)
+    mock_http = httpx.AsyncClient(transport=httpx.MockTransport(_mock_external_transport))
+
+    orig_cache = main_module.cache_manager
+    orig_geo_cache = main_module.geocoder.cache
+    orig_route_cache = main_module.routing_provider.cache
+    orig_geo_client = main_module.geocoder._client
+    orig_geo_ext = main_module.geocoder._external_client
+    orig_route_client = main_module.routing_provider._client
+    orig_route_ext = main_module.routing_provider._external_client
+
+    main_module.cache_manager = test_cache
+    main_module.geocoder.cache = test_cache
+    main_module.routing_provider.cache = test_cache
+    main_module.geocoder._client = mock_http
+    main_module.geocoder._external_client = True
+    main_module.routing_provider._client = mock_http
+    main_module.routing_provider._external_client = True
+
+    try:
+        with TestClient(main_module.app) as test_client:
+            reset_resp = test_client.post("/simulation/reset")
+            assert reset_resp.status_code == 200
+            start_resp = test_client.post("/simulation/start")
+            assert start_resp.status_code == 200
+            yield test_client
+            test_client.post("/simulation/reset")
+    finally:
+        main_module.cache_manager = orig_cache
+        main_module.geocoder.cache = orig_geo_cache
+        main_module.routing_provider.cache = orig_route_cache
+        main_module.geocoder._client = orig_geo_client
+        main_module.geocoder._external_client = orig_geo_ext
+        main_module.routing_provider._client = orig_route_client
+        main_module.routing_provider._external_client = orig_route_ext

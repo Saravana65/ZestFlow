@@ -4,6 +4,7 @@ pydantic
 python-dotenv
 tzdata
 httpx
+aiosqlite
 pytest
 pytest-asyncio
 jsonschema

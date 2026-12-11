@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, tzinfo
 from typing import Any, Optional
 
 from config import IST_TZ
+from core.geography import (
+    compute_bearing,
+    haversine_km,
+    match_pickup_and_dropoff,
+)
 from models.responses import AlgorithmMode, OrderState, RiderState
 from sim.fixtures import build_interpolated_route, resolve_demo_fixture_route
 
@@ -29,37 +33,38 @@ class ConflictError(Exception):
 
 
 class ValidationDomainError(Exception):
-    """Raised when domain-level input constraints fail (e.g. out-of-range segment index)."""
+    """Raised when domain-level input constraints fail."""
 
 
-def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Compute great-circle distance in kilometers between two [lat, lon] points."""
-    earth_radius_km = 6371.0
-    phi1 = math.radians(lat1)
-    phi2 = math.radians(lat2)
-    d_phi = math.radians(lat2 - lat1)
-    d_lambda = math.radians(lon2 - lon1)
+def _compute_segment_metrics(
+    route_coords: list[list[float]],
+    segment_distances_m: Optional[list[float]] = None,
+    segment_durations_s: Optional[list[float]] = None,
+) -> tuple[list[float], list[float]]:
+    expected = len(route_coords) - 1
+    if (
+        segment_distances_m is not None
+        and segment_durations_s is not None
+        and len(segment_distances_m) == expected
+        and len(segment_durations_s) == expected
+    ):
+        return [float(d) for d in segment_distances_m], [float(t) for t in segment_durations_s]
 
-    a = (
-        math.sin(d_phi / 2.0) ** 2
-        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2.0) ** 2
-    )
-    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
-    return earth_radius_km * c
-
-
-def compute_bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Compute initial forward azimuth bearing in degrees [0, 360)."""
-    if abs(lat2 - lat1) < 1e-12 and abs(lon2 - lon1) < 1e-12:
-        return 0.0
-    phi1 = math.radians(lat1)
-    phi2 = math.radians(lat2)
-    d_lambda = math.radians(lon2 - lon1)
-
-    y = math.sin(d_lambda) * math.cos(phi2)
-    x = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(d_lambda)
-    bearing_deg = (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
-    return round(bearing_deg, 2)
+    dists_m = [
+        round(
+            haversine_km(
+                route_coords[i][0],
+                route_coords[i][1],
+                route_coords[i + 1][0],
+                route_coords[i + 1][1],
+            )
+            * 1000.0,
+            2,
+        )
+        for i in range(expected)
+    ]
+    durs_s = [round(d / (DEFAULT_BASE_SPEED_KMH / 3.6), 2) for d in dists_m]
+    return dists_m, durs_s
 
 
 @dataclass
@@ -70,6 +75,8 @@ class OrderRecord:
     location: str
     state: OrderState
     route_coords: list[list[float]]
+    segment_distances_m: list[float]
+    segment_durations_s: list[float]
     created_at: datetime
     kot_trigger_dt: datetime
     target_time: Optional[datetime]
@@ -102,7 +109,7 @@ class OrderRecord:
             "live_eta_mins": round(self.live_eta_mins, 2),
             "freshness_limit_mins": round(self.freshness_limit_mins, 2),
             "freshness_remaining_mins": round(self.freshness_remaining_mins, 2),
-            # Phase 1 contract: unavailable review scores and tags must be null / []
+            # Phase 2: Gemini / Live-Pulse review scoring remains unimplemented (Phase 3)
             "live_pulse_score": None,
             "review_tags": [],
             "is_pooled": self.is_pooled,
@@ -119,6 +126,8 @@ class RiderRecord:
     state: RiderState = RiderState.IDLE
     route_version: int = 0
     route_coords: list[list[float]] = field(default_factory=list)
+    segment_distances_m: list[float] = field(default_factory=list)
+    segment_durations_s: list[float] = field(default_factory=list)
     segment_traffic_multipliers: list[float] = field(default_factory=list)
     current_segment_idx: int = 0
     segment_progress: float = 0.0
@@ -152,18 +161,17 @@ class RiderRecord:
 
 class SimulationEngine:
     """
-    Async-safe discrete-time campus delivery state machine (Phase 1).
+    Async-safe discrete-time campus delivery state machine (Phase 2: real-world OSRM segments).
 
     Note on active_algorithm:
-    Phase 1 preserves the A_STAR / GREEDY_BEST_FIRST enum values as a state-machine
-    mode indicator based on active order density. Genuine A*, GBFS, and route
-    optimization graph search implementations are deferred to Phase 2/3.
+    Genuine A*, GBFS, and road-graph extraction belong to Phase 3. In Phase 2,
+    active_algorithm remains the contract mode indicator toggled by active order density.
     """
 
     def __init__(
         self,
         time_scale: float = 10.0,
-        demo_mode: bool = True,
+        demo_mode: bool = False,
         timezone: tzinfo = IST_TZ,
     ) -> None:
         self.time_scale = time_scale
@@ -181,7 +189,7 @@ class SimulationEngine:
 
     def _seed_initial_riders(self) -> None:
         for _ in range(2):
-            self._create_rider(17.5165, 78.6272)
+            self._create_rider(17.5205, 78.6312)
 
     def _create_rider(self, lat: float, lon: float) -> RiderRecord:
         self._rider_seq += 1
@@ -190,12 +198,14 @@ class SimulationEngine:
         self.riders[rider_id] = rider
         return rider
 
-    def _route_total_km(self, route_coords: list[list[float]]) -> float:
-        total = 0.0
-        for idx in range(len(route_coords) - 1):
-            p1, p2 = route_coords[idx], route_coords[idx + 1]
-            total += haversine_km(p1[0], p1[1], p2[0], p2[1])
-        return total
+    def _active_order_count(self) -> int:
+        return sum(1 for order in self.orders.values() if order.state != OrderState.DELIVERED)
+
+    def _update_active_algorithm(self) -> None:
+        if self._active_order_count() >= GBFS_ACTIVE_ORDER_THRESHOLD:
+            self.active_algorithm = AlgorithmMode.GREEDY_BEST_FIRST
+        else:
+            self.active_algorithm = AlgorithmMode.A_STAR
 
     def _compute_kot_trigger(
         self,
@@ -208,23 +218,9 @@ class SimulationEngine:
         lead_mins = max(0.0, kpt_mins + transit_mins + buffer_mins)
         return target_dt - timedelta(minutes=lead_mins)
 
-    def _active_order_count(self) -> int:
-        return sum(1 for order in self.orders.values() if order.state != OrderState.DELIVERED)
-
-    def _update_active_algorithm(self) -> None:
-        if self._active_order_count() >= GBFS_ACTIVE_ORDER_THRESHOLD:
-            self.active_algorithm = AlgorithmMode.GREEDY_BEST_FIRST
-        else:
-            self.active_algorithm = AlgorithmMode.A_STAR
-
     def _routes_compatible_for_provisional_pooling(
         self, order: OrderRecord, rider: RiderRecord
     ) -> bool:
-        """
-        Phase 1 provisional pooling guard:
-        Do NOT pool unrelated restaurant/delivery routes solely because freshness >= 20m.
-        Require compatible pickup and drop-off proximity in addition to freshness limits.
-        """
         if order.freshness_limit_mins < POOL_MIN_FRESHNESS_MINS:
             return False
         if not rider.route_coords:
@@ -237,18 +233,14 @@ class SimulationEngine:
         ):
             return False
 
-        rider_pickup = rider.route_coords[0]
-        rider_drop = rider.route_coords[-1]
-        order_pickup = order.route_coords[0]
-        order_drop = order.route_coords[-1]
-
-        pickup_dist = haversine_km(
-            order_pickup[0], order_pickup[1], rider_pickup[0], rider_pickup[1]
+        return match_pickup_and_dropoff(
+            order.route_coords[0],
+            order.route_coords[-1],
+            rider.route_coords[0],
+            rider.route_coords[-1],
+            max_pickup_km=POOL_MAX_PICKUP_DELTA_KM,
+            max_drop_km=POOL_MAX_DROP_DELTA_KM,
         )
-        drop_dist = haversine_km(
-            order_drop[0], order_drop[1], rider_drop[0], rider_drop[1]
-        )
-        return pickup_dist <= POOL_MAX_PICKUP_DELTA_KM and drop_dist <= POOL_MAX_DROP_DELTA_KM
 
     def _assign_or_pool_rider(self, order: OrderRecord) -> RiderRecord:
         self._update_active_algorithm()
@@ -286,6 +278,8 @@ class SimulationEngine:
 
         chosen_rider.pooled_order_ids = [order.order_id]
         chosen_rider.route_coords = [list(pt) for pt in order.route_coords]
+        chosen_rider.segment_distances_m = list(order.segment_distances_m)
+        chosen_rider.segment_durations_s = list(order.segment_durations_s)
         chosen_rider.route_version += 1
         chosen_rider.current_segment_idx = 0
         chosen_rider.segment_progress = 0.0
@@ -300,6 +294,11 @@ class SimulationEngine:
             chosen_rider.route_coords[1][0],
             chosen_rider.route_coords[1][1],
         )
+        total_dist_km = sum(chosen_rider.segment_distances_m) / 1000.0
+        total_dur_hr = sum(chosen_rider.segment_durations_s) / 3600.0
+        chosen_rider.speed_kmh = (
+            round(total_dist_km / total_dur_hr, 2) if total_dur_hr > 0 else DEFAULT_BASE_SPEED_KMH
+        )
         chosen_rider.state = RiderState.EN_ROUTE_TO_PICKUP
         chosen_rider.pickup_approach_mins = DEFAULT_APPROACH_MINS
         order.rider_id = chosen_rider.rider_id
@@ -309,11 +308,10 @@ class SimulationEngine:
     def _calculate_piecewise_eta(
         self, order: OrderRecord, rider: Optional[RiderRecord]
     ) -> tuple[float, float, float]:
-        total_km = self._route_total_km(order.route_coords)
+        total_km = sum(order.segment_distances_m) / 1000.0
         if order.state == OrderState.DELIVERED:
             return 0.0, total_km, 0.0
 
-        speed_kmh = rider.speed_kmh if rider is not None else DEFAULT_BASE_SPEED_KMH
         start_idx = 0
         prog = 0.0
         if order.state == OrderState.OUT_FOR_DELIVERY and rider is not None:
@@ -322,19 +320,19 @@ class SimulationEngine:
 
         remaining_km = 0.0
         transit_mins = 0.0
-        for idx in range(start_idx, len(order.route_coords) - 1):
-            p1, p2 = order.route_coords[idx], order.route_coords[idx + 1]
-            seg_km = haversine_km(p1[0], p1[1], p2[0], p2[1])
+        for idx in range(start_idx, len(order.segment_distances_m)):
+            seg_km = order.segment_distances_m[idx] / 1000.0
+            seg_base_mins = order.segment_durations_s[idx] / 60.0
             if order.state == OrderState.OUT_FOR_DELIVERY and idx == start_idx:
                 seg_km *= 1.0 - prog
+                seg_base_mins *= 1.0 - prog
 
             traffic_mult = 1.0
             if rider is not None and idx < len(rider.segment_traffic_multipliers):
                 traffic_mult = max(1.0, rider.segment_traffic_multipliers[idx])
 
-            effective_speed_kmh = speed_kmh / traffic_mult
             remaining_km += seg_km
-            transit_mins += (seg_km / effective_speed_kmh) * 60.0
+            transit_mins += seg_base_mins * traffic_mult
 
         g_cost_km = (
             max(0.0, total_km - remaining_km)
@@ -412,7 +410,7 @@ class SimulationEngine:
             )
         else:
             raise ValidationDomainError(
-                "Coordinates or route_coords are required when SIM_DEMO_MODE is disabled"
+                "Grounded route_coords are required when OFFLINE_DEMO_MODE is disabled"
             )
 
         resolved_kpt = kpt_mins if kpt_mins is not None else default_kpt
@@ -430,6 +428,8 @@ class SimulationEngine:
         restaurant_coords: Optional[list[float]] = None,
         drop_coords: Optional[list[float]] = None,
         route_coords: Optional[list[list[float]]] = None,
+        segment_distances_m: Optional[list[float]] = None,
+        segment_durations_s: Optional[list[float]] = None,
         kpt_mins: Optional[float] = None,
         freshness_limit_mins: Optional[float] = None,
         buffer_mins: float = DEFAULT_BUFFER_MINS,
@@ -447,6 +447,9 @@ class SimulationEngine:
                     freshness_limit_mins=freshness_limit_mins,
                 )
             )
+            seg_dists_m, seg_durs_s = _compute_segment_metrics(
+                resolved_route, segment_distances_m, segment_durations_s
+            )
 
             target_dt: Optional[datetime] = None
             if target_time is not None:
@@ -459,9 +462,7 @@ class SimulationEngine:
             self._order_seq += 1
             order_id = f"ORD_{self._order_seq}"
 
-            total_km = self._route_total_km(resolved_route)
-            transit_mins = (total_km / DEFAULT_BASE_SPEED_KMH) * 60.0
-
+            transit_mins = sum(seg_durs_s) / 60.0
             if target_dt is not None:
                 kot_trigger_dt = self._compute_kot_trigger(
                     target_dt, resolved_kpt, transit_mins, buffer_mins
@@ -481,6 +482,8 @@ class SimulationEngine:
                 location=location,
                 state=initial_state,
                 route_coords=resolved_route,
+                segment_distances_m=seg_dists_m,
+                segment_durations_s=seg_durs_s,
                 created_at=self.sim_clock,
                 kot_trigger_dt=kot_trigger_dt,
                 target_time=target_dt,
@@ -550,7 +553,7 @@ class SimulationEngine:
                         else:
                             rider.state = RiderState.RIDER_WAITING_AT_RESTAURANT
 
-            # 3. Interpolate OUT_FOR_DELIVERY riders along route_coords
+            # 3. Advance OUT_FOR_DELIVERY riders using real segment distances and durations
             for rider in self.riders.values():
                 if rider.state != RiderState.OUT_FOR_DELIVERY or len(rider.route_coords) < 2:
                     continue
@@ -562,31 +565,28 @@ class SimulationEngine:
                             0.0, order.freshness_remaining_mins - sim_dt_mins
                         )
 
-                remaining_hours = sim_dt_seconds / 3600.0
+                remaining_dt_s = sim_dt_seconds
                 num_segments = len(rider.route_coords) - 1
 
-                while remaining_hours > 0.0 and rider.current_segment_idx < num_segments:
+                while remaining_dt_s > 0.0 and rider.current_segment_idx < num_segments:
                     idx = rider.current_segment_idx
-                    p1, p2 = rider.route_coords[idx], rider.route_coords[idx + 1]
-                    seg_km = haversine_km(p1[0], p1[1], p2[0], p2[1])
-                    if seg_km <= 1e-6:
+                    base_dur_s = rider.segment_durations_s[idx]
+                    traffic_mult = max(1.0, rider.segment_traffic_multipliers[idx])
+                    effective_dur_s = base_dur_s * traffic_mult
+
+                    if effective_dur_s <= 1e-6:
                         rider.current_segment_idx += 1
                         rider.segment_progress = 0.0
                         continue
 
-                    traffic_mult = max(1.0, rider.segment_traffic_multipliers[idx])
-                    effective_speed_kmh = rider.speed_kmh / traffic_mult
-                    rem_seg_km = seg_km * (1.0 - rider.segment_progress)
-                    travel_km = effective_speed_kmh * remaining_hours
-
-                    if travel_km >= rem_seg_km:
-                        used_hours = rem_seg_km / effective_speed_kmh
-                        remaining_hours -= used_hours
+                    rem_seg_s = effective_dur_s * (1.0 - rider.segment_progress)
+                    if remaining_dt_s >= rem_seg_s:
+                        remaining_dt_s -= rem_seg_s
                         rider.current_segment_idx += 1
                         rider.segment_progress = 0.0
                     else:
-                        rider.segment_progress += travel_km / seg_km
-                        remaining_hours = 0.0
+                        rider.segment_progress += remaining_dt_s / effective_dur_s
+                        remaining_dt_s = 0.0
 
                 if rider.current_segment_idx >= num_segments:
                     end_pt = rider.route_coords[-1]
@@ -596,13 +596,15 @@ class SimulationEngine:
                         order = self.orders.get(oid)
                         if order:
                             order.state = OrderState.DELIVERED
-                    # Idle invariant: clear route, traffic, and pooled arrays upon completion
                     rider.state = RiderState.IDLE
                     rider.pooled_order_ids = []
                     rider.route_coords = []
+                    rider.segment_distances_m = []
+                    rider.segment_durations_s = []
                     rider.segment_traffic_multipliers = []
                     rider.current_segment_idx = 0
                     rider.segment_progress = 0.0
+                    rider.speed_kmh = DEFAULT_BASE_SPEED_KMH
                 else:
                     idx = rider.current_segment_idx
                     p1, p2 = rider.route_coords[idx], rider.route_coords[idx + 1]
@@ -610,6 +612,13 @@ class SimulationEngine:
                     rider.lat = p1[0] + (p2[0] - p1[0]) * prog
                     rider.lon = p1[1] + (p2[1] - p1[1]) * prog
                     rider.bearing = compute_bearing(p1[0], p1[1], p2[0], p2[1])
+
+                    seg_dur_s = rider.segment_durations_s[idx] * max(
+                        1.0, rider.segment_traffic_multipliers[idx]
+                    )
+                    seg_km = rider.segment_distances_m[idx] / 1000.0
+                    if seg_dur_s > 1e-6:
+                        rider.speed_kmh = round(seg_km / (seg_dur_s / 3600.0), 2)
 
             self._update_active_algorithm()
             self._refresh_all_metrics()
