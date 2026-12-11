@@ -6,9 +6,12 @@ export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'er
 interface SimulationStoreState {
   connectionStatus: ConnectionStatus;
   snapshot: SimulationSnapshot | null;
+  lastSnapshotAt: number | null;
+  isStale: boolean;
   lastError: string | null;
   setConnectionStatus: (status: ConnectionStatus) => void;
-  setSnapshot: (snapshot: SimulationSnapshot) => void;
+  setSnapshot: (snapshot: SimulationSnapshot, receivedAt?: number) => void;
+  setStale: (isStale: boolean) => void;
   setError: (error: string | null) => void;
   reset: () => void;
 }
@@ -16,17 +19,36 @@ interface SimulationStoreState {
 export const useSimulationStore = create<SimulationStoreState>((set) => ({
   connectionStatus: 'disconnected',
   snapshot: null,
+  lastSnapshotAt: null,
+  isStale: false,
   lastError: null,
   setConnectionStatus: (connectionStatus) => {
     set({ connectionStatus });
   },
-  setSnapshot: (snapshot) => {
-    set({ snapshot, lastError: null });
+  setSnapshot: (snapshot, receivedAt = Date.now()) => {
+    set({
+      snapshot,
+      lastSnapshotAt: receivedAt,
+      isStale: false,
+      lastError: null,
+    });
+  },
+  setStale: (isStale) => {
+    set({ isStale });
   },
   setError: (lastError) => {
-    set({ lastError, connectionStatus: lastError ? 'error' : 'disconnected' });
+    set((state) => ({
+      lastError,
+      connectionStatus: lastError ? 'error' : state.connectionStatus,
+    }));
   },
   reset: () => {
-    set({ connectionStatus: 'disconnected', snapshot: null, lastError: null });
+    set({
+      connectionStatus: 'disconnected',
+      snapshot: null,
+      lastSnapshotAt: null,
+      isStale: false,
+      lastError: null,
+    });
   },
 }));

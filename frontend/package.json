@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "mock": "tsx mock-server/index.ts",
+    "dev:mock": "concurrently --names \"MOCK,WEB\" --prefix-colors \"yellow,cyan\" \"npm run mock\" \"npm run dev\"",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 5173 --strictPort",
     "lint": "eslint .",
@@ -35,7 +37,9 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.14",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.0.1",
+    "concurrently": "^10.1.0",
     "eslint": "^10.1.0",
     "eslint-config-prettier": "^10.1.0",
     "eslint-plugin-react-hooks": "^7.0.1",
@@ -43,9 +47,11 @@
     "jsdom": "^29.0.1",
     "prettier": "^3.8.1",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
     "typescript": "^6.0.2",
     "typescript-eslint": "^8.57.1",
     "vite": "^8.0.2",
-    "vitest": "^4.1.2"
+    "vitest": "^4.1.2",
+    "ws": "^8.23.2"
   }
 }
