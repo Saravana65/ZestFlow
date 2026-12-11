@@ -63,6 +63,8 @@ class Settings:
     sim_time_scale: float
     sim_tick_interval_seconds: float
     campus_delivery_radius_km: float
+    gbfs_order_threshold: int = 4
+    upper_bound_speed_kmh: float = 60.0
     timezone: tzinfo = IST_TZ
 
     @property
@@ -99,6 +101,8 @@ def load_settings() -> Settings:
         sim_time_scale=float(os.getenv("SIM_TIME_SCALE", "10.0")),
         sim_tick_interval_seconds=float(tick_raw),
         campus_delivery_radius_km=float(os.getenv("CAMPUS_DELIVERY_RADIUS_KM", "25.0")),
+        gbfs_order_threshold=int(os.getenv("GBFS_ORDER_THRESHOLD", "4")),
+        upper_bound_speed_kmh=float(os.getenv("UPPER_BOUND_SPEED_KMH", "60.0")),
     )
 
 

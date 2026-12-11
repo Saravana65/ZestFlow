@@ -4,78 +4,58 @@
 
 ---
 
-## Implementation Status (Phase 2)
+## Implementation Status (Phase 3)
 
 ### Implemented & Verified
-- **Nominatim Geocoding (`backend/agents/geocoding.py`):**
-  - Resolves restaurant names, branches, addresses, and campus locations with India bias (`countrycodes=in`) and optional campus-area search bias.
-  - Enforces OpenStreetMap Nominatim public policy: global `>= 1.0s` rate limit across the app, identifiable `User-Agent` (+ optional `NOMINATIM_CONTACT_EMAIL`), persistent caching, and no autocomplete/bulk abuse.
-  - Structured error handling for unknown (`LocationNotFoundError` -> `404`), ambiguous (`AmbiguousLocationError` -> `422`), invalid (`422`), and provider outages (`503`) without fabricating coordinates.
-- **OSRM Real-World Road Routing (`backend/agents/routing_provider.py`):**
-  - Integrates `/route/v1/driving` (`geometries=geojson`, `overview=full`, `steps=true`, `annotations=true`) and `/table/v1/driving` (travel-time & distance matrices).
-  - Extracts real street polylines, total distance (m), base duration (s), per-segment distances/durations, road names, and road-snapped pickup/drop waypoints.
-- **Coordinate Standardization & Geography (`backend/core/geography.py`):**
-  - Centralizes GeoJSON/OSRM `[lon, lat]` ↔ API contract `[lat, lon]` conversion, coordinate bounds validation, Haversine distance, campus gate registry, and spatial proximity clustering helpers.
-- **Asynchronous SQLite Persistent Cache (`backend/database/cache.py`):**
-  - Uses `aiosqlite` (WAL mode) with 4 tables (`geocoding_cache`, `route_cache`, `matrix_cache`, `provider_request_metadata`), configurable TTLs (30d geocoding, 24h routes/matrices), hit/miss/expiration stats, and concurrent duplicate-request coalescing.
-- **Autonomous Grounding & Real-World Simulation Movement (`backend/agents/grounding.py`, `backend/sim/state_machine.py`):**
-  - Grounds `POST /orders/create` and `POST /chaos/spawn-pool-order` into real road geometry; rider interpolation and ETA use actual segment distances and durations scaled by `segment_traffic_multipliers`.
-  - Preserves 100% compatibility with `docs/API_CONTRACT.md` and `contracts/simulation.schema.json`.
+- **Weighted Directed Graph (`backend/core/graph.py`):** `DirectedWeightedGraph` with `[lat, lon]` nodes, directed weighted edges (distance in m, base duration in s, traffic multipliers, availability blocking), adjacency lists, node/edge mutation, and polyline stitching.
+- **Dual Graph Construction (`backend/core/graph_builder.py`):**
+  - *Logistics Stop Graph:* Built from OSRM Table API matrices between pickups, campus gates, and drop-offs (omitting unreachable `null` entries; no straight-line fabrication).
+  - *Road-Network Graph:* Built from permitted OpenStreetMap JSON road extracts (`highway`, `oneway`, `junction=roundabout`) preserving street intersections and alternative corridors.
+- **Manual `heapq` Graph Search Algorithms (`backend/core/graph_search.py`):**
+  - **Dijkstra:** Shortest travel-time baseline rejecting negative edge costs and enforcing hard freshness deadlines.
+  - **A\* ($f(n) = g(n) + h(n)$):** Uses travel-time in minutes for `g(n)` and an admissible Haversine / upper-bound-speed travel-time lower bound in minutes for `h(n)`, with deterministic tie-breaking, node reopening, zero-heuristic fallback when upper-bound speed cannot be established, and hard freshness pruning.
+  - **Greedy Best-First Search ($f(n) = h(n)$):** Heuristic-ordered search with reachability and traffic-aware freshness feasibility checks.
+- **Automatic Algorithm Dispatcher (`backend/core/dispatcher.py`):** Configurable threshold (`GBFS_ORDER_THRESHOLD=4`): runs `A_STAR` for `< 4` active orders and `GREEDY_BEST_FIRST` for `>= 4` active orders, falling back to `A_STAR` if GBFS yields a freshness-infeasible path.
+- **Freshness-Aware Routing & Pooling Guard (`backend/core/heuristics.py`, `backend/sim/state_machine.py`):** Enforces freshness deadlines starting at `food_ready_time` (post-ready restaurant wait + transport time). Fixed `POST /chaos/spawn-pool-order` so restrictive dishes (e.g. ice cream at 8 min) retain short freshness limits and are never forced into pooling.
+- **Dynamic Traffic Rerouting (`POST /chaos/traffic`):** Validates `rider_id`, `route_version`, and `segment_index`, updates graph edge weights, reroutes from the next reachable waypoint without teleporting when an alternative road path exists (incrementing `route_version`), and honestly retains the current route with updated ETA when no alternative exists.
+- **Benchmark Suite (`backend/core/benchmark.py`):** Compares Dijkstra, A*, and GBFS across 7 scenarios (normal traffic, heavy congestion, alternative routes, blocked road, unreachable destination, 4+ active orders, restrictive freshness).
 
-### Partial / Simulation Estimates
-- **`active_algorithm` (`A_STAR` / `GREEDY_BEST_FIRST`):** Mode enum toggled at `>= 4` active orders; genuine A*/GBFS graph search is deferred to Phase 3.
-- **Preparation & Freshness Values:** Uses explicit configurable simulation estimates (`is_estimate=True`); Gemini telemetry is deferred to Phase 3.
-- **Unavailable Review Signals:** `live_pulse_score` remains `null` and `review_tags` remains `[]`.
-- **Offline Demo Mode (`OFFLINE_DEMO_MODE=true`):** Explicitly switches grounding to temporary campus fixtures (`backend/sim/fixtures.py`) for offline demos; disabled by default (`OFFLINE_DEMO_MODE=false`).
+### Measured Benchmark Snapshot (`core/benchmark.py`)
 
-### Planned (Phases 3–4)
-- Genuine road-graph extraction, Freshness-Constrained A* / GBFS routing, and multi-order pooling optimization.
-- Gemini Search Grounding and Rolling 48-Hour Live-Pulse exponential decay review scoring.
-- Live TomTom traffic, weather telemetry, and full React-Leaflet frontend integration.
+| Scenario | Algorithm | Path Found | Feasible | Cost (mins) | Explored | Ratio vs Dijkstra |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `1_normal_traffic` | `DIJKSTRA` / `A_STAR` | Yes | Yes | 5.00 | 7 / 7 | 1.00 |
+| `1_normal_traffic` | `GREEDY_BEST_FIRST` | Yes | Yes | 7.00 | 4 | 1.40 |
+| `2_heavy_congestion` | `DIJKSTRA` / `A_STAR` | Yes | Yes | 5.40 | 7 / 6 | 1.00 |
+| `3_alternative_routes` | `DIJKSTRA` / `A_STAR` | Yes | Yes | 5.40 | 6 / 5 | 1.00 |
+| `4_blocked_road` | `DIJKSTRA` / `A_STAR` | Yes | Yes | 5.40 | 7 / 6 | 1.00 |
+| `5_unreachable_destination` | All 3 | No | No | 0.00 | 7 | — |
+| `7_restrictive_freshness` (5.5m) | `A_STAR` | Yes | Yes | 5.40 | 6 | 1.00 |
+| `7_restrictive_freshness` (5.5m) | `GREEDY_BEST_FIRST` | No | No (viol 1.5m) | 7.00 | 4 | — |
 
----
-
-## Provider Policies, Attribution & Limitations
-- **Map Data Attribution:** Geocoding and road geometry rely on OpenStreetMap data (**`© OpenStreetMap contributors`**) via Nominatim and the public OSRM demo server.
-- **Public API Limits:** Public Nominatim enforces a strict **1 request/second** cap and public OSRM is best-effort without SLA; production/heavy load requires self-hosted Nominatim/OSRM instances. When both SQLite cache and live providers are unavailable (`OFFLINE_DEMO_MODE=false`), ZestFlow returns `HTTP 503` instead of fabricating coordinates.
-- **Real vs Simulated:** Road geometry, base distances, and base travel durations are real-world OSRM/OSM data; rider movement speed scaling (`SIM_TIME_SCALE`), traffic multipliers, kitchen delays, and KPT/freshness estimates are simulated.
+### Current Limitations & Planned (Phase 4)
+- **Street-Level Rerouting:** Without a loaded OSM road-network extract (`SimulationEngine(road_graph=...)`), a single OSRM polyline is treated honestly as a corridor (`street_rerouting_supported=False`) rather than fabricating intersections.
+- **KPT, Freshness & Reviews:** Dish prep/freshness values remain simulation estimates (`is_estimate=True`), and `live_pulse_score: null` / `review_tags: []` remain unimplemented until Gemini Search Grounding & Live-Pulse reviews in Phase 4.
+- **Multi-Order Pooling:** Provisional pooling checks pickup/drop proximity and batch freshness feasibility; full multi-order pickup-and-delivery VRP optimization belongs to Phase 4.
 
 ---
 
-## Configuration & Running Locally
+## Running & Testing Locally
 
-1. **Install dependencies:**
-   ```bash
-   pip install -r backend/requirements.txt
-   ```
+```bash
+pip install -r backend/requirements.txt
+cd backend
+uvicorn main:app --reload --port 8000
+```
 
-2. **Configure environment (`backend/.env`):**
-   ```bash
-   cp backend/.env.example backend/.env
-   ```
-   Key variables in `backend/.env.example`:
-   - `NOMINATIM_USER_AGENT=ZestFlow-Hackathon` (required before live requests)
-   - `NOMINATIM_CONTACT_EMAIL=` (recommended for public Nominatim)
-   - `NOMINATIM_RATE_LIMIT_SECONDS=1`
-   - `DATABASE_PATH=data/zestflow_cache.db`
-   - `OFFLINE_DEMO_MODE=false` (`true` enables offline fixture routes without internet)
+Run the full Phase 1–3 automated test suite (`46` tests):
+```bash
+cd backend
+python -m pytest -v
+```
 
-3. **Start the live backend server:**
-   ```bash
-   cd backend
-   uvicorn main:app --reload --port 8000
-   ```
-
-4. **Run the automated test suite (mocked external providers):**
-   ```bash
-   cd backend
-   pytest -v
-   ```
-
-5. **Limited live smoke test (with `OFFLINE_DEMO_MODE=false`):**
-   Start `uvicorn main:app --port 8000`, then post a real Hyderabad order:
-   ```bash
-   curl -X POST http://127.0.0.1:8000/orders/create \
-     -H "Content-Type: application/json" \
-     -d '{"restaurant":"Mehfil Biryani","food_item":"Chicken Dum Biryani","location":"Osmania University, Hyderabad","target_time":null}'
-   ```
+Run the 7-scenario algorithm benchmark:
+```bash
+cd backend
+python -c "from core.benchmark import run_benchmark_suite; print('\n'.join(str(r) for r in run_benchmark_suite()))"
+```

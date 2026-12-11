@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 
+from core.heuristics import classify_simulation_dish_defaults
+
 # ==============================================================================
 # PHASE 1 TEMPORARY SIMULATION FIXTURES
 # ==============================================================================
@@ -73,10 +75,5 @@ def resolve_demo_fixture_route(
         end_coord = [round(end_coord[0] + 0.004, 6), round(end_coord[1] + 0.004, 6)]
 
     route_coords = build_interpolated_route(start_coord, end_coord, steps=4)
-
-    item_lower = food_item.strip().lower()
-    if any(word in item_lower for word in ("ice cream", "sundae", "gelato", "shake")):
-        return route_coords, 4.0, 15.0
-    if any(word in item_lower for word in ("dosa", "shawarma", "burger", "fries")):
-        return route_coords, 6.0, 25.0
-    return route_coords, 8.0, 30.0
+    est_kpt, est_fresh = classify_simulation_dish_defaults(food_item)
+    return route_coords, est_kpt, est_fresh

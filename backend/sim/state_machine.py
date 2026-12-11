@@ -6,10 +6,18 @@ from datetime import datetime, timedelta, tzinfo
 from typing import Any, Optional
 
 from config import IST_TZ
+from core.dispatcher import AlgorithmDispatcher, DispatchOutcome
 from core.geography import (
     compute_bearing,
     haversine_km,
     match_pickup_and_dropoff,
+)
+from core.graph import DirectedWeightedGraph
+from core.graph_builder import GraphBuilder
+from core.heuristics import (
+    DEFAULT_UPPER_BOUND_SPEED_KMH,
+    classify_simulation_dish_defaults,
+    evaluate_order_freshness,
 )
 from models.responses import AlgorithmMode, OrderState, RiderState
 from sim.fixtures import build_interpolated_route, resolve_demo_fixture_route
@@ -21,7 +29,6 @@ MAX_POOL_SIZE = 3
 POOL_MIN_FRESHNESS_MINS = 20.0
 POOL_MAX_PICKUP_DELTA_KM = 0.35
 POOL_MAX_DROP_DELTA_KM = 0.50
-GBFS_ACTIVE_ORDER_THRESHOLD = 4
 
 
 class NotFoundError(Exception):
@@ -87,9 +94,10 @@ class OrderRecord:
     freshness_remaining_mins: float
     rider_id: Optional[str] = None
     live_eta_mins: float = 0.0
-    g_cost: float = 0.0
-    h_cost: float = 0.0
+    g_cost: float = 0.0  # Elapsed travel time in minutes
+    h_cost: float = 0.0  # Admissible remaining travel-time heuristic in minutes
     is_pooled: bool = False
+    executed_algorithm: str = "A_STAR"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -109,7 +117,7 @@ class OrderRecord:
             "live_eta_mins": round(self.live_eta_mins, 2),
             "freshness_limit_mins": round(self.freshness_limit_mins, 2),
             "freshness_remaining_mins": round(self.freshness_remaining_mins, 2),
-            # Phase 2: Gemini / Live-Pulse review scoring remains unimplemented (Phase 3)
+            # Phase 3: Live-Pulse reviews remain unimplemented (Phase 4)
             "live_pulse_score": None,
             "review_tags": [],
             "is_pooled": self.is_pooled,
@@ -136,6 +144,9 @@ class RiderRecord:
     g_cost: float = 0.0
     h_cost: float = 0.0
     pickup_approach_mins: float = 0.0
+    active_graph: Optional[DirectedWeightedGraph] = None
+    graph_node_path: list[str] = field(default_factory=list)
+    executed_algorithm: str = "A_STAR"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -161,11 +172,12 @@ class RiderRecord:
 
 class SimulationEngine:
     """
-    Async-safe discrete-time campus delivery state machine (Phase 2: real-world OSRM segments).
+    Async-safe discrete-time campus delivery state machine (Phase 3: Graph Search Integration).
 
-    Note on active_algorithm:
-    Genuine A*, GBFS, and road-graph extraction belong to Phase 3. In Phase 2,
-    active_algorithm remains the contract mode indicator toggled by active order density.
+    - Uses AlgorithmDispatcher to genuinely execute A* or Greedy Best-First Search
+      (with A* fallback when GBFS produces an infeasible freshness path).
+    - Keeps g_cost (accumulated travel-time in minutes) and h_cost (admissible remaining
+      travel-time heuristic in minutes) in consistent units matching live_eta_mins.
     """
 
     def __init__(
@@ -173,10 +185,19 @@ class SimulationEngine:
         time_scale: float = 10.0,
         demo_mode: bool = False,
         timezone: tzinfo = IST_TZ,
+        gbfs_order_threshold: int = 4,
+        upper_bound_speed_kmh: float = DEFAULT_UPPER_BOUND_SPEED_KMH,
+        road_graph: Optional[DirectedWeightedGraph] = None,
     ) -> None:
         self.time_scale = time_scale
         self.demo_mode = demo_mode
         self.timezone = timezone
+        self.upper_bound_speed_kmh = upper_bound_speed_kmh
+        self.dispatcher = AlgorithmDispatcher(
+            gbfs_order_threshold=gbfs_order_threshold,
+            upper_bound_speed_kmh=upper_bound_speed_kmh,
+        )
+        self.road_graph = road_graph
         self.lock = asyncio.Lock()
         self.running: bool = True
         self.sim_clock: datetime = datetime.now(self.timezone)
@@ -201,11 +222,9 @@ class SimulationEngine:
     def _active_order_count(self) -> int:
         return sum(1 for order in self.orders.values() if order.state != OrderState.DELIVERED)
 
-    def _update_active_algorithm(self) -> None:
-        if self._active_order_count() >= GBFS_ACTIVE_ORDER_THRESHOLD:
-            self.active_algorithm = AlgorithmMode.GREEDY_BEST_FIRST
-        else:
-            self.active_algorithm = AlgorithmMode.A_STAR
+    def _update_active_algorithm(self) -> AlgorithmMode:
+        self.active_algorithm = self.dispatcher.select_algorithm(self._active_order_count())
+        return self.active_algorithm
 
     def _compute_kot_trigger(
         self,
@@ -218,49 +237,184 @@ class SimulationEngine:
         lead_mins = max(0.0, kpt_mins + transit_mins + buffer_mins)
         return target_dt - timedelta(minutes=lead_mins)
 
-    def _routes_compatible_for_provisional_pooling(
-        self, order: OrderRecord, rider: RiderRecord
-    ) -> bool:
+    def _find_nearest_graph_node(
+        self, graph: DirectedWeightedGraph, lat: float, lon: float, max_km: float = 1.0
+    ) -> Optional[str]:
+        best_id: Optional[str] = None
+        best_dist = float("inf")
+        for nid, node in graph.nodes.items():
+            d = haversine_km(lat, lon, node.lat, node.lon)
+            if d < best_dist:
+                best_dist = d
+                best_id = nid
+        if best_id is not None and best_dist <= max_km:
+            return best_id
+        return None
+
+    def _plan_route_on_graph(
+        self,
+        route_coords: list[list[float]],
+        seg_dists_m: list[float],
+        seg_durs_s: list[float],
+        freshness_deadline_mins: Optional[float] = None,
+    ) -> tuple[
+        DirectedWeightedGraph,
+        list[str],
+        list[list[float]],
+        list[float],
+        list[float],
+        list[float],
+        DispatchOutcome,
+    ]:
+        """
+        Execute genuine graph search via AlgorithmDispatcher on either the attached
+        road_graph (when pickup & drop map onto it) or a corridor graph of the OSRM route.
+        """
+        active_count = self._active_order_count()
+
+        if self.road_graph is not None and self.road_graph.nodes:
+            s_node = self._find_nearest_graph_node(
+                self.road_graph, route_coords[0][0], route_coords[0][1]
+            )
+            g_node = self._find_nearest_graph_node(
+                self.road_graph, route_coords[-1][0], route_coords[-1][1]
+            )
+            if s_node is not None and g_node is not None and s_node != g_node:
+                outcome = self.dispatcher.route_with_dispatch(
+                    graph=self.road_graph,
+                    start_id=s_node,
+                    goal_id=g_node,
+                    active_zone_orders=active_count,
+                    freshness_deadline_mins=freshness_deadline_mins,
+                )
+                if outcome.search_result.path_found and outcome.search_result.edges:
+                    r_coords, r_dists, r_durs, r_mults = (
+                        self.road_graph.stitch_edge_geometry(outcome.search_result.edges)
+                    )
+                    return (
+                        self.road_graph,
+                        outcome.search_result.node_path,
+                        r_coords,
+                        r_dists,
+                        r_durs,
+                        r_mults,
+                        outcome,
+                    )
+
+        corridor_graph, node_ids = GraphBuilder.build_route_corridor_graph(
+            route_coords=route_coords,
+            segment_distances_m=seg_dists_m,
+            segment_durations_s=seg_durs_s,
+        )
+        outcome = self.dispatcher.route_with_dispatch(
+            graph=corridor_graph,
+            start_id=node_ids[0],
+            goal_id=node_ids[-1],
+            active_zone_orders=active_count,
+            freshness_deadline_mins=freshness_deadline_mins,
+        )
+        if outcome.search_result.path_found and outcome.search_result.edges:
+            r_coords, r_dists, r_durs, r_mults = corridor_graph.stitch_edge_geometry(
+                outcome.search_result.edges
+            )
+            return (
+                corridor_graph,
+                outcome.search_result.node_path,
+                r_coords,
+                r_dists,
+                r_durs,
+                r_mults,
+                outcome,
+            )
+
+        # If freshness deadline made even the sole corridor infeasible, preserve geometry for ETA reporting
+        return (
+            corridor_graph,
+            node_ids,
+            route_coords,
+            seg_dists_m,
+            seg_durs_s,
+            [1.0] * len(seg_dists_m),
+            outcome,
+        )
+
+    def _can_pool_with_rider(self, order: OrderRecord, rider: RiderRecord) -> bool:
+        """
+        Verify provisional pooling compatibility:
+        1. Restrictive freshness orders (< POOL_MIN_FRESHNESS_MINS, e.g. ice cream) are never pooled.
+        2. Rider availability (EN_ROUTE_TO_PICKUP or RIDER_WAITING_AT_RESTAURANT) & batch cap < 3.
+        3. Pickup & drop-off route proximity.
+        4. Freshness deadline feasibility for BOTH the new order AND every existing order in the batch.
+        """
         if order.freshness_limit_mins < POOL_MIN_FRESHNESS_MINS:
+            return False
+        if rider.state not in (
+            RiderState.EN_ROUTE_TO_PICKUP,
+            RiderState.RIDER_WAITING_AT_RESTAURANT,
+        ):
+            return False
+        if not (1 <= len(rider.pooled_order_ids) < MAX_POOL_SIZE):
             return False
         if not rider.route_coords:
             return False
-        if not all(
-            oid in self.orders
-            and self.orders[oid].freshness_limit_mins >= POOL_MIN_FRESHNESS_MINS
-            and self.orders[oid].state != OrderState.DELIVERED
+
+        existing_orders = [
+            self.orders[oid]
             for oid in rider.pooled_order_ids
-        ):
+            if oid in self.orders and self.orders[oid].state != OrderState.DELIVERED
+        ]
+        if not existing_orders:
+            return False
+        if any(o.freshness_limit_mins < POOL_MIN_FRESHNESS_MINS for o in existing_orders):
             return False
 
-        return match_pickup_and_dropoff(
+        if not match_pickup_and_dropoff(
             order.route_coords[0],
             order.route_coords[-1],
             rider.route_coords[0],
             rider.route_coords[-1],
             max_pickup_km=POOL_MAX_PICKUP_DELTA_KM,
             max_drop_km=POOL_MAX_DROP_DELTA_KM,
+        ):
+            return False
+
+        # Compute predicted departure time (when ALL orders in batch finish KPT & rider arrives)
+        batch_orders = existing_orders + [order]
+        max_wait_mins = max(
+            [rider.pickup_approach_mins] + [o.kpt_remaining_mins for o in batch_orders]
         )
+        predicted_pickup_time = self.sim_clock + timedelta(minutes=max_wait_mins)
+        transit_mins = sum(
+            rider.segment_durations_s[i] * max(1.0, rider.segment_traffic_multipliers[i])
+            for i in range(len(rider.segment_durations_s))
+        ) / 60.0
+
+        for candidate in batch_orders:
+            food_ready_time = self.sim_clock + timedelta(minutes=candidate.kpt_remaining_mins)
+            eval_res = evaluate_order_freshness(
+                food_ready_time=food_ready_time,
+                predicted_pickup_time=predicted_pickup_time,
+                transit_duration_mins=transit_mins,
+                freshness_limit_mins=candidate.freshness_limit_mins,
+            )
+            if not eval_res.is_feasible:
+                return False
+
+        return True
 
     def _assign_or_pool_rider(self, order: OrderRecord) -> RiderRecord:
         self._update_active_algorithm()
 
         chosen_rider: Optional[RiderRecord] = None
         for rider in self.riders.values():
-            if rider.state not in (
-                RiderState.EN_ROUTE_TO_PICKUP,
-                RiderState.RIDER_WAITING_AT_RESTAURANT,
-            ):
-                continue
-            if not (1 <= len(rider.pooled_order_ids) < MAX_POOL_SIZE):
-                continue
-            if self._routes_compatible_for_provisional_pooling(order, rider):
+            if self._can_pool_with_rider(order, rider):
                 chosen_rider = rider
                 break
 
         if chosen_rider is not None:
             chosen_rider.pooled_order_ids.append(order.order_id)
             order.rider_id = chosen_rider.rider_id
+            order.executed_algorithm = chosen_rider.executed_algorithm
             for oid in chosen_rider.pooled_order_ids:
                 self.orders[oid].is_pooled = len(chosen_rider.pooled_order_ids) > 1
             if chosen_rider.pickup_approach_mins <= 0.0 and order.kpt_remaining_mins > 0.0:
@@ -276,16 +430,31 @@ class SimulationEngine:
             start_pt = order.route_coords[0]
             chosen_rider = self._create_rider(start_pt[0], start_pt[1])
 
+        graph, node_path, r_coords, r_dists, r_durs, r_mults, outcome = (
+            self._plan_route_on_graph(
+                route_coords=order.route_coords,
+                seg_dists_m=order.segment_distances_m,
+                seg_durs_s=order.segment_durations_s,
+                freshness_deadline_mins=order.freshness_limit_mins,
+            )
+        )
+
+        order.route_coords = r_coords
+        order.segment_distances_m = r_dists
+        order.segment_durations_s = r_durs
+        order.executed_algorithm = outcome.executed_algorithm
+
+        chosen_rider.active_graph = graph
+        chosen_rider.graph_node_path = node_path
+        chosen_rider.executed_algorithm = outcome.executed_algorithm
         chosen_rider.pooled_order_ids = [order.order_id]
-        chosen_rider.route_coords = [list(pt) for pt in order.route_coords]
-        chosen_rider.segment_distances_m = list(order.segment_distances_m)
-        chosen_rider.segment_durations_s = list(order.segment_durations_s)
+        chosen_rider.route_coords = [list(pt) for pt in r_coords]
+        chosen_rider.segment_distances_m = list(r_dists)
+        chosen_rider.segment_durations_s = list(r_durs)
         chosen_rider.route_version += 1
         chosen_rider.current_segment_idx = 0
         chosen_rider.segment_progress = 0.0
-        chosen_rider.segment_traffic_multipliers = [1.0] * (
-            len(chosen_rider.route_coords) - 1
-        )
+        chosen_rider.segment_traffic_multipliers = list(r_mults)
         chosen_rider.lat = chosen_rider.route_coords[0][0]
         chosen_rider.lon = chosen_rider.route_coords[0][1]
         chosen_rider.bearing = compute_bearing(
@@ -308,56 +477,78 @@ class SimulationEngine:
     def _calculate_piecewise_eta(
         self, order: OrderRecord, rider: Optional[RiderRecord]
     ) -> tuple[float, float, float]:
-        total_km = sum(order.segment_distances_m) / 1000.0
+        """
+        Compute (live_eta_mins, g_cost_mins, h_cost_mins) in consistent minute units:
+        - g_cost: elapsed delivery travel-time in minutes so far.
+        - h_cost: admissible remaining Haversine travel-time heuristic in minutes.
+        """
+        total_base_mins = sum(order.segment_durations_s) / 60.0
         if order.state == OrderState.DELIVERED:
-            return 0.0, total_km, 0.0
+            if rider is not None and rider.segment_durations_s:
+                delivered_mins = sum(
+                    rider.segment_durations_s[i] * max(1.0, rider.segment_traffic_multipliers[i])
+                    for i in range(len(rider.segment_durations_s))
+                ) / 60.0
+                return 0.0, delivered_mins, 0.0
+            return 0.0, total_base_mins, 0.0
 
         start_idx = 0
         prog = 0.0
+        elapsed_travel_mins = 0.0
+        current_lat, current_lon = order.route_coords[0][0], order.route_coords[0][1]
+
         if order.state == OrderState.OUT_FOR_DELIVERY and rider is not None:
             start_idx = min(rider.current_segment_idx, max(0, len(order.route_coords) - 1))
             prog = max(0.0, min(1.0, rider.segment_progress))
+            current_lat, current_lon = rider.lat, rider.lon
+            for idx in range(start_idx):
+                mult = (
+                    max(1.0, rider.segment_traffic_multipliers[idx])
+                    if idx < len(rider.segment_traffic_multipliers)
+                    else 1.0
+                )
+                elapsed_travel_mins += (order.segment_durations_s[idx] * mult) / 60.0
+            if start_idx < len(order.segment_durations_s):
+                mult = (
+                    max(1.0, rider.segment_traffic_multipliers[start_idx])
+                    if start_idx < len(rider.segment_traffic_multipliers)
+                    else 1.0
+                )
+                elapsed_travel_mins += (
+                    order.segment_durations_s[start_idx] * mult * prog
+                ) / 60.0
 
-        remaining_km = 0.0
-        transit_mins = 0.0
-        for idx in range(start_idx, len(order.segment_distances_m)):
-            seg_km = order.segment_distances_m[idx] / 1000.0
+        remaining_transit_mins = 0.0
+        for idx in range(start_idx, len(order.segment_durations_s)):
             seg_base_mins = order.segment_durations_s[idx] / 60.0
             if order.state == OrderState.OUT_FOR_DELIVERY and idx == start_idx:
-                seg_km *= 1.0 - prog
                 seg_base_mins *= 1.0 - prog
 
-            traffic_mult = 1.0
+            mult = 1.0
             if rider is not None and idx < len(rider.segment_traffic_multipliers):
-                traffic_mult = max(1.0, rider.segment_traffic_multipliers[idx])
-
-            remaining_km += seg_km
-            transit_mins += seg_base_mins * traffic_mult
-
-        g_cost_km = (
-            max(0.0, total_km - remaining_km)
-            if order.state == OrderState.OUT_FOR_DELIVERY
-            else 0.0
-        )
+                mult = max(1.0, rider.segment_traffic_multipliers[idx])
+            remaining_transit_mins += seg_base_mins * mult
 
         if order.state == OrderState.SCHEDULED_HOLD:
             hold_mins = max(
                 0.0, (order.kot_trigger_dt - self.sim_clock).total_seconds() / 60.0
             )
-            live_eta_mins = hold_mins + order.kpt_remaining_mins + transit_mins
+            live_eta_mins = hold_mins + order.kpt_remaining_mins + remaining_transit_mins
         elif order.state == OrderState.KOT_FIRED_PREPARING:
             approach_mins = (
                 rider.pickup_approach_mins if rider is not None else DEFAULT_APPROACH_MINS
             )
-            live_eta_mins = max(order.kpt_remaining_mins, approach_mins) + transit_mins
+            live_eta_mins = max(order.kpt_remaining_mins, approach_mins) + remaining_transit_mins
         elif order.state == OrderState.RIDER_WAITING_AT_RESTAURANT:
-            live_eta_mins = order.kpt_remaining_mins + transit_mins
+            live_eta_mins = order.kpt_remaining_mins + remaining_transit_mins
         else:  # OUT_FOR_DELIVERY
-            live_eta_mins = transit_mins
+            live_eta_mins = remaining_transit_mins
 
-        freshness_penalty = max(0.0, live_eta_mins - order.freshness_remaining_mins)
-        h_cost = (1.0 * remaining_km) + (5.0 * freshness_penalty)
-        return live_eta_mins, g_cost_km, h_cost
+        drop_lat, drop_lon = order.route_coords[-1][0], order.route_coords[-1][1]
+        direct_rem_km = haversine_km(current_lat, current_lon, drop_lat, drop_lon)
+        h_cost_mins = (direct_rem_km / self.upper_bound_speed_kmh) * 60.0
+
+        return live_eta_mins, elapsed_travel_mins, h_cost_mins
 
     def _refresh_all_metrics(self) -> None:
         for order in self.orders.values():
@@ -398,14 +589,13 @@ class SimulationEngine:
         kpt_mins: Optional[float],
         freshness_limit_mins: Optional[float],
     ) -> tuple[list[list[float]], float, float]:
+        est_kpt, est_fresh = classify_simulation_dish_defaults(food_item)
         if route_coords is not None:
             resolved_route = [list(pt) for pt in route_coords]
-            default_kpt, default_freshness = 8.0, 25.0
         elif restaurant_coords is not None and drop_coords is not None:
             resolved_route = build_interpolated_route(restaurant_coords, drop_coords, steps=4)
-            default_kpt, default_freshness = 8.0, 25.0
         elif self.demo_mode:
-            resolved_route, default_kpt, default_freshness = resolve_demo_fixture_route(
+            resolved_route, est_kpt, est_fresh = resolve_demo_fixture_route(
                 restaurant, location, food_item
             )
         else:
@@ -413,9 +603,9 @@ class SimulationEngine:
                 "Grounded route_coords are required when OFFLINE_DEMO_MODE is disabled"
             )
 
-        resolved_kpt = kpt_mins if kpt_mins is not None else default_kpt
+        resolved_kpt = kpt_mins if kpt_mins is not None else est_kpt
         resolved_freshness = (
-            freshness_limit_mins if freshness_limit_mins is not None else default_freshness
+            freshness_limit_mins if freshness_limit_mins is not None else est_fresh
         )
         return resolved_route, resolved_kpt, resolved_freshness
 
@@ -492,6 +682,7 @@ class SimulationEngine:
                 kpt_remaining_mins=max(0.0, resolved_kpt),
                 freshness_limit_mins=resolved_freshness,
                 freshness_remaining_mins=resolved_freshness,
+                executed_algorithm=self._update_active_algorithm().value,
             )
             self.orders[order_id] = order
 
@@ -553,7 +744,7 @@ class SimulationEngine:
                         else:
                             rider.state = RiderState.RIDER_WAITING_AT_RESTAURANT
 
-            # 3. Advance OUT_FOR_DELIVERY riders using real segment distances and durations
+            # 3. Advance OUT_FOR_DELIVERY riders along real segment distances & durations
             for rider in self.riders.values():
                 if rider.state != RiderState.OUT_FOR_DELIVERY or len(rider.route_coords) < 2:
                     continue
@@ -605,6 +796,8 @@ class SimulationEngine:
                     rider.current_segment_idx = 0
                     rider.segment_progress = 0.0
                     rider.speed_kmh = DEFAULT_BASE_SPEED_KMH
+                    rider.active_graph = None
+                    rider.graph_node_path = []
                 else:
                     idx = rider.current_segment_idx
                     p1, p2 = rider.route_coords[idx], rider.route_coords[idx + 1]
@@ -622,6 +815,100 @@ class SimulationEngine:
 
             self._update_active_algorithm()
             self._refresh_all_metrics()
+
+    def _attempt_traffic_reroute(self, rider: RiderRecord, congested_segment_idx: int) -> bool:
+        """
+        Update the active graph edge weight and re-search for an alternative feasible path
+        when the rider's graph supports street/stop rerouting.
+        Preserves already-travelled segments so the rider never teleports.
+        Returns True ONLY if route geometry genuinely changed (and increments route_version).
+        """
+        graph = rider.active_graph
+        node_path = rider.graph_node_path
+        if (
+            graph is None
+            or not graph.street_rerouting_supported
+            or len(node_path) != len(rider.route_coords)
+        ):
+            return False
+
+        # Update affected edge weight in the graph
+        if congested_segment_idx < len(node_path) - 1:
+            u = node_path[congested_segment_idx]
+            v = node_path[congested_segment_idx + 1]
+            try:
+                graph.update_edge_weight(
+                    u,
+                    v,
+                    traffic_multiplier=rider.segment_traffic_multipliers[congested_segment_idx],
+                )
+            except KeyError:
+                return False
+
+        # Choose reroute anchor without teleporting:
+        # - Before delivery begins, reroute from pickup origin (index 0)
+        # - During delivery, preserve segment being traversed up to next node (current_segment_idx + 1)
+        if rider.state in (RiderState.EN_ROUTE_TO_PICKUP, RiderState.RIDER_WAITING_AT_RESTAURANT):
+            anchor_idx = 0
+        else:
+            anchor_idx = min(rider.current_segment_idx + 1, len(node_path) - 1)
+
+        if anchor_idx >= len(node_path) - 1:
+            return False
+
+        anchor_node = node_path[anchor_idx]
+        goal_node = node_path[-1]
+
+        # Compute remaining travel time on current path from anchor_idx
+        current_rem_mins = sum(
+            rider.segment_durations_s[i] * max(1.0, rider.segment_traffic_multipliers[i])
+            for i in range(anchor_idx, len(rider.segment_durations_s))
+        ) / 60.0
+
+        outcome = self.dispatcher.route_with_dispatch(
+            graph=graph,
+            start_id=anchor_node,
+            goal_id=goal_node,
+            active_zone_orders=self._active_order_count(),
+        )
+        res = outcome.search_result
+        if not res.path_found or not res.edges:
+            return False
+
+        if res.node_path == node_path[anchor_idx:]:
+            return False
+
+        if res.total_cost_mins >= current_rem_mins - 1e-4:
+            return False
+
+        new_tail_coords, new_tail_dists, new_tail_durs, new_tail_mults = (
+            graph.stitch_edge_geometry(res.edges)
+        )
+        if len(new_tail_coords) < 2:
+            return False
+
+        # Splice preserved travelled prefix + new tail geometry
+        prefix_coords = [list(pt) for pt in rider.route_coords[: anchor_idx + 1]]
+        prefix_dists = list(rider.segment_distances_m[:anchor_idx])
+        prefix_durs = list(rider.segment_durations_s[:anchor_idx])
+        prefix_mults = list(rider.segment_traffic_multipliers[:anchor_idx])
+
+        rider.route_coords = prefix_coords + [list(pt) for pt in new_tail_coords[1:]]
+        rider.segment_distances_m = prefix_dists + new_tail_dists
+        rider.segment_durations_s = prefix_durs + new_tail_durs
+        rider.segment_traffic_multipliers = prefix_mults + new_tail_mults
+        rider.graph_node_path = list(node_path[:anchor_idx]) + list(res.node_path)
+        rider.executed_algorithm = outcome.executed_algorithm
+        rider.route_version += 1
+
+        for oid in rider.pooled_order_ids:
+            if oid in self.orders:
+                self.orders[oid].route_coords = [list(pt) for pt in rider.route_coords]
+                self.orders[oid].segment_distances_m = list(rider.segment_distances_m)
+                self.orders[oid].segment_durations_s = list(rider.segment_durations_s)
+                self.orders[oid].executed_algorithm = outcome.executed_algorithm
+
+        return True
 
     async def inject_traffic_jam(
         self,
@@ -653,12 +940,19 @@ class SimulationEngine:
                 )
 
             rider.segment_traffic_multipliers[segment_index] = float(traffic_multiplier)
+            rerouted = self._attempt_traffic_reroute(rider, segment_index)
             self._refresh_all_metrics()
+
+            suffix = (
+                f"rerouted via {rider.executed_algorithm} (route_version {rider.route_version})"
+                if rerouted
+                else f"no alternative path available, retained route_version {rider.route_version}"
+            )
             return {
                 "success": True,
                 "message": (
                     f"Applied {traffic_multiplier}x traffic multiplier to "
-                    f"{rider_id} segment {segment_index} (route_version {route_version})"
+                    f"{rider_id} segment {segment_index}; {suffix}"
                 ),
             }
 

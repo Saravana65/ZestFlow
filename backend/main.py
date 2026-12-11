@@ -106,6 +106,8 @@ engine = SimulationEngine(
     time_scale=settings.sim_time_scale,
     demo_mode=settings.offline_demo_mode,
     timezone=settings.timezone,
+    gbfs_order_threshold=settings.gbfs_order_threshold,
+    upper_bound_speed_kmh=settings.upper_bound_speed_kmh,
 )
 manager = ConnectionManager()
 _simulation_task: Optional[asyncio.Task[None]] = None
@@ -161,7 +163,6 @@ app.add_middleware(
 
 async def _ground_and_create_order(
     payload: CreateOrderRequest | SpawnPoolOrderRequest,
-    default_freshness_override: Optional[float] = None,
 ) -> dict[str, Any]:
     try:
         grounded = await grounding_agent.ground_order(
@@ -175,11 +176,7 @@ async def _ground_and_create_order(
         freshness = (
             payload.freshness_limit_mins
             if payload.freshness_limit_mins is not None
-            else (
-                default_freshness_override
-                if default_freshness_override is not None
-                else grounded.estimated_freshness_limit_mins
-            )
+            else grounded.estimated_freshness_limit_mins
         )
         kpt = (
             payload.kpt_mins
@@ -318,7 +315,7 @@ async def chaos_kitchen_delay(payload: KitchenDelayRequest) -> dict[str, Any]:
 
 @app.post("/chaos/spawn-pool-order", response_model=SpawnPoolOrderResponse)
 async def chaos_spawn_pool_order(payload: SpawnPoolOrderRequest) -> dict[str, Any]:
-    order = await _ground_and_create_order(payload, default_freshness_override=25.0)
+    order = await _ground_and_create_order(payload)
     return {
         "success": True,
         "order_id": order["order_id"],

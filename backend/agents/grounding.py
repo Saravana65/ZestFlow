@@ -10,6 +10,7 @@ from agents.geocoding import GeocodingResult, NominatimGeocoder
 from agents.routing_provider import OSRMRouteResult, OSRMRoutingProvider
 from config import IST_TZ
 from core.geography import haversine_km, validate_lat_lon
+from core.heuristics import classify_simulation_dish_defaults
 from sim.fixtures import build_interpolated_route, resolve_demo_fixture_route
 
 
@@ -36,15 +37,10 @@ class GroundedOrderResult(BaseModel):
 
 def estimate_simulation_prep_and_freshness(food_item: str) -> tuple[float, float]:
     """
-    Phase 2 configurable simulation estimate for KPT and freshness limit.
+    Configurable simulation estimate for KPT and freshness limit.
     Explicitly an estimate (NOT real kitchen telemetry or Gemini grounding).
     """
-    item = food_item.strip().lower()
-    if any(word in item for word in ("ice cream", "sundae", "gelato", "shake", "cold coffee")):
-        return 4.0, 15.0
-    if any(word in item for word in ("dosa", "shawarma", "burger", "fries", "noodles")):
-        return 6.0, 25.0
-    return 8.0, 30.0
+    return classify_simulation_dish_defaults(food_item)
 
 
 class AutonomousGroundingAgent:
