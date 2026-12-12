@@ -153,6 +153,12 @@ class OrderRecord:
     delivery_prediction: Optional[DeliveryPrediction] = None
     initial_traffic_multipliers: list[float] = field(default_factory=list)
     weather_uncertainty_factor: float = 0.0
+    restaurant_id: Optional[str] = None
+    menu_item_id: Optional[str] = None
+    location_id: Optional[str] = None
+    campus_zone_id: Optional[str] = None
+    price_inr: Optional[float] = None
+    dietary_type: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return {

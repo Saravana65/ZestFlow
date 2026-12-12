@@ -40,9 +40,12 @@ def _validate_non_empty_str(value: str, field_name: str) -> str:
 class OrderBaseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    restaurant: str = Field(..., min_length=1, max_length=120)
-    food_item: str = Field(..., min_length=1, max_length=120)
-    location: str = Field(..., min_length=1, max_length=120)
+    restaurant: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    food_item: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    location: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    restaurant_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    menu_item_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    location_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
     target_time: Optional[datetime] = None
     restaurant_coords: Optional[list[float]] = None
     drop_coords: Optional[list[float]] = None
@@ -50,9 +53,11 @@ class OrderBaseRequest(BaseModel):
     kpt_mins: Optional[float] = Field(default=None, ge=0.0, le=180.0)
     freshness_limit_mins: Optional[float] = Field(default=None, gt=0.0, le=180.0)
 
-    @field_validator("restaurant", "food_item", "location")
+    @field_validator("restaurant", "food_item", "location", "restaurant_id", "menu_item_id", "location_id")
     @classmethod
-    def check_non_empty(cls, value: str, info) -> str:
+    def check_non_empty(cls, value: Optional[str], info) -> Optional[str]:
+        if value is None:
+            return None
         return _validate_non_empty_str(value, info.field_name)
 
     @field_validator("target_time")
@@ -82,6 +87,12 @@ class OrderBaseRequest(BaseModel):
 
     @model_validator(mode="after")
     def check_coord_pairing(self) -> "OrderBaseRequest":
+        if not self.restaurant and not self.restaurant_id:
+            raise ValueError("Either restaurant or restaurant_id must be provided")
+        if not self.food_item and not self.menu_item_id:
+            raise ValueError("Either food_item or menu_item_id must be provided")
+        if not self.location and not self.location_id:
+            raise ValueError("Either location or location_id must be provided")
         if (self.restaurant_coords is None) != (self.drop_coords is None):
             raise ValueError(
                 "restaurant_coords and drop_coords must both be provided when specifying endpoint coordinates"

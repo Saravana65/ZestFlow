@@ -33,6 +33,8 @@ from agents.weather_provider import OpenMeteoWeatherProvider
 from agents.web_grounding import WebGroundingAgent
 from config import settings
 from core.ai_budget import AIBudgetConfig, AIBudgetGuard
+from core.catalogue import catalogue_service
+from core.clustering import ClusteringConfig, ClusterOrderPoint, find_geographic_pool_candidates
 from core.environment_manager import EnvironmentManager
 from core.food_profile import build_rule_based_food_intelligence
 from core.prep_time import PrepTimeEstimator
@@ -61,6 +63,20 @@ from database.review_repository import (
     ReviewRepository,
 )
 from database.scheduled_order_repository import ScheduledOrderRepository
+from models.catalogue import (
+    CampusLocationsResponse,
+    CategoriesListResponse,
+    DietaryType,
+    EligiblePoolingOpportunity,
+    EligiblePoolingResponse,
+    OrderDetailView,
+    OrderListResponse,
+    RestaurantDetailResponse,
+    RestaurantMenuResponse,
+    RestaurantPulseResponse,
+    RestaurantsListResponse,
+    SearchResponse,
+)
 from models.environment import (
     EnvironmentStatusResponse,
     TrafficEndpointResponse,
@@ -467,19 +483,93 @@ def _enforce_chaos_guard(x_admin_key: Optional[str]) -> None:
 async def _ground_and_create_order(
     payload: CreateOrderRequest | SpawnPoolOrderRequest,
 ) -> dict[str, Any]:
+    rest_entry = None
+    item_entry = None
+    loc_entry = None
+
+    if payload.restaurant_id is not None:
+        rest_entry = catalogue_service.get_restaurant(payload.restaurant_id)
+        if rest_entry is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown restaurant_id: {payload.restaurant_id}",
+            )
+        if not rest_entry.available:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Restaurant {rest_entry.name} is currently unavailable",
+            )
+
+    if payload.menu_item_id is not None:
+        item_entry = catalogue_service.get_menu_item(payload.menu_item_id)
+        if item_entry is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown menu_item_id: {payload.menu_item_id}",
+            )
+        if rest_entry is not None and item_entry.restaurant_id != rest_entry.restaurant_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Menu item {item_entry.item_id} does not belong to restaurant {rest_entry.restaurant_id}",
+            )
+        if rest_entry is None:
+            rest_entry = catalogue_service.get_restaurant(item_entry.restaurant_id)
+            if rest_entry is not None and not rest_entry.available:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Restaurant {rest_entry.name} is currently unavailable",
+                )
+        if not item_entry.available:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Menu item {item_entry.name} is currently unavailable",
+            )
+
+    if payload.location_id is not None:
+        loc_entry = catalogue_service.get_location(payload.location_id)
+        if loc_entry is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown location_id: {payload.location_id}",
+            )
+
+    resolved_restaurant = payload.restaurant or (rest_entry.name if rest_entry else "")
+    resolved_food_item = payload.food_item or (item_entry.name if item_entry else "")
+    resolved_location = payload.location or (loc_entry.gate_name if loc_entry else "")
+
+    resolved_rest_coords = payload.restaurant_coords or (
+        list(rest_entry.coords) if payload.restaurant_id and rest_entry else None
+    )
+    resolved_drop_coords = payload.drop_coords or (
+        list(loc_entry.coords) if payload.location_id and loc_entry else None
+    )
+    if (resolved_rest_coords is None) != (resolved_drop_coords is None):
+        if resolved_rest_coords is not None and resolved_drop_coords is None:
+            matched_loc = loc_entry or catalogue_service.find_location_by_name(resolved_location)
+            if matched_loc is not None:
+                resolved_drop_coords = list(matched_loc.coords)
+            else:
+                resolved_rest_coords = None
+        elif resolved_drop_coords is not None and resolved_rest_coords is None:
+            matched_rest = rest_entry or catalogue_service.find_restaurant_by_name(resolved_restaurant)
+            if matched_rest is not None:
+                resolved_rest_coords = list(matched_rest.coords)
+            else:
+                resolved_drop_coords = None
+
     try:
         active_kitchen_orders = sum(
             1
             for o in list(engine.orders.values())
-            if o.restaurant.strip().lower() == payload.restaurant.strip().lower()
+            if o.restaurant.strip().lower() == resolved_restaurant.strip().lower()
             and o.state == OrderState.KOT_FIRED_PREPARING
         )
         grounded = await grounding_agent.ground_order(
-            restaurant=payload.restaurant,
-            food_item=payload.food_item,
-            location=payload.location,
-            restaurant_coords=payload.restaurant_coords,
-            drop_coords=payload.drop_coords,
+            restaurant=resolved_restaurant,
+            food_item=resolved_food_item,
+            location=resolved_location,
+            restaurant_coords=resolved_rest_coords,
+            drop_coords=resolved_drop_coords,
             route_coords=payload.route_coords,
             target_time=(payload.target_time.isoformat() if payload.target_time else None),
             active_kitchen_orders=active_kitchen_orders,
@@ -489,12 +579,12 @@ async def _ground_and_create_order(
         freshness = (
             payload.freshness_limit_mins
             if payload.freshness_limit_mins is not None
-            else grounded.estimated_freshness_limit_mins
+            else (item_entry.freshness_limit_mins if item_entry is not None else grounded.estimated_freshness_limit_mins)
         )
         kpt = (
             payload.kpt_mins
             if payload.kpt_mins is not None
-            else grounded.estimated_kpt_mins
+            else (item_entry.estimated_kpt_mins if item_entry is not None else grounded.estimated_kpt_mins)
         )
         env_mults: Optional[list[float]] = None
         weather_unc = 0.0
@@ -525,9 +615,9 @@ async def _ground_and_create_order(
                 weather_unc = 0.0
 
         order = await engine.create_order(
-            restaurant=payload.restaurant,
-            food_item=payload.food_item,
-            location=payload.location,
+            restaurant=resolved_restaurant,
+            food_item=resolved_food_item,
+            location=resolved_location,
             target_time=payload.target_time,
             route_coords=grounded.route_coords,
             segment_distances_m=grounded.segment_distances_m,
@@ -542,6 +632,23 @@ async def _ground_and_create_order(
             initial_traffic_multipliers=env_mults,
             weather_uncertainty_factor=weather_unc,
         )
+        rec = engine.orders.get(order["order_id"])
+        if rec is not None:
+            matched_rest = rest_entry or catalogue_service.find_restaurant_by_name(resolved_restaurant)
+            matched_item = item_entry or catalogue_service.find_menu_item_by_name(
+                resolved_food_item, restaurant_id=(matched_rest.restaurant_id if matched_rest else None)
+            )
+            matched_loc = loc_entry or catalogue_service.find_location_by_name(resolved_location)
+            rec.restaurant_id = matched_rest.restaurant_id if matched_rest else None
+            rec.menu_item_id = matched_item.item_id if matched_item else None
+            rec.location_id = matched_loc.location_id if matched_loc else None
+            rec.campus_zone_id = (
+                matched_loc.campus_zone_id
+                if matched_loc
+                else catalogue_service.resolve_zone_for_coords(rec.route_coords[-1])
+            )
+            rec.price_inr = matched_item.price_inr if matched_item else None
+            rec.dietary_type = matched_item.dietary_type if matched_item else None
     except AmbiguousLocationError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -579,7 +686,7 @@ async def _ground_and_create_order(
     logger.info(
         "order_created order_id=%s restaurant=%s state=%s rider_id=%s is_pooled=%s offline_demo=%s",
         order.get("order_id"),
-        payload.restaurant,
+        resolved_restaurant,
         order.get("state"),
         order.get("rider_id"),
         order.get("is_pooled"),
@@ -1036,6 +1143,357 @@ async def get_environment_weather(
 ) -> WeatherEndpointResponse:
     return await environment_manager.get_weather_payload(
         lat=lat, lon=lon, target_time=target_time
+    )
+
+
+async def _compute_restaurant_pulse_payload(
+    restaurant_id: str,
+    restaurant_name: str,
+    restaurant_address: str,
+    coords: list[float],
+    include_demo: bool = False,
+) -> RestaurantPulseResponse:
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=restaurant_name,
+        branch_hint=restaurant_address,
+        coords=coords,
+    )
+    pulse_agg, _ = await review_engine.get_pulse(
+        restaurant_name=restaurant_name,
+        restaurant_branch_id=branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=None,
+        include_demo=include_demo,
+    )
+    telemetry = await review_repository.get_operational_metrics(
+        normalize_restaurant_slug(restaurant_name)
+    )
+    return RestaurantPulseResponse(
+        restaurant_id=restaurant_id,
+        restaurant_name=restaurant_name,
+        live_pulse_score=pulse_agg.live_pulse_score,
+        lifetime_avg_rating=pulse_agg.lifetime_avg_rating,
+        review_tags=pulse_agg.review_tags,
+        eligible_count=pulse_agg.eligible_count,
+        confidence=pulse_agg.confidence,
+        preparation_performance=(
+            telemetry
+            if isinstance(telemetry, dict)
+            else telemetry.model_dump(mode="json")
+        ),
+        contains_demo_data=pulse_agg.contains_demo_data,
+    )
+
+
+def _to_order_detail_view(rec: Any) -> OrderDetailView:
+    base = rec.to_dict()
+    rider = engine.riders.get(rec.rider_id) if rec.rider_id else None
+    return OrderDetailView(
+        **base,
+        kpt_total_mins=round(rec.kpt_total_mins, 2),
+        freshness_violated=rec.freshness_violated,
+        pool_id=rec.pool_id,
+        executed_algorithm=rec.executed_algorithm,
+        rider_coords=(
+            [round(rider.lat, 6), round(rider.lon, 6)]
+            if rider is not None
+            else None
+        ),
+        route_coords=[list(pt) for pt in rec.route_coords],
+        restaurant_id=rec.restaurant_id,
+        menu_item_id=rec.menu_item_id,
+        location_id=rec.location_id,
+        campus_zone_id=rec.campus_zone_id,
+        price_inr=rec.price_inr,
+        dietary_type=rec.dietary_type,  # type: ignore[arg-type]
+    )
+
+
+@app.get("/restaurants", response_model=RestaurantsListResponse)
+async def list_restaurants(
+    cuisine: Optional[str] = Query(default=None, max_length=64),
+    available_only: bool = Query(default=True),
+    include_demo_pulse: bool = Query(default=False),
+) -> RestaurantsListResponse:
+    entries = catalogue_service.list_restaurants(cuisine=cuisine, available_only=available_only)
+    enriched = []
+    for r in entries:
+        pulse = await _compute_restaurant_pulse_payload(
+            restaurant_id=r.restaurant_id,
+            restaurant_name=r.name,
+            restaurant_address=r.address,
+            coords=r.coords,
+            include_demo=include_demo_pulse,
+        )
+        enriched.append(
+            r.model_copy(
+                update={
+                    "live_pulse_score": pulse.live_pulse_score,
+                    "review_tags": pulse.review_tags,
+                }
+            )
+        )
+    return RestaurantsListResponse(restaurants=enriched, total=len(enriched))
+
+
+@app.get("/restaurants/{restaurant_id}", response_model=RestaurantDetailResponse)
+async def get_restaurant_detail(
+    restaurant_id: str,
+    include_demo_pulse: bool = Query(default=False),
+) -> RestaurantDetailResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    menu = catalogue_service.get_menu(r.restaurant_id, available_only=False)
+    pulse = await _compute_restaurant_pulse_payload(
+        restaurant_id=r.restaurant_id,
+        restaurant_name=r.name,
+        restaurant_address=r.address,
+        coords=r.coords,
+        include_demo=include_demo_pulse,
+    )
+    summary = r.model_copy(
+        update={
+            "live_pulse_score": pulse.live_pulse_score,
+            "review_tags": pulse.review_tags,
+        }
+    )
+    return RestaurantDetailResponse(restaurant=summary, menu=menu, pulse=pulse)
+
+
+@app.get("/restaurants/{restaurant_id}/menu", response_model=RestaurantMenuResponse)
+async def get_restaurant_menu(
+    restaurant_id: str,
+    category: Optional[str] = Query(default=None, max_length=64),
+    dietary_type: Optional[DietaryType] = Query(default=None),
+    available_only: bool = Query(default=True),
+) -> RestaurantMenuResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    items = catalogue_service.get_menu(
+        r.restaurant_id,
+        category=category,
+        dietary_type=dietary_type,
+        available_only=available_only,
+    )
+    return RestaurantMenuResponse(
+        restaurant_id=r.restaurant_id,
+        restaurant_name=r.name,
+        items=items,
+        total=len(items),
+    )
+
+
+@app.get("/categories", response_model=CategoriesListResponse)
+async def list_categories(available_only: bool = Query(default=True)) -> CategoriesListResponse:
+    cats = catalogue_service.list_categories(available_only=available_only)
+    return CategoriesListResponse(categories=cats, total=len(cats))
+
+
+@app.get("/search", response_model=SearchResponse)
+async def search_catalogue(
+    q: str = Query(default="", max_length=120),
+    cuisine: Optional[str] = Query(default=None, max_length=64),
+    category: Optional[str] = Query(default=None, max_length=64),
+    available_only: bool = Query(default=True),
+) -> SearchResponse:
+    restaurants, items = catalogue_service.search(
+        q=q,
+        cuisine=cuisine,
+        category=category,
+        available_only=available_only,
+    )
+    return SearchResponse(
+        query=q.strip(),
+        restaurants=restaurants,
+        items=items,
+        total_restaurants=len(restaurants),
+        total_items=len(items),
+    )
+
+
+@app.get("/locations", response_model=CampusLocationsResponse)
+async def list_locations(
+    zone_id: Optional[str] = Query(default=None, max_length=64),
+) -> CampusLocationsResponse:
+    locs = catalogue_service.list_locations(zone_id=zone_id)
+    return CampusLocationsResponse(locations=locs, total=len(locs))
+
+
+@app.get("/orders", response_model=OrderListResponse)
+async def list_orders(
+    status_group: Optional[str] = Query(default="all", pattern="^(all|active|scheduled|completed)$"),
+    state: Optional[OrderState] = Query(default=None),
+) -> OrderListResponse:
+    all_orders = list(engine.orders.values())
+    counts = {
+        "total": len(all_orders),
+        "active": sum(
+            1
+            for o in all_orders
+            if o.state
+            in (
+                OrderState.KOT_FIRED_PREPARING,
+                OrderState.RIDER_WAITING_AT_RESTAURANT,
+                OrderState.OUT_FOR_DELIVERY,
+            )
+        ),
+        "scheduled": sum(1 for o in all_orders if o.state == OrderState.SCHEDULED_HOLD),
+        "completed": sum(1 for o in all_orders if o.state == OrderState.DELIVERED),
+    }
+
+    filtered = all_orders
+    if state is not None:
+        filtered = [o for o in filtered if o.state == state]
+    elif status_group == "active":
+        filtered = [
+            o
+            for o in filtered
+            if o.state
+            in (
+                OrderState.KOT_FIRED_PREPARING,
+                OrderState.RIDER_WAITING_AT_RESTAURANT,
+                OrderState.OUT_FOR_DELIVERY,
+            )
+        ]
+    elif status_group == "scheduled":
+        filtered = [o for o in filtered if o.state == OrderState.SCHEDULED_HOLD]
+    elif status_group == "completed":
+        filtered = [o for o in filtered if o.state == OrderState.DELIVERED]
+
+    views = [_to_order_detail_view(o) for o in reversed(filtered)]
+    return OrderListResponse(orders=views, total=len(views), counts=counts)
+
+
+@app.get("/orders/{order_id}", response_model=OrderDetailView)
+async def get_order_detail(order_id: str) -> OrderDetailView:
+    rec = engine.orders.get(order_id)
+    if rec is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown order_id: {order_id}",
+        )
+    return _to_order_detail_view(rec)
+
+
+@app.get("/restaurants/{restaurant_id}/pulse", response_model=RestaurantPulseResponse)
+async def get_restaurant_pulse(
+    restaurant_id: str,
+    include_demo: bool = Query(default=False),
+) -> RestaurantPulseResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    return await _compute_restaurant_pulse_payload(
+        restaurant_id=r.restaurant_id,
+        restaurant_name=r.name,
+        restaurant_address=r.address,
+        coords=r.coords,
+        include_demo=include_demo,
+    )
+
+
+@app.get("/pooling/eligible", response_model=EligiblePoolingResponse)
+async def get_eligible_pooling_opportunities(
+    restaurant_id: Optional[str] = Query(default=None, max_length=64),
+    location_id: Optional[str] = Query(default=None, max_length=64),
+) -> EligiblePoolingResponse:
+    target_rest = catalogue_service.get_restaurant(restaurant_id) if restaurant_id else None
+    if restaurant_id is not None and target_rest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    target_loc = catalogue_service.get_location(location_id) if location_id else None
+    if location_id is not None and target_loc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown location_id: {location_id}",
+        )
+
+    opportunities: list[EligiblePoolingOpportunity] = []
+    eligible_count = 0
+    cfg = ClusteringConfig()
+
+    for rider in engine.riders.values():
+        if rider.state == RiderState.IDLE or not rider.pooled_order_ids:
+            continue
+        batch = [
+            engine.orders[oid]
+            for oid in rider.pooled_order_ids
+            if oid in engine.orders and engine.orders[oid].state != OrderState.DELIVERED
+        ]
+        if not batch:
+            continue
+
+        rem_cap = max(0, rider.carrying_capacity - len(batch))
+        min_fresh = round(min(o.freshness_remaining_mins for o in batch), 2)
+        zones = sorted({o.campus_zone_id or "ZONE_CAMPUS_GENERAL" for o in batch})
+        pool_rec = engine.pool_manager.get_pool_for_rider(rider.rider_id)
+
+        eligible = rem_cap > 0 and min_fresh >= 10.0
+        reason = (
+            f"{rem_cap} slot(s) open with min freshness {min_fresh}m"
+            if eligible
+            else ("Rider at max carrying capacity" if rem_cap == 0 else f"Tight freshness remaining ({min_fresh}m)")
+        )
+
+        if eligible and target_rest is not None and target_loc is not None:
+            new_pt = ClusterOrderPoint(
+                order_id="CANDIDATE",
+                restaurant=target_rest.name,
+                location=target_loc.gate_name,
+                restaurant_coords=target_rest.coords,
+                drop_coords=target_loc.coords,
+            )
+            existing_pts = [
+                ClusterOrderPoint(
+                    order_id=o.order_id,
+                    restaurant=o.restaurant,
+                    location=o.location,
+                    restaurant_coords=o.route_coords[0],
+                    drop_coords=o.route_coords[-1],
+                )
+                for o in batch
+            ]
+            matches = find_geographic_pool_candidates(new_pt, existing_pts, config=cfg)
+            if not matches:
+                eligible = False
+                reason = "Outside campus gate/restaurant clustering radius"
+
+        if eligible:
+            eligible_count += 1
+
+        opportunities.append(
+            EligiblePoolingOpportunity(
+                rider_id=rider.rider_id,
+                pool_id=pool_rec.pool_id if pool_rec else None,
+                rider_state=rider.state.value,
+                current_order_ids=[o.order_id for o in batch],
+                restaurants=sorted({o.restaurant for o in batch}),
+                drop_locations=sorted({o.location for o in batch}),
+                campus_zone_ids=zones,
+                remaining_capacity=rem_cap,
+                min_freshness_remaining_mins=min_fresh,
+                eligible_for_pooling=eligible,
+                reason=reason,
+            )
+        )
+
+    return EligiblePoolingResponse(
+        active_algorithm=engine.active_algorithm.value,
+        opportunities=opportunities,
+        total_eligible_riders=eligible_count,
     )
 
 

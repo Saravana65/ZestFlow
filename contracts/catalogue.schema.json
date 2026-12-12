@@ -1,0 +1,930 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zestflow.local/contracts/catalogue.schema.json",
+  "title": "ZestFlow Customer Catalogue & Storefront API",
+  "description": "Backward-compatible customer-facing REST response schemas for ZestFlow DoorDash-style storefront.",
+  "$defs": {
+    "CampusLocation": {
+      "properties": {
+        "location_id": {
+          "minLength": 1,
+          "title": "Location Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "gate_name": {
+          "minLength": 1,
+          "title": "Gate Name",
+          "type": "string"
+        },
+        "location_type": {
+          "enum": [
+            "HOSTEL",
+            "ACADEMIC",
+            "GATE"
+          ],
+          "title": "Location Type",
+          "type": "string"
+        },
+        "display_address": {
+          "minLength": 1,
+          "title": "Display Address",
+          "type": "string"
+        },
+        "coords": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Coords",
+          "type": "array"
+        },
+        "campus_zone_id": {
+          "minLength": 1,
+          "title": "Campus Zone Id",
+          "type": "string"
+        },
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        }
+      },
+      "required": [
+        "location_id",
+        "name",
+        "gate_name",
+        "location_type",
+        "display_address",
+        "coords",
+        "campus_zone_id"
+      ],
+      "title": "CampusLocation",
+      "type": "object"
+    },
+    "CampusLocationsResponse": {
+      "properties": {
+        "locations": {
+          "items": {
+            "$ref": "#/$defs/CampusLocation"
+          },
+          "title": "Locations",
+          "type": "array"
+        },
+        "total": {
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "locations",
+        "total"
+      ],
+      "title": "CampusLocationsResponse",
+      "type": "object"
+    },
+    "CategoriesListResponse": {
+      "properties": {
+        "categories": {
+          "items": {
+            "$ref": "#/$defs/CategorySummary"
+          },
+          "title": "Categories",
+          "type": "array"
+        },
+        "total": {
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "categories",
+        "total"
+      ],
+      "title": "CategoriesListResponse",
+      "type": "object"
+    },
+    "CategorySummary": {
+      "properties": {
+        "category_id": {
+          "minLength": 1,
+          "title": "Category Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "item_count": {
+          "minimum": 0,
+          "title": "Item Count",
+          "type": "integer"
+        },
+        "restaurant_count": {
+          "minimum": 0,
+          "title": "Restaurant Count",
+          "type": "integer"
+        },
+        "image_url": {
+          "minLength": 1,
+          "title": "Image Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category_id",
+        "name",
+        "item_count",
+        "restaurant_count",
+        "image_url"
+      ],
+      "title": "CategorySummary",
+      "type": "object"
+    },
+    "EligiblePoolingOpportunity": {
+      "properties": {
+        "rider_id": {
+          "title": "Rider Id",
+          "type": "string"
+        },
+        "pool_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pool Id"
+        },
+        "rider_state": {
+          "title": "Rider State",
+          "type": "string"
+        },
+        "current_order_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Current Order Ids",
+          "type": "array"
+        },
+        "restaurants": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Restaurants",
+          "type": "array"
+        },
+        "drop_locations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Drop Locations",
+          "type": "array"
+        },
+        "campus_zone_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Campus Zone Ids",
+          "type": "array"
+        },
+        "remaining_capacity": {
+          "minimum": 0,
+          "title": "Remaining Capacity",
+          "type": "integer"
+        },
+        "min_freshness_remaining_mins": {
+          "minimum": 0.0,
+          "title": "Min Freshness Remaining Mins",
+          "type": "number"
+        },
+        "eligible_for_pooling": {
+          "title": "Eligible For Pooling",
+          "type": "boolean"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rider_id",
+        "rider_state",
+        "current_order_ids",
+        "restaurants",
+        "drop_locations",
+        "campus_zone_ids",
+        "remaining_capacity",
+        "min_freshness_remaining_mins",
+        "eligible_for_pooling",
+        "reason"
+      ],
+      "title": "EligiblePoolingOpportunity",
+      "type": "object"
+    },
+    "EligiblePoolingResponse": {
+      "properties": {
+        "active_algorithm": {
+          "title": "Active Algorithm",
+          "type": "string"
+        },
+        "opportunities": {
+          "items": {
+            "$ref": "#/$defs/EligiblePoolingOpportunity"
+          },
+          "title": "Opportunities",
+          "type": "array"
+        },
+        "total_eligible_riders": {
+          "minimum": 0,
+          "title": "Total Eligible Riders",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "active_algorithm",
+        "opportunities",
+        "total_eligible_riders"
+      ],
+      "title": "EligiblePoolingResponse",
+      "type": "object"
+    },
+    "MenuItem": {
+      "properties": {
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "restaurant_id": {
+          "minLength": 1,
+          "title": "Restaurant Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "category": {
+          "minLength": 1,
+          "title": "Category",
+          "type": "string"
+        },
+        "price_inr": {
+          "exclusiveMinimum": 0.0,
+          "title": "Price Inr",
+          "type": "number"
+        },
+        "image_url": {
+          "minLength": 1,
+          "title": "Image Url",
+          "type": "string"
+        },
+        "estimated_kpt_mins": {
+          "exclusiveMinimum": 0.0,
+          "title": "Estimated Kpt Mins",
+          "type": "number"
+        },
+        "freshness_limit_mins": {
+          "exclusiveMinimum": 0.0,
+          "title": "Freshness Limit Mins",
+          "type": "number"
+        },
+        "available": {
+          "default": true,
+          "title": "Available",
+          "type": "boolean"
+        },
+        "dietary_type": {
+          "enum": [
+            "VEG",
+            "NON_VEG"
+          ],
+          "title": "Dietary Type",
+          "type": "string"
+        },
+        "is_catalogue_estimate": {
+          "default": true,
+          "title": "Is Catalogue Estimate",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item_id",
+        "restaurant_id",
+        "name",
+        "description",
+        "category",
+        "price_inr",
+        "image_url",
+        "estimated_kpt_mins",
+        "freshness_limit_mins",
+        "dietary_type"
+      ],
+      "title": "MenuItem",
+      "type": "object"
+    },
+    "OrderDetailView": {
+      "properties": {
+        "order_id": {
+          "title": "Order Id",
+          "type": "string"
+        },
+        "rider_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rider Id"
+        },
+        "restaurant": {
+          "title": "Restaurant",
+          "type": "string"
+        },
+        "food_item": {
+          "title": "Food Item",
+          "type": "string"
+        },
+        "location": {
+          "title": "Location",
+          "type": "string"
+        },
+        "restaurant_coords": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Restaurant Coords",
+          "type": "array"
+        },
+        "drop_coords": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Drop Coords",
+          "type": "array"
+        },
+        "state": {
+          "title": "State",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "target_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Time"
+        },
+        "kot_trigger_time": {
+          "title": "Kot Trigger Time",
+          "type": "string"
+        },
+        "kot_fired": {
+          "title": "Kot Fired",
+          "type": "boolean"
+        },
+        "kpt_remaining_mins": {
+          "minimum": 0.0,
+          "title": "Kpt Remaining Mins",
+          "type": "number"
+        },
+        "kpt_total_mins": {
+          "minimum": 0.0,
+          "title": "Kpt Total Mins",
+          "type": "number"
+        },
+        "live_eta_mins": {
+          "minimum": 0.0,
+          "title": "Live Eta Mins",
+          "type": "number"
+        },
+        "freshness_limit_mins": {
+          "exclusiveMinimum": 0.0,
+          "title": "Freshness Limit Mins",
+          "type": "number"
+        },
+        "freshness_remaining_mins": {
+          "minimum": 0.0,
+          "title": "Freshness Remaining Mins",
+          "type": "number"
+        },
+        "freshness_violated": {
+          "default": false,
+          "title": "Freshness Violated",
+          "type": "boolean"
+        },
+        "live_pulse_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Live Pulse Score"
+        },
+        "review_tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Review Tags",
+          "type": "array"
+        },
+        "is_pooled": {
+          "title": "Is Pooled",
+          "type": "boolean"
+        },
+        "pool_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pool Id"
+        },
+        "executed_algorithm": {
+          "default": "A_STAR",
+          "title": "Executed Algorithm",
+          "type": "string"
+        },
+        "rider_coords": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rider Coords"
+        },
+        "route_coords": {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "title": "Route Coords",
+          "type": "array"
+        },
+        "restaurant_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Restaurant Id"
+        },
+        "menu_item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Menu Item Id"
+        },
+        "location_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Location Id"
+        },
+        "campus_zone_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Campus Zone Id"
+        },
+        "price_inr": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price Inr"
+        },
+        "dietary_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "VEG",
+                "NON_VEG"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dietary Type"
+        }
+      },
+      "required": [
+        "order_id",
+        "restaurant",
+        "food_item",
+        "location",
+        "restaurant_coords",
+        "drop_coords",
+        "state",
+        "created_at",
+        "kot_trigger_time",
+        "kot_fired",
+        "kpt_remaining_mins",
+        "kpt_total_mins",
+        "live_eta_mins",
+        "freshness_limit_mins",
+        "freshness_remaining_mins",
+        "is_pooled"
+      ],
+      "title": "OrderDetailView",
+      "type": "object"
+    },
+    "OrderListResponse": {
+      "properties": {
+        "orders": {
+          "items": {
+            "$ref": "#/$defs/OrderDetailView"
+          },
+          "title": "Orders",
+          "type": "array"
+        },
+        "total": {
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Counts",
+          "type": "object"
+        }
+      },
+      "required": [
+        "orders",
+        "total"
+      ],
+      "title": "OrderListResponse",
+      "type": "object"
+    },
+    "RestaurantDetailResponse": {
+      "properties": {
+        "restaurant": {
+          "$ref": "#/$defs/RestaurantSummary"
+        },
+        "menu": {
+          "items": {
+            "$ref": "#/$defs/MenuItem"
+          },
+          "title": "Menu",
+          "type": "array"
+        },
+        "pulse": {
+          "$ref": "#/$defs/RestaurantPulseResponse"
+        }
+      },
+      "required": [
+        "restaurant",
+        "menu",
+        "pulse"
+      ],
+      "title": "RestaurantDetailResponse",
+      "type": "object"
+    },
+    "RestaurantMenuResponse": {
+      "properties": {
+        "restaurant_id": {
+          "minLength": 1,
+          "title": "Restaurant Id",
+          "type": "string"
+        },
+        "restaurant_name": {
+          "minLength": 1,
+          "title": "Restaurant Name",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/MenuItem"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "total": {
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "restaurant_id",
+        "restaurant_name",
+        "items",
+        "total"
+      ],
+      "title": "RestaurantMenuResponse",
+      "type": "object"
+    },
+    "RestaurantPulseResponse": {
+      "properties": {
+        "restaurant_id": {
+          "minLength": 1,
+          "title": "Restaurant Id",
+          "type": "string"
+        },
+        "restaurant_name": {
+          "minLength": 1,
+          "title": "Restaurant Name",
+          "type": "string"
+        },
+        "live_pulse_score": {
+          "anyOf": [
+            {
+              "maximum": 5.0,
+              "minimum": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Live Pulse Score"
+        },
+        "lifetime_avg_rating": {
+          "anyOf": [
+            {
+              "maximum": 5.0,
+              "minimum": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lifetime Avg Rating"
+        },
+        "review_tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Review Tags",
+          "type": "array"
+        },
+        "eligible_count": {
+          "minimum": 0,
+          "title": "Eligible Count",
+          "type": "integer"
+        },
+        "confidence": {
+          "title": "Confidence",
+          "type": "string"
+        },
+        "preparation_performance": {
+          "additionalProperties": true,
+          "title": "Preparation Performance",
+          "type": "object"
+        },
+        "contains_demo_data": {
+          "default": false,
+          "title": "Contains Demo Data",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "restaurant_id",
+        "restaurant_name",
+        "eligible_count",
+        "confidence"
+      ],
+      "title": "RestaurantPulseResponse",
+      "type": "object"
+    },
+    "RestaurantSummary": {
+      "properties": {
+        "restaurant_id": {
+          "minLength": 1,
+          "title": "Restaurant Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "cuisine_categories": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cuisine Categories",
+          "type": "array"
+        },
+        "image_url": {
+          "minLength": 1,
+          "title": "Image Url",
+          "type": "string"
+        },
+        "coords": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Coords",
+          "type": "array"
+        },
+        "available": {
+          "default": true,
+          "title": "Available",
+          "type": "boolean"
+        },
+        "estimated_kpt_mins": {
+          "exclusiveMinimum": 0.0,
+          "title": "Estimated Kpt Mins",
+          "type": "number"
+        },
+        "campus_zone_id": {
+          "minLength": 1,
+          "title": "Campus Zone Id",
+          "type": "string"
+        },
+        "address": {
+          "minLength": 1,
+          "title": "Address",
+          "type": "string"
+        },
+        "live_pulse_score": {
+          "anyOf": [
+            {
+              "maximum": 5.0,
+              "minimum": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Live Pulse Score"
+        },
+        "review_tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Review Tags",
+          "type": "array"
+        },
+        "is_demo_catalogue": {
+          "default": true,
+          "title": "Is Demo Catalogue",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "restaurant_id",
+        "name",
+        "image_url",
+        "coords",
+        "estimated_kpt_mins",
+        "campus_zone_id",
+        "address"
+      ],
+      "title": "RestaurantSummary",
+      "type": "object"
+    },
+    "RestaurantsListResponse": {
+      "properties": {
+        "restaurants": {
+          "items": {
+            "$ref": "#/$defs/RestaurantSummary"
+          },
+          "title": "Restaurants",
+          "type": "array"
+        },
+        "total": {
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "restaurants",
+        "total"
+      ],
+      "title": "RestaurantsListResponse",
+      "type": "object"
+    },
+    "SearchResponse": {
+      "properties": {
+        "query": {
+          "title": "Query",
+          "type": "string"
+        },
+        "restaurants": {
+          "items": {
+            "$ref": "#/$defs/RestaurantSummary"
+          },
+          "title": "Restaurants",
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/MenuItem"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "total_restaurants": {
+          "minimum": 0,
+          "title": "Total Restaurants",
+          "type": "integer"
+        },
+        "total_items": {
+          "minimum": 0,
+          "title": "Total Items",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "query",
+        "restaurants",
+        "items",
+        "total_restaurants",
+        "total_items"
+      ],
+      "title": "SearchResponse",
+      "type": "object"
+    }
+  }
+}

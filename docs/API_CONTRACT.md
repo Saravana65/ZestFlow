@@ -294,3 +294,244 @@ Authoritative REST and WebSocket specification shared between Backend (Person 1)
 - `GET /environment/status` — TomTom/Open-Meteo flags, budget counters, circuit breaker status, and SQLite cache stats.
 - `GET /environment/traffic?lat=...&lon=...` — Traffic flow assessment & congestion multiplier around a point (`UNAVAILABLE` safely when key disabled/offline).
 - `GET /environment/weather?lat=...&lon=...&target_time=...` — Open-Meteo current observation or future hourly forecast + simulated delay multiplier.
+
+---
+
+## Customer Storefront & Catalogue Extensions (Non-Breaking)
+
+> **Backward Compatibility**: All frozen Phase 1–4 endpoints and `WS /ws/simulation` (`contracts/simulation.schema.json`) remain **100% unchanged**. The extensions below support the DoorDash-inspired customer storefront while executing all routing, ETA, pooling, and reverse KOT scheduling through the live `SimulationEngine`. Formal JSON Schemas are published in [`contracts/catalogue.schema.json`](../contracts/catalogue.schema.json).
+
+### Backward-Compatible `POST /orders/create` & `POST /chaos/spawn-pool-order`
+
+Existing string-based requests (`restaurant`, `food_item`, `location`, `target_time`) continue to work identically. Storefront clients may optionally pass catalogue IDs (`restaurant_id`, `menu_item_id`, `location_id`) alongside or instead of raw strings:
+
+```json
+{
+  "restaurant_id": "REST_MEHFIL",
+  "menu_item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
+  "location_id": "LOC_HOSTEL_GATE_2",
+  "target_time": null
+}
+```
+
+**Validation & Error Rules**:
+- At least one of `restaurant` or `restaurant_id`, `food_item` or `menu_item_id`, and `location` or `location_id` must be provided (`HTTP 422`).
+- Unknown `restaurant_id`, `menu_item_id`, or `location_id` returns `HTTP 404`.
+- `menu_item_id` not belonging to `restaurant_id` returns `HTTP 422`.
+- Unavailable restaurant or menu item (`available: false`) returns `HTTP 409`.
+- Response remains frozen `HTTP 201`: `{ "success": true, "order_id": "ORD_101", "state": "KOT_FIRED_PREPARING" }` (or `"SCHEDULED_HOLD"` when `target_time` is scheduled).
+
+---
+
+### `GET /restaurants`
+
+List campus-area demo restaurants with coordinates, availability, estimated KPT, and Live-Pulse summary.
+
+**Query Parameters**:
+- `cuisine` (`string`, optional): Case-insensitive cuisine category filter (e.g., `Biryani`, `Desserts`).
+- `available_only` (`boolean`, default `true`): Filter to currently available restaurants.
+- `include_demo_pulse` (`boolean`, default `false`): Include demo review fixtures in `live_pulse_score`; defaults to `false` so unreviewed restaurants return `null`.
+
+**Response (`200 OK` — `RestaurantsListResponse`)**:
+```json
+{
+  "restaurants": [
+    {
+      "restaurant_id": "REST_MEHFIL",
+      "name": "Mehfil Biryani",
+      "cuisine_categories": ["Biryani", "Mughlai", "North Indian"],
+      "image_url": "https://images.unsplash.com/...",
+      "coords": [17.5190, 78.6300],
+      "available": true,
+      "estimated_kpt_mins": 14.0,
+      "campus_zone_id": "ZONE_KEESARA_EAST",
+      "address": "Keesara Main Road, Hyderabad, Telangana",
+      "live_pulse_score": null,
+      "review_tags": [],
+      "is_demo_catalogue": true
+    }
+  ],
+  "total": 5
+}
+```
+
+---
+
+### `GET /restaurants/{restaurant_id}`
+
+Fetch full restaurant details, menu items, and Live-Pulse kitchen summary.
+
+**Query Parameters**:
+- `include_demo_pulse` (`boolean`, default `false`)
+
+**Response (`200 OK` — `RestaurantDetailResponse`)**:
+`{ "restaurant": RestaurantSummary, "menu": MenuItem[], "pulse": RestaurantPulseResponse }`
+
+**Errors**:
+- `404 Not Found` if `restaurant_id` does not exist.
+
+---
+
+### `GET /restaurants/{restaurant_id}/menu`
+
+Fetch menu items for a restaurant.
+
+**Query Parameters**:
+- `category` (`string`, optional): Filter by food category.
+- `dietary_type` (`"VEG" | "NON_VEG"`, optional): Filter by dietary classification (`422` for other values).
+- `available_only` (`boolean`, default `true`).
+
+**Response (`200 OK` — `RestaurantMenuResponse`)**:
+```json
+{
+  "restaurant_id": "REST_MEHFIL",
+  "restaurant_name": "Mehfil Biryani",
+  "items": [
+    {
+      "item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
+      "restaurant_id": "REST_MEHFIL",
+      "name": "Chicken Dum Biryani",
+      "description": "Slow-cooked saffron basmati rice with spiced chicken.",
+      "category": "Biryani",
+      "price_inr": 249.0,
+      "image_url": "https://images.unsplash.com/...",
+      "estimated_kpt_mins": 14.0,
+      "freshness_limit_mins": 30.0,
+      "available": true,
+      "dietary_type": "NON_VEG",
+      "is_catalogue_estimate": true
+    }
+  ],
+  "total": 3
+}
+```
+
+**Errors**:
+- `404 Not Found` if `restaurant_id` does not exist.
+
+---
+
+### `GET /categories`
+
+List aggregated food categories across the catalogue.
+
+**Query Parameters**:
+- `available_only` (`boolean`, default `true`)
+
+**Response (`200 OK` — `CategoriesListResponse`)**:
+`{ "categories": [{ "category_id": "CAT_BIRYANI", "name": "Biryani", "item_count": 3, "restaurant_count": 2, "image_url": "..." }], "total": 9 }`
+
+---
+
+### `GET /search`
+
+Search restaurants and food items by keyword, cuisine, or category.
+
+**Query Parameters**:
+- `q` (`string`, default `""`, max 100 chars): Case-insensitive substring query across restaurant names, cuisines, dish names, descriptions, and categories.
+- `cuisine` (`string`, optional)
+- `category` (`string`, optional)
+- `available_only` (`boolean`, default `true`)
+
+**Response (`200 OK` — `SearchResponse`)**:
+`{ "query": "biryani", "restaurants": RestaurantSummary[], "items": MenuItem[], "total_restaurants": 2, "total_items": 3 }`
+
+---
+
+### `GET /locations`
+
+List campus hostel and gate drop-off locations with coordinates and pooling zones.
+
+**Query Parameters**:
+- `zone_id` (`string`, optional): Filter by `campus_zone_id`.
+
+**Response (`200 OK` — `CampusLocationsResponse`)**:
+`{ "locations": [{ "location_id": "LOC_HOSTEL_GATE_2", "name": "Boys Hostel Gate 2", "gate_name": "Hostel Gate 2", "location_type": "HOSTEL", "display_address": "...", "coords": [17.5230, 78.6338], "campus_zone_id": "ZONE_NORTH_HOSTELS", "aliases": ["Hostel Gate 2"] }], "total": 5 }`
+
+---
+
+### `GET /orders`
+
+List customer orders from the live `SimulationEngine` with full tracking, scheduling, and pooling metadata.
+
+**Query Parameters**:
+- `status_group` (`"all" | "active" | "scheduled" | "completed"`, default `"all"`).
+- `state` (`string`, optional): Exact state filter (`SCHEDULED_HOLD`, `KOT_FIRED_PREPARING`, `RIDER_WAITING_AT_RESTAURANT`, `OUT_FOR_DELIVERY`, `DELIVERED`). Invalid values return `422`.
+
+**Response (`200 OK` — `OrderListResponse`)**:
+`{ "orders": OrderDetailView[], "total": 1, "counts": { "all": 1, "active": 1, "scheduled": 0, "completed": 0 } }`
+
+---
+
+### `GET /orders/{order_id}`
+
+Fetch live tracking details for a single order (`OrderDetailView`), including `rider_coords`, `route_coords`, `pool_id`, `executed_algorithm`, `kot_trigger_time`, `kpt_remaining_mins`, `live_eta_mins`, `freshness_remaining_mins`, and optional catalogue fields (`restaurant_id`, `menu_item_id`, `location_id`, `campus_zone_id`, `price_inr`, `dietary_type`).
+
+**Errors**:
+- `404 Not Found` if `order_id` does not exist.
+
+---
+
+### `GET /restaurants/{restaurant_id}/pulse`
+
+Fetch rolling 48-hour exponential time-decayed Live-Pulse scores and preparation performance for a restaurant.
+
+**Query Parameters**:
+- `include_demo` (`boolean`, default `false`): Whether to include explicitly labelled demo fixtures. Without verified/eligible reviews, `live_pulse_score` and `lifetime_avg_rating` are strictly `null`.
+
+**Response (`200 OK` — `RestaurantPulseResponse`)**:
+```json
+{
+  "restaurant_id": "REST_MEHFIL",
+  "restaurant_name": "Mehfil Biryani",
+  "live_pulse_score": null,
+  "lifetime_avg_rating": null,
+  "review_tags": [],
+  "eligible_count": 0,
+  "confidence": "INSUFFICIENT_DATA",
+  "preparation_performance": {
+    "estimated_kpt_mins": 14.0,
+    "active_kitchen_orders": 1,
+    "kitchen_delayed": false,
+    "delay_extra_mins": 0.0
+  },
+  "contains_demo_data": false
+}
+```
+
+**Errors**:
+- `404 Not Found` if `restaurant_id` does not exist.
+
+---
+
+### `GET /pooling/eligible`
+
+Expose backend-authoritative active pooling opportunities across riders, respecting carrying capacity, freshness deadlines, and campus zone clustering.
+
+**Query Parameters**:
+- `restaurant_id` (`string`, optional): Validate against catalogue (`404` if unknown) and evaluate compatibility with that restaurant.
+- `location_id` (`string`, optional): Validate against catalogue (`404` if unknown) and evaluate compatibility with that drop-off zone.
+
+**Response (`200 OK` — `EligiblePoolingResponse`)**:
+```json
+{
+  "active_algorithm": "A_STAR",
+  "opportunities": [
+    {
+      "rider_id": "R1",
+      "pool_id": "POOL_1",
+      "rider_state": "EN_ROUTE_TO_PICKUP",
+      "current_order_ids": ["ORD_101"],
+      "restaurants": ["Mehfil Biryani"],
+      "drop_locations": ["Boys Hostel Gate 2"],
+      "campus_zone_ids": ["ZONE_NORTH_HOSTELS"],
+      "remaining_capacity": 2,
+      "min_freshness_remaining_mins": 28.5,
+      "eligible_for_pooling": true,
+      "reason": "Compatible capacity and freshness headroom"
+    }
+  ],
+  "total_eligible_riders": 1
+}
+```
+
