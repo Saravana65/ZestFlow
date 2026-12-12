@@ -1,11 +1,13 @@
-# ZestFlow — Architecture Overview (Phase 8)
+# ZestFlow — Architecture Overview (Phase 9)
 
-## End-to-End Timely Ordering, Environmental Routing, Live-Pulse, AI, Pooling & Dynamic ETA Flow
+## End-to-End Full-Stack Simulation, Grounding, Pooling, Scheduling & Environmental Flow
 
 ```text
-Client / React-Leaflet (:5173)
+Client / React Frontend (:5173, origin/feat/frontend)
+   │  ├── REST -> http://localhost:8000 (CORS: localhost:5173 / 127.0.0.1:5173 + FRONTEND_ORIGINS)
+   │  └── WS   -> ws://localhost:8000/ws/simulation (Origin validated, 1000ms snapshot loop)
    │
-   ├── POST /orders/create or /chaos/spawn-pool-order
+   ├── POST /orders/create or /chaos/spawn-pool-order (optional X-Idempotency-Key)
    │      │
    │      ▼
    │   AutonomousGroundingAgent (Nominatim + OSRM + FoodIntelligence + LivePulse + PrepTime)
@@ -40,6 +42,7 @@ Client / React-Leaflet (:5173)
 ```
 
 ## Documentation Index
+- [Frontend Integration](FRONTEND_INTEGRATION.md), [Backend Handover](BACKEND_HANDOVER.md), [Integration Status](INTEGRATION_STATUS.md), [End-to-End Testing](END_TO_END_TESTING.md), [Demo Scenarios](DEMO_SCENARIOS.md)
 - [API Contract](API_CONTRACT.md), [Timely Ordering API](TIMELY_ORDERING_API.md) & [Environment API](ENVIRONMENT_API.md)
 - [Traffic Integration](TRAFFIC_INTEGRATION.md), [Weather Integration](WEATHER_INTEGRATION.md), [Dynamic Rerouting](DYNAMIC_REROUTING.md) & [Environment Benchmarks](ENVIRONMENT_BENCHMARKS.md)
 - [Timely Ordering](TIMELY_ORDERING.md), [KOT Scheduler](KOT_SCHEDULER.md), [Kitchen Capacity](KITCHEN_CAPACITY.md)

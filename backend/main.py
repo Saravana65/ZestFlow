@@ -338,6 +338,25 @@ async def environmental_refresh_loop() -> None:
                 continue
 
 
+_idempotency_cache: dict[str, dict[str, Any]] = {}
+
+
+def _check_idempotency(key: Optional[str]) -> Optional[dict[str, Any]]:
+    if not key or not key.strip():
+        return None
+    cleaned = key.strip()[:128]
+    return _idempotency_cache.get(cleaned)
+
+
+def _store_idempotency(key: Optional[str], result: dict[str, Any]) -> None:
+    if not key or not key.strip():
+        return
+    cleaned = key.strip()[:128]
+    if len(_idempotency_cache) >= 512:
+        _idempotency_cache.pop(next(iter(_idempotency_cache)))
+    _idempotency_cache[cleaned] = dict(result)
+
+
 def _ensure_single_env_task() -> asyncio.Task[None]:
     global _env_refresh_task
     if _env_refresh_task is None or _env_refresh_task.done():
@@ -553,6 +572,7 @@ async def pause_simulation() -> dict[str, Any]:
 @app.post("/simulation/reset", response_model=SimulationControlResponse)
 async def reset_simulation() -> dict[str, Any]:
     _ensure_single_simulation_task()
+    _idempotency_cache.clear()
     result = await engine.reset()
     await manager.broadcast(engine.get_snapshot())
     return result
@@ -563,13 +583,21 @@ async def reset_simulation() -> dict[str, Any]:
     response_model=CreateOrderResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def create_order(payload: CreateOrderRequest) -> dict[str, Any]:
+async def create_order(
+    payload: CreateOrderRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
+) -> dict[str, Any]:
+    cached = _check_idempotency(x_idempotency_key)
+    if cached is not None:
+        return cached
     order = await _ground_and_create_order(payload)
-    return {
+    res = {
         "success": True,
         "order_id": order["order_id"],
         "state": order["state"],
     }
+    _store_idempotency(x_idempotency_key, res)
+    return res
 
 
 @app.post("/chaos/traffic", response_model=ChaosSuccessResponse)
@@ -611,15 +639,23 @@ async def chaos_kitchen_delay(payload: KitchenDelayRequest) -> dict[str, Any]:
 
 
 @app.post("/chaos/spawn-pool-order", response_model=SpawnPoolOrderResponse)
-async def chaos_spawn_pool_order(payload: SpawnPoolOrderRequest) -> dict[str, Any]:
+async def chaos_spawn_pool_order(
+    payload: SpawnPoolOrderRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
+) -> dict[str, Any]:
+    cached = _check_idempotency(x_idempotency_key)
+    if cached is not None:
+        return cached
     order = await _ground_and_create_order(payload)
-    return {
+    res = {
         "success": True,
         "order_id": order["order_id"],
         "state": order["state"],
         "rider_id": order["rider_id"],
         "is_pooled": order["is_pooled"],
     }
+    _store_idempotency(x_idempotency_key, res)
+    return res
 
 
 def _resolve_branch_id_for_query(
@@ -931,12 +967,19 @@ async def get_environment_weather(
 
 @app.websocket("/ws/simulation")
 async def websocket_simulation(websocket: WebSocket) -> None:
+    origin = websocket.headers.get("origin")
+    if origin is not None and origin not in settings.frontend_origins:
+        logger.warning("Rejected WebSocket connection from unauthorized origin: %s", origin)
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
     await manager.connect(websocket)
     try:
         await websocket.send_json(engine.get_snapshot())
         while True:
             message = await websocket.receive_text()
             if message.strip().upper() == "RESET":
+                _idempotency_cache.clear()
                 await engine.reset()
                 await manager.broadcast(engine.get_snapshot())
     except WebSocketDisconnect:

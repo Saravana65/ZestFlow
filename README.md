@@ -4,9 +4,13 @@
 
 ---
 
-## Implementation Status (Phase 8)
+## Implementation Status (Phase 9)
 
 ### Implemented & Verified
+- **Full-Stack Compatibility & Contract Verification (`docs/FRONTEND_INTEGRATION.md`, `docs/BACKEND_HANDOVER.md`, `docs/END_TO_END_TESTING.md`, `docs/INTEGRATION_STATUS.md`, `backend/core/demo_scenarios.py`):**
+  - Verified live communication between Person 2's React dashboard (`origin/feat/frontend` `99a6acc` on `:5173`) and FastAPI + WebSockets (`feat/backend` on `:8000`) with strict Zod (`z.strictObject`) and `contracts/simulation.schema.json` validation.
+  - Enforced WebSocket `Origin` validation (`WS 1008`), strict `0.0 <= bearing < 360.0` invariant, and optional `X-Idempotency-Key` retry protection on `POST /orders/create` and `POST /chaos/spawn-pool-order`.
+  - Verified **Nominatim**, **OSRM**, and **Open-Meteo** live HTTP 200 connectivity; **Gemini AI** (`GEMINI_API_KEY` absent) and **TomTom Traffic** (`TOMTOM_API_KEY` absent) run safely in fallback/disabled mode and are verified via mocked HTTP suites.
 - **Live Traffic, Weather & Dynamic Environmental Routing (`backend/agents/traffic_provider.py`, `weather_provider.py`, `backend/core/traffic_engine.py`, `traffic_mapping.py`, `weather_engine.py`, `environment_manager.py`, `rerouting.py`):**
   - Opt-in **TomTom Flow Segment v4** (`TOMTOM_ENABLED=false` default, `TrafficAPIBudgetGuard` with daily/monthly caps, concurrency `<=2`, key redaction, circuit breaker, mocked HTTP verified; live TomTom unverified without `TOMTOM_API_KEY`).
   - **Open-Meteo Forecast API** (`https://api.open-meteo.com/v1/forecast`, current model conditions for immediate deliveries and hourly forecasts for future scheduled deliveries; live connectivity verified for Hyderabad `17.52, 78.63`).
@@ -23,11 +27,13 @@
 ### Real-World Data vs Simulated Parameters
 - **Real-World Map & Weather Data:** Restaurant/address geocoding (Nominatim), driving polylines/matrices (OSRM, `© OpenStreetMap contributors`), and weather model/forecast observations (`Weather data by Open-Meteo.com (CC BY 4.0)`). TomTom live traffic integration is implemented behind `TOMTOM_ENABLED=false` and remains unverified against live servers until a `TOMTOM_API_KEY` is provided.
 - **Simulated Operations (`is_simulation_parameter=true` / `is_estimate=true` / `is_simulation_adjustment=true`):** Restaurant kitchen capacities (`12` concurrent orders per 15m slot default), dish KPT/freshness thresholds, campus break profiles, rain/wind slowdown factors (`1.10x`/`1.20x`/`1.40x`), manual traffic multipliers, kitchen delays, and rider dispatch timing are simulated models — ZestFlow does not transmit real KOTs to restaurants or process real payments.
-- **Next Steps (Phase 9+):** Live React-Leaflet UI integration and production deployment hardening.
+- **Next Steps (Phase 10):** Merge `feat/backend` + `feat/frontend` (with Person 2's Phase 4 React-Leaflet map polyline rendering) and final hackathon showcase prep.
 
 ---
 
 ## Documentation
+- [Frontend Integration Guide](docs/FRONTEND_INTEGRATION.md), [Backend API Handover](docs/BACKEND_HANDOVER.md) & [Integration Status](docs/INTEGRATION_STATUS.md)
+- [End-to-End Testing](docs/END_TO_END_TESTING.md) & [Hackathon Demo Scenarios](docs/DEMO_SCENARIOS.md)
 - [API Contract](docs/API_CONTRACT.md) & [WebSocket JSON Schema](contracts/simulation.schema.json)
 - [Traffic Integration](docs/TRAFFIC_INTEGRATION.md), [Weather Integration](docs/WEATHER_INTEGRATION.md) & [Dynamic Rerouting](docs/DYNAMIC_REROUTING.md)
 - [Proposed Environment API](docs/ENVIRONMENT_API.md) & [Environment Benchmarks](docs/ENVIRONMENT_BENCHMARKS.md)
@@ -50,10 +56,16 @@ cd backend
 uvicorn main:app --reload --port 8000
 ```
 
-Run the complete Phase 1–8 automated test suite (`109` tests):
+Run the complete Phase 1–9 automated backend test suite (`119` tests):
 ```bash
 cd backend
 python -m pytest -v
+```
+
+Run the 5-scenario Hackathon Demo runner:
+```bash
+cd backend
+python -m core.demo_scenarios
 ```
 
 Run the 7-scenario Environmental Routing & Rerouting benchmark:

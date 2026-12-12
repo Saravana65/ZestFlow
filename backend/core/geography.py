@@ -127,7 +127,7 @@ def compute_bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float
     y = math.sin(d_lambda) * math.cos(phi2)
     x = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(d_lambda)
     bearing_deg = (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
-    return round(bearing_deg, 2)
+    return round(bearing_deg, 2) % 360.0
 
 
 def is_within_campus_radius(

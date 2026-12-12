@@ -30,7 +30,7 @@ class RiderSnapshot(BaseModel):
     rider_id: str
     lat: float = Field(..., ge=-90.0, le=90.0)
     lon: float = Field(..., ge=-180.0, le=180.0)
-    bearing: float = Field(..., ge=0.0, le=360.0)
+    bearing: float = Field(..., ge=0.0, lt=360.0)
     speed_kmh: float = Field(..., ge=0.0)
     state: RiderState
     route_version: int = Field(..., ge=0)

@@ -214,7 +214,7 @@ class RiderRecord:
             "rider_id": self.rider_id,
             "lat": round(self.lat, 6),
             "lon": round(self.lon, 6),
-            "bearing": round(self.bearing, 2),
+            "bearing": round(self.bearing, 2) % 360.0,
             "speed_kmh": round(self.speed_kmh, 2),
             "state": self.state.value,
             "route_version": self.route_version,
