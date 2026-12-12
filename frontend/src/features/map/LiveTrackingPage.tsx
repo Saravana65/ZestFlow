@@ -223,7 +223,7 @@ export function LiveTrackingPage({
                   {resolvedOrder.order_id}
                 </span>
                 <span className="rounded-full bg-[#FFF3E8] px-2.5 py-0.5 font-semibold text-[#FC8019]">
-                  {formatOrderStateLabel(resolvedOrder.state)}
+                  {formatCustomerLifecycleLabel(resolvedOrder.state)}
                 </span>
               </div>
 
@@ -309,6 +309,16 @@ export function LiveTrackingPage({
           )}
         </aside>
       </div>
+
+      {resolvedOrder && (
+        <section className="rounded-xl border border-[#E5E5E5] bg-white p-5">
+          <ReverseKotTimeline
+            order={resolvedOrder}
+            simTime={snapshot?.sim_time}
+            isStale={isLiveDataInterrupted}
+          />
+        </section>
+      )}
     </div>
   );
 }

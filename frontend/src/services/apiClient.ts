@@ -13,11 +13,23 @@ import {
   SearchResponseSchema,
 } from '../schemas/catalogue';
 import {
+  EnvironmentStatusResponseSchema,
+  HealthResponseSchema,
+  SimulationControlResponseSchema,
+  WeatherEndpointResponseSchema,
+} from '../schemas/environment';
+import {
   CancelOrderResponseSchema,
   ChaosResponseSchema,
   CreateOrderResponseSchema,
   SpawnPoolOrderResponseSchema,
 } from '../schemas/simulation';
+import type {
+  EnvironmentStatusResponse,
+  HealthResponse,
+  SimulationControlResponse,
+  WeatherEndpointResponse,
+} from '../types/environment';
 import type {
   CampusLocationsResponse,
   CategoriesListResponse,
@@ -379,6 +391,49 @@ export function cancelOrder(
     'POST',
     `/orders/${encodeURIComponent(orderId)}/cancel`,
     CancelOrderResponseSchema,
+    undefined,
+    options,
+  );
+}
+
+export function fetchHealth(options?: RequestOptions): Promise<HealthResponse> {
+  return requestJson('GET', '/health', HealthResponseSchema, undefined, options);
+}
+
+export function startSimulation(options?: RequestOptions): Promise<SimulationControlResponse> {
+  return requestJson('POST', '/simulation/start', SimulationControlResponseSchema, {}, options);
+}
+
+export function pauseSimulation(options?: RequestOptions): Promise<SimulationControlResponse> {
+  return requestJson('POST', '/simulation/pause', SimulationControlResponseSchema, {}, options);
+}
+
+export function resetSimulation(options?: RequestOptions): Promise<SimulationControlResponse> {
+  return requestJson('POST', '/simulation/reset', SimulationControlResponseSchema, {}, options);
+}
+
+export function fetchEnvironmentStatus(
+  options?: RequestOptions,
+): Promise<EnvironmentStatusResponse> {
+  return requestJson(
+    'GET',
+    '/environment/status',
+    EnvironmentStatusResponseSchema,
+    undefined,
+    options,
+  );
+}
+
+export function fetchWeather(
+  lat: number,
+  lon: number,
+  options?: RequestOptions,
+): Promise<WeatherEndpointResponse> {
+  const qs = buildQuery({ lat: String(lat), lon: String(lon) });
+  return requestJson(
+    'GET',
+    `/environment/weather${qs}`,
+    WeatherEndpointResponseSchema,
     undefined,
     options,
   );

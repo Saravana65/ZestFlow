@@ -2,7 +2,7 @@ import { useState, type SyntheticEvent } from 'react';
 import { Clock, Flame, Plus, UtensilsCrossed } from 'lucide-react';
 import { ApiError, createOrder } from '../../services/apiClient';
 import type { SimulationSnapshot } from '../../types/simulation';
-import { formatMinutes } from '../../utils/formatters';
+import { formatMinutes, formatSimClock } from '../../utils/formatters';
 
 interface OrderManagementPanelProps {
   snapshot: SimulationSnapshot | null;
@@ -246,6 +246,19 @@ export function OrderManagementPanel({ snapshot }: OrderManagementPanelProps) {
                 </p>
                 <div className="mt-1.5 flex items-center justify-between text-[11px] text-neutral-500">
                   <span>KPT: {formatMinutes(order.kpt_remaining_mins)}</span>
+                  <span>ETA: {formatMinutes(order.live_eta_mins)}</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-500">
+                  <span>
+                    Target: {order.target_time ? formatSimClock(order.target_time) : 'Immediate'}
+                  </span>
+                  <span>KOT: {formatSimClock(order.kot_trigger_time)}</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-500">
+                  <span>
+                    Fresh: {formatMinutes(order.freshness_remaining_mins)} /{' '}
+                    {formatMinutes(order.freshness_limit_mins)}
+                  </span>
                   <span>
                     Pulse:{' '}
                     {order.live_pulse_score !== null

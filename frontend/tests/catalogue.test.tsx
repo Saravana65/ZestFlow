@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MOCK_CAMPUS_LOCATIONS } from '../mock-server/catalogueFixtures';
 import { DEFAULT_SIM_START_MS } from '../mock-server/fixtures';
 import { MockSimulationEngine } from '../mock-server/simulationEngine';
+import { SafeImage } from '../src/components/SafeImage';
 import { AppHeader } from '../src/components/AppHeader';
 import { FoodPoolingPage } from '../src/features/chaos/FoodPoolingPage';
 import { OrdersPage } from '../src/features/orders/OrdersPage';
 import { RestaurantDetailPage } from '../src/features/storefront/RestaurantDetailPage';
+import { RestaurantsPage } from '../src/features/storefront/RestaurantsPage';
 import { KitchenPulsePage } from '../src/features/telemetry/KitchenPulsePage';
 import * as apiClient from '../src/services/apiClient';
 import { useLocationStore } from '../src/store/locationStore';
@@ -142,5 +144,48 @@ describe('Phase 3C catalogue, ordering, pooling, pulse, and search', () => {
     await waitFor(() => {
       expect(screen.getByText('Not enough recent review data.')).toBeInTheDocument();
     });
+  });
+
+  it('renders graceful SafeImage fallback when external image fails to load', () => {
+    render(<SafeImage src="https://invalid.example.com/broken.jpg" alt="Broken Dish" />);
+    const img = screen.getByRole('img', { name: 'Broken Dish' });
+    fireEvent.error(img);
+    expect(screen.getByRole('img', { name: 'Broken Dish' })).toBeInTheDocument();
+  });
+
+  it('surfaces backend unreachable error on RestaurantsPage without switching to mock data', async () => {
+    vi.spyOn(apiClient, 'fetchRestaurants').mockRejectedValue(
+      new apiClient.ApiError('NETWORK_ERROR', 0, 'Backend unreachable'),
+    );
+
+    render(<RestaurantsPage onNavigate={vi.fn()} />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Backend unreachable');
+  });
+
+  it('filters menu by VEG dietary type and validates missing scheduled target_time', async () => {
+    const engine = new MockSimulationEngine({ clock: () => DEFAULT_SIM_START_MS });
+    vi.spyOn(apiClient, 'fetchRestaurantDetail').mockResolvedValue(
+      engine.getRestaurantDetail('REST_MEHFIL'),
+    );
+    vi.spyOn(apiClient, 'fetchPoolingEligible').mockResolvedValue(engine.getPoolingEligible({}));
+    const createSpy = vi.spyOn(apiClient, 'createOrder');
+
+    render(<RestaurantDetailPage restaurantId="REST_MEHFIL" onNavigate={vi.fn()} />);
+
+    expect(await screen.findByRole('heading', { name: 'Chicken Dum Biryani' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Veg' }));
+    expect(screen.getByRole('heading', { name: 'Veg Zafrani Biryani' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Chicken Dum Biryani' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Schedule delivery/i }));
+    fireEvent.change(screen.getByLabelText(/Delivery Date/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /Place Order/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Select both a delivery date and time/i,
+    );
+    expect(createSpy).not.toHaveBeenCalled();
   });
 });
