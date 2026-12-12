@@ -6,6 +6,7 @@ import { DevToolsDrawer } from '../components/DevToolsDrawer';
 import { FoodPoolingPage } from '../features/chaos/FoodPoolingPage';
 import { LiveTrackingPage } from '../features/map/LiveTrackingPage';
 import { OrdersPage } from '../features/orders/OrdersPage';
+import { ScheduledOrdersPage } from '../features/orders/ScheduledOrdersPage';
 import { HomePage } from '../features/storefront/HomePage';
 import { RestaurantDetailPage } from '../features/storefront/RestaurantDetailPage';
 import { RestaurantsPage } from '../features/storefront/RestaurantsPage';
@@ -45,11 +46,23 @@ export function App() {
       case 'restaurants':
         return <RestaurantsPage onNavigate={navigate} />;
       case 'restaurant-detail':
-        return <RestaurantDetailPage restaurantId={route.restaurantId} onNavigate={navigate} />;
+        return (
+          <RestaurantDetailPage
+            restaurantId={route.restaurantId}
+            snapshot={snapshot}
+            onNavigate={navigate}
+          />
+        );
       case 'orders':
         return <OrdersPage snapshot={snapshot} initialTab="all" onNavigate={navigate} />;
       case 'scheduled':
-        return <OrdersPage snapshot={snapshot} initialTab="scheduled" onNavigate={navigate} />;
+        return (
+          <ScheduledOrdersPage
+            snapshot={snapshot}
+            isStale={isLiveDataInterrupted}
+            onNavigate={navigate}
+          />
+        );
       case 'tracking':
         return (
           <LiveTrackingPage

@@ -4,12 +4,9 @@ import { useAsyncData } from '../../hooks/useAsyncData';
 import { fetchOrderDetail, fetchOrders } from '../../services/apiClient';
 import type { ConnectionStatus } from '../../store/simulationStore';
 import type { OrderSnapshot, OrderState } from '../../types/simulation';
-import {
-  formatMinutes,
-  formatOrderStateLabel,
-  formatRiderStateLabel,
-  formatSimClock,
-} from '../../utils/formatters';
+import { formatMinutes, formatRiderStateLabel, formatSimClock } from '../../utils/formatters';
+import { formatCustomerLifecycleLabel } from '../../utils/timelyOrdering';
+import { ReverseKotTimeline } from '../orders/ReverseKotTimeline';
 import { DeliveryMap } from './DeliveryMap';
 
 interface LiveTrackingPageProps {
@@ -22,9 +19,9 @@ interface LiveTrackingPageProps {
 import type { SimulationSnapshot } from '../../types/simulation';
 
 const TIMELINE_STEPS: readonly { state: OrderState; label: string }[] = [
-  { state: 'KOT_FIRED_PREPARING', label: 'Preparing in Kitchen' },
-  { state: 'RIDER_WAITING_AT_RESTAURANT', label: 'Rider at Restaurant' },
-  { state: 'OUT_FOR_DELIVERY', label: 'Out for Delivery' },
+  { state: 'KOT_FIRED_PREPARING', label: 'Preparing your food' },
+  { state: 'RIDER_WAITING_AT_RESTAURANT', label: 'Rider waiting for pickup' },
+  { state: 'OUT_FOR_DELIVERY', label: 'On the way' },
   { state: 'DELIVERED', label: 'Delivered' },
 ];
 
@@ -205,7 +202,7 @@ export function LiveTrackingPage({
                   {resolvedOrder.order_id}
                 </span>
                 <span className="rounded-full bg-[#FFF3E8] px-2.5 py-0.5 font-semibold text-[#FC8019]">
-                  {formatOrderStateLabel(resolvedOrder.state)}
+                  {formatCustomerLifecycleLabel(resolvedOrder.state)}
                 </span>
               </div>
 
@@ -223,6 +220,9 @@ export function LiveTrackingPage({
                       {formatSimClock(resolvedOrder.kot_trigger_time)}
                     </span>
                     .
+                  </p>
+                  <p className="text-[11px] text-orange-900">
+                    Delivery tracking becomes available when a rider and route are assigned.
                   </p>
                 </div>
               ) : (
@@ -296,6 +296,16 @@ export function LiveTrackingPage({
           )}
         </aside>
       </div>
+
+      {resolvedOrder && (
+        <section className="rounded-xl border border-[#E5E5E5] bg-white p-5">
+          <ReverseKotTimeline
+            order={resolvedOrder}
+            simTime={snapshot?.sim_time}
+            isStale={isLiveDataInterrupted}
+          />
+        </section>
+      )}
     </div>
   );
 }

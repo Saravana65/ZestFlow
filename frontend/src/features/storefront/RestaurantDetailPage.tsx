@@ -18,15 +18,33 @@ import {
 } from '../../services/apiClient';
 import { useLocationStore } from '../../store/locationStore';
 import type { DietaryType, MenuItem } from '../../types/catalogue';
-import type { CreateOrderResponse } from '../../types/simulation';
-import { formatInr, formatMinutes, formatOrderStateLabel } from '../../utils/formatters';
+import type { CreateOrderResponse, SimulationSnapshot } from '../../types/simulation';
+import {
+  formatInr,
+  formatMinutes,
+  formatOrderStateLabel,
+  formatSimClock,
+} from '../../utils/formatters';
+import {
+  formatIstDateTime,
+  getAuthoritativeNowMs,
+  toIstDateTimeInputs,
+  validateScheduledTarget,
+} from '../../utils/timelyOrdering';
 
 interface RestaurantDetailPageProps {
   restaurantId: string;
+  snapshot?: SimulationSnapshot | null;
   onNavigate: (path: string) => void;
 }
 
-export function RestaurantDetailPage({ restaurantId, onNavigate }: RestaurantDetailPageProps) {
+type QuickSchedulePreset = '30m' | '1h' | '2h' | 'custom';
+
+export function RestaurantDetailPage({
+  restaurantId,
+  snapshot = null,
+  onNavigate,
+}: RestaurantDetailPageProps) {
   const locations = useLocationStore((state) => state.locations);
   const selectedLocationId = useLocationStore((state) => state.selectedLocationId);
   const setSelectedLocationId = useLocationStore((state) => state.setSelectedLocationId);
@@ -41,7 +59,15 @@ export function RestaurantDetailPage({ restaurantId, onNavigate }: RestaurantDet
   const [dietaryFilter, setDietaryFilter] = useState<'ALL' | DietaryType>('ALL');
   const [selectedItemId, setSelectedItemId] = useState<string>('');
   const [deliveryMode, setDeliveryMode] = useState<'immediate' | 'scheduled'>('immediate');
-  const [targetTimeLocal, setTargetTimeLocal] = useState('');
+  const [quickPreset, setQuickPreset] = useState<QuickSchedulePreset>('1h');
+  const [targetDate, setTargetDate] = useState(() => {
+    const initial = toIstDateTimeInputs(getAuthoritativeNowMs(snapshot?.sim_time) + 60 * 60 * 1000);
+    return initial.date;
+  });
+  const [targetTime, setTargetTime] = useState(() => {
+    const initial = toIstDateTimeInputs(getAuthoritativeNowMs(snapshot?.sim_time) + 60 * 60 * 1000);
+    return initial.time;
+  });
   const [submitting, setSubmitting] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [createdOrder, setCreatedOrder] = useState<CreateOrderResponse | null>(null);
@@ -117,16 +143,12 @@ export function RestaurantDetailPage({ restaurantId, onNavigate }: RestaurantDet
 
     let targetTimeIso: string | null = null;
     if (deliveryMode === 'scheduled') {
-      if (!targetTimeLocal) {
-        setOrderError('Select a target delivery time for scheduled delivery.');
+      const check = validateScheduledTarget(targetDate, targetTime, snapshot?.sim_time);
+      if (!check.valid) {
+        setOrderError(check.error);
         return;
       }
-      const parsedMs = Date.parse(targetTimeLocal);
-      if (Number.isNaN(parsedMs)) {
-        setOrderError('Invalid target delivery time.');
-        return;
-      }
-      targetTimeIso = new Date(parsedMs).toISOString();
+      targetTimeIso = check.iso;
     }
 
     setSubmitting(true);
@@ -440,57 +462,155 @@ export function RestaurantDetailPage({ restaurantId, onNavigate }: RestaurantDet
               </p>
             </div>
 
-            <fieldset className="space-y-1.5">
+            <fieldset className="space-y-2">
               <legend className="text-xs font-medium text-neutral-700">Delivery Timing</legend>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setDeliveryMode('immediate');
+                    setOrderError(null);
                   }}
                   aria-pressed={deliveryMode === 'immediate'}
-                  className={`rounded-lg border py-2 text-xs font-medium ${
+                  className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${
                     deliveryMode === 'immediate'
                       ? 'border-[#FC8019] bg-[#FFF3E8] text-[#FC8019]'
-                      : 'border-[#E5E5E5] bg-white text-neutral-700'
+                      : 'border-[#E5E5E5] bg-white text-neutral-700 hover:bg-[#F5F5F5]'
                   }`}
                 >
-                  Immediate
+                  Deliver as soon as possible
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setDeliveryMode('scheduled');
+                    setOrderError(null);
+                    const offsetMins = quickPreset === '30m' ? 30 : quickPreset === '2h' ? 120 : 60;
+                    if (quickPreset !== 'custom') {
+                      const next = toIstDateTimeInputs(
+                        getAuthoritativeNowMs(snapshot?.sim_time) + offsetMins * 60 * 1000,
+                      );
+                      setTargetDate(next.date);
+                      setTargetTime(next.time);
+                    }
                   }}
                   aria-pressed={deliveryMode === 'scheduled'}
-                  className={`rounded-lg border py-2 text-xs font-medium ${
+                  className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${
                     deliveryMode === 'scheduled'
                       ? 'border-[#FC8019] bg-[#FFF3E8] text-[#FC8019]'
-                      : 'border-[#E5E5E5] bg-white text-neutral-700'
+                      : 'border-[#E5E5E5] bg-white text-neutral-700 hover:bg-[#F5F5F5]'
                   }`}
                 >
-                  Scheduled
+                  Schedule delivery
                 </button>
               </div>
             </fieldset>
 
             {deliveryMode === 'scheduled' && (
-              <div>
-                <label
-                  htmlFor="checkout-target-time"
-                  className="block text-xs font-medium text-neutral-700"
-                >
-                  Target Delivery Time
-                </label>
-                <input
-                  id="checkout-target-time"
-                  type="datetime-local"
-                  value={targetTimeLocal}
-                  onChange={(e) => {
-                    setTargetTimeLocal(e.target.value);
-                  }}
-                  className="mt-1 w-full rounded-lg border border-[#E5E5E5] bg-white px-3 py-1.5 text-xs text-[#171717] focus:border-[#FC8019] focus:outline-none"
-                />
+              <div className="rounded-lg border border-[#E5E5E5] bg-[#F5F5F5]/70 p-3 space-y-3">
+                <div className="flex items-center justify-between text-[11px] text-neutral-600">
+                  <span>Simulation clock (IST)</span>
+                  <span className="font-mono font-semibold text-[#171717]">
+                    {formatSimClock(snapshot?.sim_time)} +05:30
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { key: '30m', label: 'In 30 minutes', mins: 30 },
+                      { key: '1h', label: 'In 1 hour', mins: 60 },
+                      { key: '2h', label: 'In 2 hours', mins: 120 },
+                      { key: 'custom', label: 'Choose a custom time', mins: 0 },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        setQuickPreset(opt.key);
+                        setOrderError(null);
+                        if (opt.mins > 0) {
+                          const next = toIstDateTimeInputs(
+                            getAuthoritativeNowMs(snapshot?.sim_time) + opt.mins * 60 * 1000,
+                          );
+                          setTargetDate(next.date);
+                          setTargetTime(next.time);
+                        }
+                      }}
+                      aria-pressed={quickPreset === opt.key}
+                      className={`rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                        quickPreset === opt.key
+                          ? 'border-[#FC8019] bg-[#FFF3E8] text-[#FC8019]'
+                          : 'border-[#E5E5E5] bg-white text-neutral-700 hover:bg-neutral-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label
+                      htmlFor="checkout-target-date"
+                      className="block text-[11px] font-medium text-neutral-700"
+                    >
+                      Delivery Date
+                    </label>
+                    <input
+                      id="checkout-target-date"
+                      type="date"
+                      value={targetDate}
+                      onChange={(e) => {
+                        setQuickPreset('custom');
+                        setTargetDate(e.target.value);
+                      }}
+                      className="mt-1 w-full rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-1.5 text-xs text-[#171717] focus:border-[#FC8019] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="checkout-target-time"
+                      className="block text-[11px] font-medium text-neutral-700"
+                    >
+                      Delivery Time (IST)
+                    </label>
+                    <input
+                      id="checkout-target-time"
+                      type="time"
+                      value={targetTime}
+                      onChange={(e) => {
+                        setQuickPreset('custom');
+                        setTargetTime(e.target.value);
+                      }}
+                      className="mt-1 w-full rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-1.5 text-xs text-[#171717] focus:border-[#FC8019] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {(() => {
+                  const preview = validateScheduledTarget(
+                    targetDate,
+                    targetTime,
+                    snapshot?.sim_time,
+                  );
+                  return (
+                    <p className="text-[11px] text-neutral-600">
+                      {preview.valid ? (
+                        <>
+                          Requested arrival:{' '}
+                          <span className="font-mono font-semibold text-[#171717]">
+                            {formatIstDateTime(preview.iso)}
+                          </span>{' '}
+                          (advisory request; reverse KOT is scheduled by the backend).
+                        </>
+                      ) : (
+                        <span className="text-amber-700">{preview.error}</span>
+                      )}
+                    </p>
+                  );
+                })()}
               </div>
             )}
 

@@ -179,10 +179,13 @@ describe('Phase 3C catalogue, ordering, pooling, pulse, and search', () => {
     expect(screen.getByRole('heading', { name: 'Veg Zafrani Biryani' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Chicken Dum Biryani' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Scheduled/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Schedule delivery/i }));
+    fireEvent.change(screen.getByLabelText(/Delivery Date/i), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: /Place Order/i }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Select a target delivery time/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Select both a delivery date and time/i,
+    );
     expect(createSpy).not.toHaveBeenCalled();
   });
 });
