@@ -78,6 +78,16 @@ class Settings:
     ai_max_concurrent_requests: int = 2
     food_intelligence_cache_ttl_seconds: int = 86400
     ai_fallback_enabled: bool = True
+    live_pulse_enabled: bool = True
+    live_pulse_window_hours: float = 48.0
+    live_pulse_half_life_hours: float = 6.0
+    review_ai_sentiment_enabled: bool = False
+    review_external_grounding_enabled: bool = False
+    review_demo_mode: bool = False
+    review_cache_ttl_seconds: int = 300
+    review_max_text_length: int = 2000
+    review_max_tags: int = 3
+    review_min_confidence_sample_size: int = 3
     timezone: tzinfo = IST_TZ
 
     @property
@@ -133,6 +143,20 @@ def load_settings() -> Settings:
             60, int(os.getenv("FOOD_INTELLIGENCE_CACHE_TTL_SECONDS", "86400"))
         ),
         ai_fallback_enabled=_parse_bool(os.getenv("AI_FALLBACK_ENABLED"), True),
+        live_pulse_enabled=_parse_bool(os.getenv("LIVE_PULSE_ENABLED"), True),
+        live_pulse_window_hours=max(1.0, float(os.getenv("LIVE_PULSE_WINDOW_HOURS", "48"))),
+        live_pulse_half_life_hours=max(0.25, float(os.getenv("LIVE_PULSE_HALF_LIFE_HOURS", "6"))),
+        review_ai_sentiment_enabled=_parse_bool(os.getenv("REVIEW_AI_SENTIMENT_ENABLED"), False),
+        review_external_grounding_enabled=_parse_bool(
+            os.getenv("REVIEW_EXTERNAL_GROUNDING_ENABLED"), False
+        ),
+        review_demo_mode=_parse_bool(os.getenv("REVIEW_DEMO_MODE"), False),
+        review_cache_ttl_seconds=max(10, int(os.getenv("REVIEW_CACHE_TTL_SECONDS", "300"))),
+        review_max_text_length=max(50, int(os.getenv("REVIEW_MAX_TEXT_LENGTH", "2000"))),
+        review_max_tags=max(1, int(os.getenv("REVIEW_MAX_TAGS", "3"))),
+        review_min_confidence_sample_size=max(
+            1, int(os.getenv("REVIEW_MIN_CONFIDENCE_SAMPLE_SIZE", "3"))
+        ),
     )
 
 

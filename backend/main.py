@@ -5,7 +5,7 @@ import logging
 from contextlib import asynccontextmanager, suppress
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from agents.food_intelligence import FoodIntelligenceAgent
@@ -29,8 +29,32 @@ from agents.web_grounding import WebGroundingAgent
 from config import settings
 from core.ai_budget import AIBudgetConfig, AIBudgetGuard
 from core.prep_time import PrepTimeEstimator
+from core.review_integrity import (
+    ReviewAuthorizationError,
+    ReviewIntegrityGuard,
+    ReviewRateLimitError,
+    ReviewValidationError,
+)
+from core.reviews import (
+    LivePulseConfig,
+    LivePulseReviewEngine,
+    build_restaurant_branch_id,
+    normalize_restaurant_slug,
+)
+from core.sentiment import AspectSentimentAnalyzer
 from database.cache import SQLiteCacheManager
+from database.review_repository import (
+    DuplicateExternalReviewError,
+    DuplicateOrderReviewError,
+    ReviewRepository,
+)
 from models.responses import OrderState
+from models.reviews import (
+    PulseEndpointResponse,
+    RestaurantReviewsResponse,
+    SubmitReviewRequest,
+    SubmitReviewResponse,
+)
 from models.requests import (
     CreateOrderRequest,
     KitchenDelayRequest,
@@ -87,6 +111,13 @@ cache_manager = SQLiteCacheManager(
     route_ttl_seconds=settings.route_cache_ttl_seconds,
     matrix_ttl_seconds=settings.matrix_cache_ttl_seconds,
     food_intelligence_ttl_seconds=settings.food_intelligence_cache_ttl_seconds,
+    review_ttl_seconds=settings.review_cache_ttl_seconds,
+)
+review_repository = ReviewRepository(
+    db_path=settings.database_path.with_name("zestflow_reviews.db")
+)
+review_integrity = ReviewIntegrityGuard(
+    max_text_length=settings.review_max_text_length,
 )
 geocoder = NominatimGeocoder(
     cache=cache_manager,
@@ -133,6 +164,28 @@ food_intelligence_agent = FoodIntelligenceAgent(
     fallback_enabled=settings.ai_fallback_enabled,
 )
 review_grounding_agent = ReviewGroundingAgent(gemini_client=gemini_client)
+sentiment_analyzer = AspectSentimentAnalyzer(
+    gemini_client=gemini_client,
+    cache=cache_manager,
+    ai_sentiment_enabled=settings.review_ai_sentiment_enabled,
+)
+review_engine = LivePulseReviewEngine(
+    repository=review_repository,
+    sentiment_analyzer=sentiment_analyzer,
+    integrity_guard=review_integrity,
+    cache=cache_manager,
+    review_grounding_agent=review_grounding_agent,
+    config=LivePulseConfig(
+        enabled=settings.live_pulse_enabled,
+        window_hours=settings.live_pulse_window_hours,
+        half_life_hours=settings.live_pulse_half_life_hours,
+        min_confidence_sample_size=settings.review_min_confidence_sample_size,
+        max_tags=settings.review_max_tags,
+        demo_mode=settings.review_demo_mode,
+        external_grounding_enabled=settings.review_external_grounding_enabled,
+        cache_ttl_seconds=settings.review_cache_ttl_seconds,
+    ),
+)
 prep_time_estimator = PrepTimeEstimator()
 grounding_agent = AutonomousGroundingAgent(
     geocoder=geocoder,
@@ -140,6 +193,7 @@ grounding_agent = AutonomousGroundingAgent(
     offline_demo_mode=settings.offline_demo_mode,
     food_intelligence_agent=food_intelligence_agent,
     prep_time_estimator=prep_time_estimator,
+    review_engine=review_engine,
 )
 engine = SimulationEngine(
     time_scale=settings.sim_time_scale,
@@ -148,6 +202,8 @@ engine = SimulationEngine(
     gbfs_order_threshold=settings.gbfs_order_threshold,
     upper_bound_speed_kmh=settings.upper_bound_speed_kmh,
     routing_provider=routing_provider,
+    review_repository=review_repository,
+    review_integrity=review_integrity,
 )
 manager = ConnectionManager()
 _simulation_task: Optional[asyncio.Task[None]] = None
@@ -172,6 +228,7 @@ def _ensure_single_simulation_task() -> asyncio.Task[None]:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await cache_manager.initialize()
+    await review_repository.initialize()
     task = _ensure_single_simulation_task()
     try:
         yield
@@ -183,6 +240,7 @@ async def lifespan(_: FastAPI):
         await gemini_client.aclose()
         await geocoder.aclose()
         await routing_provider.aclose()
+        await review_repository.close()
         await cache_manager.close()
 
 
@@ -222,6 +280,7 @@ async def _ground_and_create_order(
             target_time=(payload.target_time.isoformat() if payload.target_time else None),
             active_kitchen_orders=active_kitchen_orders,
             sim_hour_ist=engine.sim_clock.hour,
+            sim_eval_time=engine.sim_clock,
         )
         freshness = (
             payload.freshness_limit_mins
@@ -245,6 +304,9 @@ async def _ground_and_create_order(
             freshness_limit_mins=freshness,
             food_intelligence=grounded.food_intelligence,
             prep_time_estimate=grounded.prep_time_estimate,
+            restaurant_branch_id=grounded.restaurant_branch_id or None,
+            live_pulse_score=grounded.live_pulse_score,
+            review_tags=grounded.review_tags,
         )
     except AmbiguousLocationError as exc:
         raise HTTPException(
@@ -375,6 +437,172 @@ async def chaos_spawn_pool_order(payload: SpawnPoolOrderRequest) -> dict[str, An
         "rider_id": order["rider_id"],
         "is_pooled": order["is_pooled"],
     }
+
+
+def _resolve_branch_id_for_query(
+    restaurant: str,
+    location: Optional[str],
+    restaurant_branch_id: Optional[str],
+) -> str:
+    if restaurant_branch_id and restaurant_branch_id.strip():
+        return restaurant_branch_id.strip()
+    if location and location.strip():
+        return build_restaurant_branch_id(restaurant_name=restaurant, branch_hint=location.strip())
+    for order in reversed(list(engine.orders.values())):
+        if (
+            order.restaurant.strip().lower() == restaurant.strip().lower()
+            and order.restaurant_branch_id
+        ):
+            return order.restaurant_branch_id
+    return build_restaurant_branch_id(restaurant_name=restaurant)
+
+
+@app.get("/reviews/pulse", response_model=PulseEndpointResponse)
+async def get_reviews_pulse(
+    restaurant: str = Query(..., min_length=1, max_length=120),
+    food_item: Optional[str] = Query(default=None, max_length=120),
+    location: Optional[str] = Query(default=None, max_length=160),
+    restaurant_branch_id: Optional[str] = Query(default=None, max_length=160),
+    include_demo: bool = Query(default=False),
+) -> PulseEndpointResponse:
+    branch_id = _resolve_branch_id_for_query(restaurant, location, restaurant_branch_id)
+    rest_pulse, _ = await review_engine.get_pulse(
+        restaurant_name=restaurant,
+        restaurant_branch_id=branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=None,
+        include_demo=include_demo,
+    )
+    dish_pulse = None
+    if food_item and food_item.strip():
+        dish_pulse, _ = await review_engine.get_pulse(
+            restaurant_name=restaurant,
+            restaurant_branch_id=branch_id,
+            sim_eval_time=engine.sim_clock,
+            food_item=food_item.strip(),
+            include_demo=include_demo,
+        )
+    active = dish_pulse if dish_pulse is not None else rest_pulse
+    telemetry = await review_repository.get_operational_metrics(
+        normalize_restaurant_slug(restaurant)
+    )
+    return PulseEndpointResponse(
+        dish_pulse=dish_pulse,
+        restaurant_pulse=rest_pulse,
+        live_pulse_score=active.live_pulse_score,
+        review_tags=active.review_tags,
+        operational_reliability=telemetry,
+    )
+
+
+@app.get("/reviews/restaurant", response_model=RestaurantReviewsResponse)
+async def get_restaurant_reviews(
+    restaurant: str = Query(..., min_length=1, max_length=120),
+    food_item: Optional[str] = Query(default=None, max_length=120),
+    location: Optional[str] = Query(default=None, max_length=160),
+    restaurant_branch_id: Optional[str] = Query(default=None, max_length=160),
+    include_demo: bool = Query(default=False),
+) -> RestaurantReviewsResponse:
+    branch_id = _resolve_branch_id_for_query(restaurant, location, restaurant_branch_id)
+    pulse, records = await review_engine.get_pulse(
+        restaurant_name=restaurant,
+        restaurant_branch_id=branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=food_item.strip() if food_item else None,
+        include_demo=include_demo,
+    )
+    return RestaurantReviewsResponse(
+        restaurant_branch_id=branch_id,
+        restaurant_name=restaurant,
+        food_item=food_item.strip() if food_item else None,
+        pulse=pulse,
+        reviews=records,
+    )
+
+
+@app.post(
+    "/reviews/submit",
+    response_model=SubmitReviewResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_verified_review(
+    payload: SubmitReviewRequest,
+    x_review_token: Optional[str] = Header(default=None, alias="X-Review-Token"),
+) -> SubmitReviewResponse:
+    order = engine.orders.get(payload.order_id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown order_id: {payload.order_id}",
+        )
+
+    if order.state != OrderState.DELIVERED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order {payload.order_id} is in state {order.state.value}; reviews require DELIVERED state",
+        )
+
+    provided_token = x_review_token or payload.review_token
+    if not provided_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing order review authorization token (X-Review-Token header required)",
+        )
+
+    try:
+        record = await review_engine.submit_verified_order_review(
+            order_id=order.order_id,
+            restaurant_name=order.restaurant,
+            restaurant_branch_id=order.restaurant_branch_id,
+            food_item=order.food_item,
+            rating=payload.rating,
+            review_text=payload.review_text,
+            provided_token=provided_token,
+            sim_now=engine.sim_clock,
+            created_at=payload.created_at,
+            actor_key=f"order:{order.order_id}",
+        )
+    except ReviewAuthorizationError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except (DuplicateOrderReviewError, DuplicateExternalReviewError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ReviewRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
+        ) from exc
+    except ReviewValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+
+    pulse, _ = await review_engine.get_pulse(
+        restaurant_name=order.restaurant,
+        restaurant_branch_id=order.restaurant_branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=order.food_item,
+        bypass_cache=True,
+    )
+    await engine.update_order_live_pulse(
+        restaurant_branch_id=order.restaurant_branch_id,
+        food_item=order.food_item,
+        live_pulse_score=pulse.live_pulse_score,
+        review_tags=pulse.review_tags,
+    )
+    await manager.broadcast(engine.get_snapshot())
+
+    return SubmitReviewResponse(
+        success=True,
+        review_id=record.review_id,
+        order_id=record.order_id or order.order_id,
+        restaurant_branch_id=record.restaurant_branch_id,
+        food_item=record.food_item,
+        verified_order=record.verified_order,
+        verification_status=record.verification_status,
+        sentiment_score=record.sentiment_score,
+        aspect_tags=record.aspect_tags,
+        updated_live_pulse_score=pulse.live_pulse_score,
+        updated_review_tags=pulse.review_tags,
+    )
 
 
 @app.websocket("/ws/simulation")

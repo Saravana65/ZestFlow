@@ -21,14 +21,18 @@ from core.heuristics import (
 from core.pool_manager import PoolManager, PoolStatus
 from core.pooling import PoolingEngine, RiderCandidateState
 from core.prep_time import PrepTimeEstimator
+from core.review_integrity import ReviewIntegrityGuard
+from core.reviews import build_restaurant_branch_id, normalize_food_name, normalize_restaurant_slug
 from core.rider_assignment import RiderAssignmentEngine
 from core.route_optimizer import (
     MultiStopRouteOptimizer,
     StopOrderSpec,
     reconstruct_multi_stop_geometry,
 )
+from database.review_repository import ReviewRepository
 from models.intelligence import FoodIntelligenceResult, PrepTimeEstimate
 from models.responses import AlgorithmMode, OrderState, RiderState
+from models.reviews import OrderTelemetryRecord
 from sim.fixtures import build_interpolated_route, resolve_demo_fixture_route
 
 DEFAULT_BASE_SPEED_KMH = 24.0
@@ -113,6 +117,12 @@ class OrderRecord:
     food_intelligence: Optional[FoodIntelligenceResult] = None
     prep_time_estimate: Optional[PrepTimeEstimate] = None
     delay_minutes_applied: float = 0.0
+    restaurant_branch_id: str = ""
+    live_pulse_score: Optional[float] = None
+    review_tags: list[str] = field(default_factory=list)
+    initial_live_eta_mins: float = 0.0
+    pooling_delay_mins: float = 0.0
+    review_token: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -132,9 +142,12 @@ class OrderRecord:
             "live_eta_mins": round(self.live_eta_mins, 2),
             "freshness_limit_mins": round(self.freshness_limit_mins, 2),
             "freshness_remaining_mins": round(self.freshness_remaining_mins, 2),
-            # Phase 4: Live-Pulse reviews remain unimplemented (Phase 5)
-            "live_pulse_score": None,
-            "review_tags": [],
+            "live_pulse_score": (
+                round(self.live_pulse_score, 2)
+                if self.live_pulse_score is not None
+                else None
+            ),
+            "review_tags": list(self.review_tags),
             "is_pooled": self.is_pooled,
         }
 
@@ -209,6 +222,8 @@ class SimulationEngine:
         road_graph: Optional[DirectedWeightedGraph] = None,
         routing_provider: Optional[OSRMRoutingProvider] = None,
         max_rider_capacity: int = MAX_POOL_SIZE,
+        review_repository: Optional[ReviewRepository] = None,
+        review_integrity: Optional[ReviewIntegrityGuard] = None,
     ) -> None:
         self.time_scale = time_scale
         self.demo_mode = demo_mode
@@ -216,6 +231,9 @@ class SimulationEngine:
         self.upper_bound_speed_kmh = upper_bound_speed_kmh
         self.max_rider_capacity = max_rider_capacity
         self.routing_provider = routing_provider
+        self.review_repository = review_repository
+        self.review_integrity = review_integrity
+        self._pending_telemetry: list[OrderTelemetryRecord] = []
         self.dispatcher = AlgorithmDispatcher(
             gbfs_order_threshold=gbfs_order_threshold,
             upper_bound_speed_kmh=upper_bound_speed_kmh,
@@ -828,6 +846,9 @@ class SimulationEngine:
         buffer_mins: float = DEFAULT_BUFFER_MINS,
         food_intelligence: Optional[FoodIntelligenceResult] = None,
         prep_time_estimate: Optional[PrepTimeEstimate] = None,
+        restaurant_branch_id: Optional[str] = None,
+        live_pulse_score: Optional[float] = None,
+        review_tags: Optional[list[str]] = None,
     ) -> dict[str, Any]:
         async with self.lock:
             resolved_route, resolved_kpt, resolved_freshness = (
@@ -899,6 +920,16 @@ class SimulationEngine:
                     if prep_time_estimate is not None
                     else None
                 ),
+                restaurant_branch_id=(
+                    restaurant_branch_id
+                    or build_restaurant_branch_id(
+                        restaurant_name=restaurant,
+                        coords=list(resolved_route[0]),
+                    )
+                ),
+                live_pulse_score=live_pulse_score,
+                review_tags=list(review_tags or []),
+                initial_live_eta_mins=round(max(0.0, resolved_kpt + transit_mins), 2),
             )
             self.orders[order_id] = order
 
@@ -938,6 +969,7 @@ class SimulationEngine:
                     order.delivered_dt = self.sim_clock
                     if order.freshness_remaining_mins <= 0.0:
                         order.freshness_violated = True
+                    self._on_order_delivered(order)
                 rider.next_stop_idx += 1
 
         if rider.stop_schedule and rider.next_stop_idx >= len(rider.stop_schedule):
@@ -961,6 +993,77 @@ class SimulationEngine:
             rider.graph_node_path = []
             rider.stop_schedule = []
             rider.next_stop_idx = 0
+
+    def _on_order_delivered(self, order: OrderRecord) -> None:
+        if self.review_integrity is not None and order.review_token is None:
+            order.review_token = self.review_integrity.issue_order_review_token(order.order_id)
+
+        delivered_dt = order.delivered_dt or self.sim_clock
+        actual_kpt = (
+            max(0.0, (order.food_ready_dt - order.kot_trigger_dt).total_seconds() / 60.0)
+            if order.food_ready_dt is not None
+            else max(0.0, order.kpt_total_mins)
+        )
+        est_kpt = (
+            order.prep_time_estimate.base_kpt_mins
+            if order.prep_time_estimate is not None
+            else max(0.0, order.kpt_total_mins - order.delay_minutes_applied)
+        )
+        actual_deliv = max(0.0, (delivered_dt - order.created_at).total_seconds() / 60.0)
+        scheduled_on_time: Optional[bool] = (
+            delivered_dt <= order.target_time if order.target_time is not None else None
+        )
+        pooling_delay = (
+            max(0.0, actual_deliv - order.initial_live_eta_mins)
+            if order.is_pooled and order.initial_live_eta_mins > 0.0
+            else 0.0
+        )
+        order.pooling_delay_mins = round(pooling_delay, 2)
+
+        self._pending_telemetry.append(
+            OrderTelemetryRecord(
+                order_id=order.order_id,
+                restaurant_id=normalize_restaurant_slug(order.restaurant),
+                restaurant_name=order.restaurant,
+                food_item=order.food_item,
+                estimated_kpt_mins=round(est_kpt, 2),
+                actual_kpt_mins=round(actual_kpt, 2),
+                kitchen_delay_mins=round(order.delay_minutes_applied, 2),
+                estimated_delivery_mins=round(order.initial_live_eta_mins, 2),
+                actual_delivery_mins=round(actual_deliv, 2),
+                freshness_violated=order.freshness_violated,
+                pooling_delay_mins=round(pooling_delay, 2),
+                was_pooled=order.is_pooled,
+                scheduled_on_time=scheduled_on_time,
+                sim_hour_ist=delivered_dt.hour,
+                completed_at=delivered_dt.isoformat(),
+            )
+        )
+
+    def get_order_review_token(self, order_id: str) -> Optional[str]:
+        order = self.orders.get(order_id)
+        if order is None or order.state != OrderState.DELIVERED:
+            return None
+        if order.review_token is None and self.review_integrity is not None:
+            order.review_token = self.review_integrity.issue_order_review_token(order.order_id)
+        return order.review_token
+
+    async def update_order_live_pulse(
+        self,
+        restaurant_branch_id: str,
+        food_item: str,
+        live_pulse_score: Optional[float],
+        review_tags: list[str],
+    ) -> None:
+        norm_dish = normalize_food_name(food_item)
+        async with self.lock:
+            for order in self.orders.values():
+                if (
+                    order.restaurant_branch_id == restaurant_branch_id
+                    and normalize_food_name(order.food_item) == norm_dish
+                ):
+                    order.live_pulse_score = live_pulse_score
+                    order.review_tags = list(review_tags)
 
     async def step(self, real_dt_seconds: float = 1.0) -> None:
         async with self.lock:
@@ -1117,6 +1220,15 @@ class SimulationEngine:
 
             self._update_active_algorithm()
             self._refresh_all_metrics()
+            pending_telemetry = list(self._pending_telemetry)
+            self._pending_telemetry.clear()
+
+        if self.review_repository is not None and pending_telemetry:
+            for telemetry in pending_telemetry:
+                try:
+                    await self.review_repository.record_order_telemetry(telemetry)
+                except Exception:
+                    pass
 
     def _attempt_traffic_reroute(self, rider: RiderRecord, congested_segment_idx: int) -> bool:
         graph = rider.active_graph
@@ -1428,6 +1540,7 @@ class SimulationEngine:
             self.active_algorithm = AlgorithmMode.A_STAR
             self.orders.clear()
             self.riders.clear()
+            self._pending_telemetry.clear()
             self.pool_manager.reset()
             self._order_seq = 100
             self._rider_seq = 0

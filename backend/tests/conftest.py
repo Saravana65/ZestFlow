@@ -14,7 +14,9 @@ if str(BACKEND_DIR) not in sys.path:
 import main as main_module  # noqa: E402
 from core.ai_budget import AIBudgetConfig  # noqa: E402
 from core.geography import haversine_km  # noqa: E402
+from core.reviews import LivePulseConfig  # noqa: E402
 from database.cache import SQLiteCacheManager  # noqa: E402
+from database.review_repository import ReviewRepository  # noqa: E402
 
 
 def _mock_external_transport(request: httpx.Request) -> httpx.Response:
@@ -127,13 +129,21 @@ def _mock_external_transport(request: httpx.Request) -> httpx.Response:
 @pytest.fixture()
 def client(tmp_path):
     db_file = tmp_path / "test_cache.db"
+    reviews_db_file = tmp_path / "test_reviews.db"
     test_cache = SQLiteCacheManager(db_path=db_file)
+    test_reviews = ReviewRepository(db_path=reviews_db_file)
     mock_http = httpx.AsyncClient(transport=httpx.MockTransport(_mock_external_transport))
 
     orig_cache = main_module.cache_manager
     orig_geo_cache = main_module.geocoder.cache
     orig_route_cache = main_module.routing_provider.cache
     orig_food_cache = main_module.food_intelligence_agent.cache
+    orig_sent_cache = main_module.sentiment_analyzer.cache
+    orig_rev_cache = main_module.review_engine.cache
+    orig_rev_repo = main_module.review_repository
+    orig_eng_rev_repo = main_module.review_engine.repository
+    orig_sim_rev_repo = main_module.engine.review_repository
+    orig_rev_cfg = main_module.review_engine.config
     orig_budget_cfg = main_module.ai_budget_guard.config
     orig_geo_client = main_module.geocoder._client
     orig_geo_ext = main_module.geocoder._external_client
@@ -144,6 +154,16 @@ def client(tmp_path):
     main_module.geocoder.cache = test_cache
     main_module.routing_provider.cache = test_cache
     main_module.food_intelligence_agent.cache = test_cache
+    main_module.sentiment_analyzer.cache = test_cache
+    main_module.review_engine.cache = test_cache
+    main_module.review_repository = test_reviews
+    main_module.review_engine.repository = test_reviews
+    main_module.engine.review_repository = test_reviews
+    main_module.review_engine.config = LivePulseConfig(
+        enabled=True,
+        demo_mode=False,
+        external_grounding_enabled=False,
+    )
     main_module.ai_budget_guard.config = AIBudgetConfig(
         gemini_enabled=False,
         search_grounding_enabled=False,
@@ -168,6 +188,12 @@ def client(tmp_path):
         main_module.geocoder.cache = orig_geo_cache
         main_module.routing_provider.cache = orig_route_cache
         main_module.food_intelligence_agent.cache = orig_food_cache
+        main_module.sentiment_analyzer.cache = orig_sent_cache
+        main_module.review_engine.cache = orig_rev_cache
+        main_module.review_repository = orig_rev_repo
+        main_module.review_engine.repository = orig_eng_rev_repo
+        main_module.engine.review_repository = orig_sim_rev_repo
+        main_module.review_engine.config = orig_rev_cfg
         main_module.ai_budget_guard.config = orig_budget_cfg
         main_module.geocoder._client = orig_geo_client
         main_module.geocoder._external_client = orig_geo_ext

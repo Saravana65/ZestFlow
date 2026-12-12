@@ -14,7 +14,9 @@ from core.food_profile import build_rule_based_food_intelligence
 from core.geography import haversine_km, validate_lat_lon
 from core.heuristics import classify_simulation_dish_defaults
 from core.prep_time import KitchenContext, PrepTimeEstimator
+from core.reviews import LivePulseReviewEngine, build_restaurant_branch_id
 from models.intelligence import FoodIntelligenceResult, PrepTimeEstimate
+from models.reviews import LivePulseAggregation
 from sim.fixtures import build_interpolated_route, resolve_demo_fixture_route
 
 
@@ -36,6 +38,10 @@ class GroundedOrderResult(BaseModel):
     estimated_freshness_limit_mins: float = Field(..., gt=0.0)
     food_intelligence: Optional[FoodIntelligenceResult] = None
     prep_time_estimate: Optional[PrepTimeEstimate] = None
+    restaurant_branch_id: str = ""
+    live_pulse_score: Optional[float] = None
+    review_tags: list[str] = Field(default_factory=list)
+    live_pulse_aggregation: Optional[LivePulseAggregation] = None
     is_estimate: bool = True
     is_offline_demo: bool = False
 
@@ -61,12 +67,14 @@ class AutonomousGroundingAgent:
         offline_demo_mode: bool = False,
         food_intelligence_agent: Optional[FoodIntelligenceAgent] = None,
         prep_time_estimator: Optional[PrepTimeEstimator] = None,
+        review_engine: Optional[LivePulseReviewEngine] = None,
     ) -> None:
         self.geocoder = geocoder
         self.routing_provider = routing_provider
         self.offline_demo_mode = offline_demo_mode
         self.food_intelligence_agent = food_intelligence_agent
         self.prep_time_estimator = prep_time_estimator or PrepTimeEstimator()
+        self.review_engine = review_engine
 
     def _build_offline_demo_grounding(
         self,
@@ -186,6 +194,7 @@ class AutonomousGroundingAgent:
         target_time: Optional[str] = None,
         active_kitchen_orders: int = 0,
         sim_hour_ist: Optional[int] = None,
+        sim_eval_time: Optional[datetime] = None,
     ) -> GroundedOrderResult:
         """
         Resolve restaurant & campus drop locations, fetch OSRM driving route,
@@ -315,6 +324,44 @@ class AutonomousGroundingAgent:
                 sim_hour_ist=sim_hour_ist,
             ),
         )
+        branch_id = build_restaurant_branch_id(
+            restaurant_name=restaurant,
+            branch_hint=rest_geo.display_address,
+            coords=[route_res.snapped_pickup[0], route_res.snapped_pickup[1]],
+        )
+        live_pulse_score: Optional[float] = None
+        review_tags: list[str] = []
+        live_pulse_agg: Optional[LivePulseAggregation] = None
+
+        if self.review_engine is not None and self.review_engine.config.enabled:
+            try:
+                eval_dt = sim_eval_time or datetime.now(IST_TZ)
+                if self.review_engine.config.external_grounding_enabled:
+                    try:
+                        await self.review_engine.ingest_external_reviews(
+                            restaurant_name=restaurant,
+                            restaurant_branch_id=branch_id,
+                            food_item=food_item,
+                            restaurant_location=rest_geo.display_address or restaurant,
+                        )
+                    except Exception:
+                        pass
+
+                agg, _ = await self.review_engine.get_pulse(
+                    restaurant_name=restaurant,
+                    restaurant_branch_id=branch_id,
+                    sim_eval_time=eval_dt,
+                    food_item=food_item,
+                )
+                live_pulse_agg = agg
+                live_pulse_score = agg.live_pulse_score
+                review_tags = list(agg.review_tags)
+            except Exception:
+                # Review failures must never prevent valid order creation
+                live_pulse_score = None
+                review_tags = []
+                live_pulse_agg = None
+
         return GroundedOrderResult(
             restaurant=restaurant,
             food_item=food_item,
@@ -333,6 +380,10 @@ class AutonomousGroundingAgent:
             estimated_freshness_limit_mins=food_intel.freshness_limit_mins,
             food_intelligence=food_intel,
             prep_time_estimate=prep_est,
+            restaurant_branch_id=branch_id,
+            live_pulse_score=live_pulse_score,
+            review_tags=review_tags,
+            live_pulse_aggregation=live_pulse_agg,
             is_estimate=True,
             is_offline_demo=False,
         )

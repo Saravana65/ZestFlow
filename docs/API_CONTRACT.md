@@ -251,3 +251,36 @@ Authoritative REST and WebSocket specification shared between Backend (Person 1)
 2. Handle `rider_id: null`, `target_time: null`, `live_pulse_score: null`, and `review_tags: []` gracefully.
 3. Track `route_version` from each rider snapshot and include it in `POST /chaos/traffic` requests.
 4. Keep `segment_index` zero-based and within `[0, route_coords.length - 2]`.
+
+---
+
+## Proposed Phase 6 Review Endpoints (Awaiting Frontend Coordination)
+
+> **Non-Breaking Additions**: These endpoints extend the backend without modifying any frozen Phase 1–5 endpoint or `contracts/simulation.schema.json`. Once coordinated with Person 2, they can be promoted to the frozen contract.
+
+### A. `GET /reviews/pulse`
+- **Query Params:** `restaurant` (required), `food_item` (optional), `location` or `restaurant_branch_id` (optional), `include_demo` (default `false`).
+- **Response (`200 OK`):** Returns `dish_pulse`, `restaurant_pulse`, top-level `live_pulse_score` (`null` when unavailable), evidence-backed `review_tags` (`[]` when unavailable), and strictly separated `operational_reliability` (`data_source: "SIMULATION_OPERATIONAL_TELEMETRY"`).
+
+### B. `GET /reviews/restaurant`
+- **Query Params:** `restaurant` (required), `food_item` (optional), `location` or `restaurant_branch_id` (optional), `include_demo` (default `false`).
+- **Response (`200 OK`):** Returns branch metadata, `pulse` aggregation, and individual `StoredReviewRecord` items with provenance (`VERIFIED_SIM_ORDER`, `EXTERNAL_PUBLIC`, or `DEMO_FIXTURE`).
+
+### C. `POST /reviews/submit`
+- **Headers:** `X-Review-Token` (HMAC-SHA256 order-scoped token issued when the order transitions to `DELIVERED`; alternatively accepted via optional `review_token` body field).
+- **Request Body:**
+```json
+{
+  "order_id": "ORD_101",
+  "rating": 4,
+  "review_text": "Good quantity and packaging, but preparation was delayed."
+}
+```
+- **Status Codes:**
+  - `201 Created` — Verified review saved, aspect sentiment extracted, pulse cache invalidated, and snapshot updated
+  - `401 Unauthorized` — Missing authorization token
+  - `403 Forbidden` — Invalid authorization token for `order_id`
+  - `404 Not Found` — Unknown `order_id`
+  - `409 Conflict` — Order not yet in `DELIVERED` state or duplicate review for `order_id`
+  - `422 Unprocessable Entity` — Invalid rating, future timestamp, or spam/length violation
+  - `429 Too Many Requests` — Rate limit exceeded

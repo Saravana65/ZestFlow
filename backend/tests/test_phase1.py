@@ -15,7 +15,7 @@ SCHEMA_PATH = Path(__file__).resolve().parents[2] / "contracts" / "simulation.sc
 SIMULATION_SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
-def assert_snapshot_valid(snapshot: dict) -> None:
+def assert_snapshot_valid(snapshot: dict, allow_live_pulse: bool = False) -> None:
     jsonschema.validate(instance=snapshot, schema=SIMULATION_SCHEMA)
     # Cross-field invariants beyond pure JSON Schema
     for rider in snapshot["riders"]:
@@ -30,8 +30,13 @@ def assert_snapshot_valid(snapshot: dict) -> None:
             assert 0.0 <= rider["segment_progress"] <= 1.0
 
     for order in snapshot["orders"]:
-        assert order["live_pulse_score"] is None
-        assert order["review_tags"] == []
+        if not allow_live_pulse:
+            assert order["live_pulse_score"] is None
+            assert order["review_tags"] == []
+        else:
+            if order["live_pulse_score"] is not None:
+                assert 1.0 <= order["live_pulse_score"] <= 5.0
+            assert isinstance(order["review_tags"], list)
         assert "+05:30" in order["created_at"]
         assert "+05:30" in order["kot_trigger_time"]
         if order["target_time"] is not None:

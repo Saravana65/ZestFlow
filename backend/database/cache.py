@@ -36,6 +36,7 @@ class SQLiteCacheManager:
         route_ttl_seconds: int = 86_400,
         matrix_ttl_seconds: int = 86_400,
         food_intelligence_ttl_seconds: int = 86_400,
+        review_ttl_seconds: int = 300,
     ) -> None:
         self.db_path = Path(db_path)
         self.ttls: dict[str, int] = {
@@ -43,6 +44,7 @@ class SQLiteCacheManager:
             "route": route_ttl_seconds,
             "matrix": matrix_ttl_seconds,
             "food_intelligence": food_intelligence_ttl_seconds,
+            "review": review_ttl_seconds,
         }
         self._conn: Optional[aiosqlite.Connection] = None
         self._db_lock = asyncio.Lock()
@@ -55,7 +57,8 @@ class SQLiteCacheManager:
             if self._conn is not None:
                 return
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._conn = await aiosqlite.connect(self.db_path)
+            self._conn = await aiosqlite.connect(self.db_path, timeout=15.0)
+            await self._conn.execute("PRAGMA busy_timeout=5000;")
             await self._conn.execute("PRAGMA journal_mode=WAL;")
             await self._conn.execute("PRAGMA synchronous=NORMAL;")
 
@@ -97,6 +100,33 @@ class SQLiteCacheManager:
             )
             await self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_food_intel_expires ON food_intelligence_cache(expires_at)"
+            )
+
+            await self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS review_pulse_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    restaurant_branch_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+                """
+            )
+            await self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_review_pulse_branch ON review_pulse_cache(restaurant_branch_id)"
+            )
+
+            await self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS review_sentiment_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    model_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+                """
             )
 
             await self._conn.execute(
@@ -404,12 +434,128 @@ class SQLiteCacheManager:
             async with self._inflight_lock:
                 self._inflight.pop(dedup_key, None)
 
+    async def get_review_pulse(self, cache_key: str) -> Optional[dict[str, Any]]:
+        conn = await self._ensure_initialized()
+        now = time.time()
+        async with self._db_lock:
+            cursor = await conn.execute(
+                "SELECT payload_json, expires_at FROM review_pulse_cache WHERE cache_key = ?",
+                (cache_key,),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+            if row is None:
+                self.stats.misses += 1
+                return None
+            payload_json, expires_at = row
+            if expires_at <= now:
+                await conn.execute("DELETE FROM review_pulse_cache WHERE cache_key = ?", (cache_key,))
+                await conn.commit()
+                self.stats.expirations += 1
+                self.stats.misses += 1
+                return None
+            self.stats.hits += 1
+            return json.loads(payload_json)
+
+    async def set_review_pulse(
+        self,
+        cache_key: str,
+        restaurant_branch_id: str,
+        payload: dict[str, Any],
+        ttl_seconds: Optional[int] = None,
+    ) -> None:
+        conn = await self._ensure_initialized()
+        now = time.time()
+        ttl = self.ttls["review"] if ttl_seconds is None else ttl_seconds
+        expires_at = now + max(0, ttl)
+        serialized = json.dumps(payload)
+        async with self._db_lock:
+            await conn.execute(
+                """
+                INSERT INTO review_pulse_cache (
+                    cache_key, restaurant_branch_id, payload_json, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    restaurant_branch_id = excluded.restaurant_branch_id,
+                    payload_json = excluded.payload_json,
+                    created_at = excluded.created_at,
+                    expires_at = excluded.expires_at
+                """,
+                (cache_key, restaurant_branch_id, serialized, now, expires_at),
+            )
+            await conn.commit()
+
+    async def invalidate_review_pulse(self, restaurant_branch_id: str) -> int:
+        conn = await self._ensure_initialized()
+        async with self._db_lock:
+            cursor = await conn.execute(
+                "DELETE FROM review_pulse_cache WHERE restaurant_branch_id = ?",
+                (restaurant_branch_id,),
+            )
+            await conn.commit()
+            return cursor.rowcount
+
+    async def get_review_sentiment(self, cache_key: str) -> Optional[dict[str, Any]]:
+        conn = await self._ensure_initialized()
+        now = time.time()
+        async with self._db_lock:
+            cursor = await conn.execute(
+                "SELECT payload_json, expires_at FROM review_sentiment_cache WHERE cache_key = ?",
+                (cache_key,),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+            if row is None:
+                self.stats.misses += 1
+                return None
+            payload_json, expires_at = row
+            if expires_at <= now:
+                await conn.execute(
+                    "DELETE FROM review_sentiment_cache WHERE cache_key = ?", (cache_key,)
+                )
+                await conn.commit()
+                self.stats.expirations += 1
+                self.stats.misses += 1
+                return None
+            self.stats.hits += 1
+            return json.loads(payload_json)
+
+    async def set_review_sentiment(
+        self,
+        cache_key: str,
+        payload: dict[str, Any],
+        model_id: str,
+        ttl_seconds: int = 86_400,
+    ) -> None:
+        conn = await self._ensure_initialized()
+        now = time.time()
+        expires_at = now + max(0, ttl_seconds)
+        async with self._db_lock:
+            await conn.execute(
+                """
+                INSERT INTO review_sentiment_cache (
+                    cache_key, model_id, payload_json, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    model_id = excluded.model_id,
+                    payload_json = excluded.payload_json,
+                    created_at = excluded.created_at,
+                    expires_at = excluded.expires_at
+                """,
+                (cache_key, model_id, json.dumps(payload), now, expires_at),
+            )
+            await conn.commit()
+
     async def purge_expired(self) -> int:
         conn = await self._ensure_initialized()
         now = time.time()
         removed = 0
         async with self._db_lock:
-            for table in list(CACHE_TABLES.values()) + ["food_intelligence_cache"]:
+            for table in list(CACHE_TABLES.values()) + [
+                "food_intelligence_cache",
+                "review_pulse_cache",
+                "review_sentiment_cache",
+            ]:
                 cursor = await conn.execute(
                     f"DELETE FROM {table} WHERE expires_at <= ?", (now,)
                 )
