@@ -1,6 +1,6 @@
-# ZestFlow — Architecture Overview (Phase 3)
+# ZestFlow — Architecture Overview (Phase 4)
 
-## End-to-End Routing & Simulation Flow
+## End-to-End Pooling, Routing & Simulation Flow
 
 ```text
 Client / React-Leaflet (:5173)
@@ -8,28 +8,29 @@ Client / React-Leaflet (:5173)
    ├── POST /orders/create or /chaos/spawn-pool-order
    │      │
    │      ▼
-   │   AutonomousGroundingAgent (backend/agents/grounding.py)
-   │      ├── NominatimGeocoder + Campus Gate Registry (core/geography.py)
-   │      ├── OSRMRoutingProvider (/route & /table) + SQLiteCacheManager
-   │      └── Simulation dish estimates (core/heuristics.py: classify_simulation_dish_defaults)
+   │   AutonomousGroundingAgent (Nominatim + OSRM + aiosqlite Cache)
    │      │
    │      ▼
-   │   AlgorithmDispatcher (backend/core/dispatcher.py)
-   │      ├── active_orders < 4  ──▶ a_star(graph, f = g + h)
-   │      └── active_orders >= 4 ──▶ greedy_best_first_search(graph, f = h)
-   │                                  └─▶ A_STAR fallback if freshness deadline violated
+   │   RiderAssignmentEngine ──▶ PoolingEngine
+   │      ├── Geographic Clustering (backend/core/clustering.py)
+   │      ├── MultiStopRouteOptimizer (A* / GBFS state search + OSRM Table Matrix)
+   │      ├── Multi-Stop Freshness Evaluator (backend/core/heuristics.py)
+   │      ├── Cost Model & Savings Comparison (backend/core/cost_model.py)
+   │      └── Internal Pool Lifecycle (backend/core/pool_manager.py)
    │      │
    │      ▼
    │   SimulationEngine (backend/sim/state_machine.py)
-   │      ├── DirectedWeightedGraph (road_network_graph or corridor logistics_stop_graph)
-   │      ├── Traffic injection -> reroute if alternative road exists (+1 route_version),
-   │      │                        else retain route & recalculate ETA honestly
-   │      ├── g_cost (elapsed travel mins) & h_cost (admissible remaining heuristic mins)
+   │      ├── Multi-pickup & multi-drop stop_schedule
+   │      ├── Per-order KPT, food_ready_dt, freshness_remaining_mins & individual drops
+   │      ├── Traffic & kitchen-delay reoptimization (preserves travelled segments)
    │      └── Broadcasts snapshot to WS /ws/simulation (1000ms loop)
    │
    └── WS /ws/simulation ◀── Snapshot JSON (contracts/simulation.schema.json)
 ```
 
-## Graph Types
-- **Logistics Stop Graph (`GraphBuilder.build_logistics_stop_graph`):** Directed graph across pickup hubs, campus gates, rider starts, and active stops weighted by OSRM Table API durations and distances. Unreachable matrix entries (`null`) are omitted. A single OSRM route corridor sets `street_rerouting_supported=False`.
-- **Road-Network Graph (`GraphBuilder.build_road_network_from_osm_json`):** Directed street-intersection graph built from permitted OpenStreetMap JSON extracts preserving `oneway` rules and alternative corridors (`street_rerouting_supported=True`).
+## Documentation Index
+- [API Contract](API_CONTRACT.md)
+- [Pooling Engine](POOLING_ENGINE.md)
+- [Routing Optimization](ROUTING_OPTIMIZATION.md)
+- [Benchmark Results](BENCHMARK_RESULTS.md)
+- [Development Phases](DEVELOPMENT_PHASES.md)

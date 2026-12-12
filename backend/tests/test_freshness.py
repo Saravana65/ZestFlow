@@ -69,10 +69,10 @@ def test_spawn_pool_order_does_not_override_short_freshness_for_ice_cream(client
             "food_item": "Mango Ice Cream",
             "location": "Hostel Gate 2",
             "target_time": None,
-            "kpt_mins": 6.0,
+            "kpt_mins": 8.0,
         },
     )
     assert o2.status_code == 200
-    # Combined 6m KPT wait + ~3m transit exceeds 8m ice cream freshness -> must assign separate rider
+    # Combined 4m extra KPT wait + ~5.9m transit exceeds 8m ice cream freshness -> must assign separate rider
     assert o2.json()["is_pooled"] is False
     assert o2.json()["rider_id"] != o1.json()["rider_id"]

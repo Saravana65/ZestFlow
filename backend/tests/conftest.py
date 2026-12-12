@@ -12,6 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main as main_module  # noqa: E402
+from core.geography import haversine_km  # noqa: E402
 from database.cache import SQLiteCacheManager  # noqa: E402
 
 
@@ -82,6 +83,40 @@ def _mock_external_transport(request: httpx.Request) -> httpx.Response:
                         ],
                     }
                 ],
+            },
+        )
+
+    if "/table/v1/driving/" in url:
+        coords_part = url.split("/table/v1/driving/")[1].split("?")[0]
+        pairs = [[float(v) for v in p.split(",")] for p in coords_part.split(";")]
+        src_param = request.url.params.get("sources")
+        dst_param = request.url.params.get("destinations")
+        src_idxs = [int(i) for i in src_param.split(";")] if src_param else list(range(len(pairs)))
+        dst_idxs = [int(i) for i in dst_param.split(";")] if dst_param else list(range(len(pairs)))
+
+        durations: list[list[float]] = []
+        distances: list[list[float]] = []
+        for si in src_idxs:
+            row_d: list[float] = []
+            row_t: list[float] = []
+            lon1, lat1 = pairs[si]
+            for di in dst_idxs:
+                lon2, lat2 = pairs[di]
+                dist_m = round(haversine_km(lat1, lon1, lat2, lon2) * 1000.0, 2)
+                dur_s = round(dist_m / (24.0 / 3.6), 2)
+                row_d.append(dist_m)
+                row_t.append(dur_s)
+            distances.append(row_d)
+            durations.append(row_t)
+
+        return httpx.Response(
+            200,
+            json={
+                "code": "Ok",
+                "durations": durations,
+                "distances": distances,
+                "sources": [{"location": pairs[i]} for i in src_idxs],
+                "destinations": [{"location": pairs[i]} for i in dst_idxs],
             },
         )
 

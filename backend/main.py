@@ -108,6 +108,7 @@ engine = SimulationEngine(
     timezone=settings.timezone,
     gbfs_order_threshold=settings.gbfs_order_threshold,
     upper_bound_speed_kmh=settings.upper_bound_speed_kmh,
+    routing_provider=routing_provider,
 )
 manager = ConnectionManager()
 _simulation_task: Optional[asyncio.Task[None]] = None

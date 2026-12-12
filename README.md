@@ -4,39 +4,32 @@
 
 ---
 
-## Implementation Status (Phase 3)
+## Implementation Status (Phase 4)
 
 ### Implemented & Verified
-- **Weighted Directed Graph (`backend/core/graph.py`):** `DirectedWeightedGraph` with `[lat, lon]` nodes, directed weighted edges (distance in m, base duration in s, traffic multipliers, availability blocking), adjacency lists, node/edge mutation, and polyline stitching.
-- **Dual Graph Construction (`backend/core/graph_builder.py`):**
-  - *Logistics Stop Graph:* Built from OSRM Table API matrices between pickups, campus gates, and drop-offs (omitting unreachable `null` entries; no straight-line fabrication).
-  - *Road-Network Graph:* Built from permitted OpenStreetMap JSON road extracts (`highway`, `oneway`, `junction=roundabout`) preserving street intersections and alternative corridors.
-- **Manual `heapq` Graph Search Algorithms (`backend/core/graph_search.py`):**
-  - **Dijkstra:** Shortest travel-time baseline rejecting negative edge costs and enforcing hard freshness deadlines.
-  - **A\* ($f(n) = g(n) + h(n)$):** Uses travel-time in minutes for `g(n)` and an admissible Haversine / upper-bound-speed travel-time lower bound in minutes for `h(n)`, with deterministic tie-breaking, node reopening, zero-heuristic fallback when upper-bound speed cannot be established, and hard freshness pruning.
-  - **Greedy Best-First Search ($f(n) = h(n)$):** Heuristic-ordered search with reachability and traffic-aware freshness feasibility checks.
-- **Automatic Algorithm Dispatcher (`backend/core/dispatcher.py`):** Configurable threshold (`GBFS_ORDER_THRESHOLD=4`): runs `A_STAR` for `< 4` active orders and `GREEDY_BEST_FIRST` for `>= 4` active orders, falling back to `A_STAR` if GBFS yields a freshness-infeasible path.
-- **Freshness-Aware Routing & Pooling Guard (`backend/core/heuristics.py`, `backend/sim/state_machine.py`):** Enforces freshness deadlines starting at `food_ready_time` (post-ready restaurant wait + transport time). Fixed `POST /chaos/spawn-pool-order` so restrictive dishes (e.g. ice cream at 8 min) retain short freshness limits and are never forced into pooling.
-- **Dynamic Traffic Rerouting (`POST /chaos/traffic`):** Validates `rider_id`, `route_version`, and `segment_index`, updates graph edge weights, reroutes from the next reachable waypoint without teleporting when an alternative road path exists (incrementing `route_version`), and honestly retains the current route with updated ETA when no alternative exists.
-- **Benchmark Suite (`backend/core/benchmark.py`):** Compares Dijkstra, A*, and GBFS across 7 scenarios (normal traffic, heavy congestion, alternative routes, blocked road, unreachable destination, 4+ active orders, restrictive freshness).
+- **Real-World Map Grounding & Caching (`backend/agents/`, `backend/database/cache.py`):** OpenStreetMap Nominatim geocoding (`1 req/s` policy), OSRM Route & Table API, `[lon, lat]` ↔ `[lat, lon]` conversion, and `aiosqlite` persistent TTL caching.
+- **Graph Search Engine (`backend/core/graph.py`, `graph_builder.py`, `graph_search.py`, `dispatcher.py`):** Manual `heapq` Dijkstra, admissible A*, and Greedy Best-First Search with automatic mode switching (`< 4` active orders → `A_STAR`; `>= 4` → `GREEDY_BEST_FIRST` with `A_STAR` fallback).
+- **Intelligent Multi-Order Pooling & Optimization (`backend/core/`):**
+  - **Campus & Hostel Gate Clustering (`clustering.py`):** Haversine grouping across campus zones, hostel gates, and nearby restaurants.
+  - **Multi-Stop Route Optimizer (`route_optimizer.py`):** State-space A\* / GBFS search (`(coord_idx, picked_mask, delivered_mask)`) enforcing pickup-before-delivery precedence, rider capacity, and hard freshness deadlines, cross-checked against an exhaustive small-pool baseline.
+  - **Pooling Engine & Rider Assignment (`pooling.py`, `rider_assignment.py`, `pool_manager.py`):** Evaluates dedicated vs pooled candidates, mid-route insertions, scheduled lunch-hour cohorts, and internal pool lifecycles (`FORMING` → `ASSIGNED` → `IN_TRANSIT` → `COMPLETED`).
+  - **Weighted Cost Model & Simulated Savings (`cost_model.py`):** Compares duration, distance, dispatch cost, waiting, detour, and lateness; rejects deadhead pseudo-pools and reports illustrative simulated INR savings.
+  - **Multi-Pickup / Multi-Drop Simulation (`backend/sim/state_machine.py`):** Tracks individual `food_ready_dt`, `picked_up_dt`, freshness timers, per-order ETAs, individual gate drop completions, and traffic/kitchen-delay reoptimization.
 
-### Measured Benchmark Snapshot (`core/benchmark.py`)
+### Real-World Data vs Simulated Estimates
+- **Real-World Map Data:** Restaurant/address geocoding (Nominatim) and driving polylines/matrices (OSRM, `© OpenStreetMap contributors`).
+- **Simulated Estimates:** Rider movement speed (`SIM_TIME_SCALE`), traffic multipliers, kitchen delays, dish KPT/freshness defaults (`classify_simulation_dish_defaults`), and delivery fee savings (`is_simulated_estimate=True`).
+- **Unimplemented (Planned for Phase 5):** Gemini Search Grounding, Rolling 48-Hour Live-Pulse reviews (`live_pulse_score: null`, `review_tags: []`), TomTom live traffic, weather API, and frontend integration.
 
-| Scenario | Algorithm | Path Found | Feasible | Cost (mins) | Explored | Ratio vs Dijkstra |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| `1_normal_traffic` | `DIJKSTRA` / `A_STAR` | Yes | Yes | 5.00 | 7 / 7 | 1.00 |
-| `1_normal_traffic` | `GREEDY_BEST_FIRST` | Yes | Yes | 7.00 | 4 | 1.40 |
-| `2_heavy_congestion` | `DIJKSTRA` / `A_STAR` | Yes | Yes | 5.40 | 7 / 6 | 1.00 |
-| `3_alternative_routes` | `DIJKSTRA` / `A_STAR` | Yes | Yes | 5.40 | 6 / 5 | 1.00 |
-| `4_blocked_road` | `DIJKSTRA` / `A_STAR` | Yes | Yes | 5.40 | 7 / 6 | 1.00 |
-| `5_unreachable_destination` | All 3 | No | No | 0.00 | 7 | — |
-| `7_restrictive_freshness` (5.5m) | `A_STAR` | Yes | Yes | 5.40 | 6 | 1.00 |
-| `7_restrictive_freshness` (5.5m) | `GREEDY_BEST_FIRST` | No | No (viol 1.5m) | 7.00 | 4 | — |
+---
 
-### Current Limitations & Planned (Phase 4)
-- **Street-Level Rerouting:** Without a loaded OSM road-network extract (`SimulationEngine(road_graph=...)`), a single OSRM polyline is treated honestly as a corridor (`street_rerouting_supported=False`) rather than fabricating intersections.
-- **KPT, Freshness & Reviews:** Dish prep/freshness values remain simulation estimates (`is_estimate=True`), and `live_pulse_score: null` / `review_tags: []` remain unimplemented until Gemini Search Grounding & Live-Pulse reviews in Phase 4.
-- **Multi-Order Pooling:** Provisional pooling checks pickup/drop proximity and batch freshness feasibility; full multi-order pickup-and-delivery VRP optimization belongs to Phase 4.
+## Documentation
+- [API Contract](docs/API_CONTRACT.md) & [WebSocket JSON Schema](contracts/simulation.schema.json)
+- [Architecture Overview](docs/ARCHITECTURE.md)
+- [Pooling Engine](docs/POOLING_ENGINE.md)
+- [Routing Optimization](docs/ROUTING_OPTIMIZATION.md)
+- [Benchmark Results](docs/BENCHMARK_RESULTS.md)
+- [Development Phases](docs/DEVELOPMENT_PHASES.md)
 
 ---
 
@@ -48,14 +41,14 @@ cd backend
 uvicorn main:app --reload --port 8000
 ```
 
-Run the full Phase 1–3 automated test suite (`46` tests):
+Run the complete Phase 1–4 automated test suite (`57` tests):
 ```bash
 cd backend
 python -m pytest -v
 ```
 
-Run the 7-scenario algorithm benchmark:
+Run the 10-scenario pooling benchmark:
 ```bash
 cd backend
-python -c "from core.benchmark import run_benchmark_suite; print('\n'.join(str(r) for r in run_benchmark_suite()))"
+python -m core.pooling_benchmark
 ```

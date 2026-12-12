@@ -328,13 +328,15 @@ class OSRMRoutingProvider:
         if not sources:
             raise InvalidRouteCoordinatesError("At least 1 source coordinate is required")
 
-        dests = list(destinations) if destinations is not None else list(sources)
+        same_sets = destinations is None or list(destinations) == list(sources)
+        dests = list(sources) if same_sets else list(destinations)
         if not dests:
             raise InvalidRouteCoordinatesError("At least 1 destination coordinate is required")
 
         all_coords: list[list[float]] = []
         osrm_parts: list[str] = []
-        for pt in list(sources) + dests:
+        coord_input = list(sources) if same_sets else (list(sources) + dests)
+        for pt in coord_input:
             try:
                 lat, lon = validate_lat_lon(pt[0], pt[1])
                 lon_o, lat_o = to_osrm_lon_lat([lat, lon])
@@ -343,8 +345,12 @@ class OSRMRoutingProvider:
             all_coords.append([lat, lon])
             osrm_parts.append(f"{lon_o},{lat_o}")
 
-        src_indices = ";".join(str(i) for i in range(len(sources)))
-        dst_indices = ";".join(str(len(sources) + i) for i in range(len(dests)))
+        if same_sets:
+            src_indices = ";".join(str(i) for i in range(len(sources)))
+            dst_indices = src_indices
+        else:
+            src_indices = ";".join(str(i) for i in range(len(sources)))
+            dst_indices = ";".join(str(len(sources) + i) for i in range(len(dests)))
         coord_str = ";".join(osrm_parts)
         cache_key = f"matrix:v1:{coord_str}|s={src_indices}|d={dst_indices}"
 
