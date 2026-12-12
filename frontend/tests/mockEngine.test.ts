@@ -33,7 +33,9 @@ describe('MockSimulationEngine', () => {
     const r1Second = second.riders.find((r) => r.rider_id === 'R1');
     expect(r1First).toBeDefined();
     expect(r1Second).toBeDefined();
-    expect(r1Second?.segment_progress).toBeGreaterThan(r1First?.segment_progress ?? 0);
+    const firstProgress = (r1First?.current_segment_idx ?? 0) + (r1First?.segment_progress ?? 0);
+    const secondProgress = (r1Second?.current_segment_idx ?? 0) + (r1Second?.segment_progress ?? 0);
+    expect(secondProgress).toBeGreaterThan(firstProgress);
   });
 
   it('creates immediate orders in KOT_FIRED_PREPARING state', () => {

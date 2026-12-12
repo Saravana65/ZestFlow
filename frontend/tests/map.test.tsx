@@ -6,7 +6,9 @@ import { LiveTrackingPage } from '../src/features/map/LiveTrackingPage';
 import {
   buildRouteSegments,
   classifyTrafficMultiplier,
+  computeBearingDeg,
   deduplicateLocationMarkers,
+  interpolateAlongRoute,
   interpolateCoordinate,
   shortestAngleLerp,
 } from '../src/features/map/mapUtils';
@@ -99,6 +101,37 @@ describe('Phase 4 map utilities and animation', () => {
 
     const midBearing = shortestAngleLerp(350, 10, 0.5);
     expect(midBearing).toBeCloseTo(0, 5);
+  });
+
+  it('follows L-shaped road corners via route-aware interpolation without cutting across blocks', () => {
+    const lRoute: [number, number][] = [
+      [17.5, 78.6],
+      [17.51, 78.6], // goes due North
+      [17.51, 78.61], // turns 90 deg East
+    ];
+
+    // At t=0.5 between progress 0.5 (halfway North) and 1.5 (halfway East),
+    // scalar progress is 1.0 (exact corner [17.51, 78.6]), NOT [17.5075, 78.6025] shortcut!
+    const atCorner = interpolateAlongRoute(lRoute, 0.5, 1.5, 0.5);
+    expect(atCorner).not.toBeNull();
+    expect(atCorner?.coords[0]).toBeCloseTo(17.51, 6);
+    expect(atCorner?.coords[1]).toBeCloseTo(78.6, 6);
+
+    // At t=0.75, scalar progress is 1.25 (on East segment), bearing ~ 90 deg
+    const onEastSeg = interpolateAlongRoute(lRoute, 0.5, 1.5, 0.75);
+    expect(onEastSeg?.coords[0]).toBeCloseTo(17.51, 6);
+    expect(onEastSeg?.coords[1]).toBeCloseTo(78.6025, 6);
+    const route1 = lRoute[1];
+    const route2 = lRoute[2];
+    if (!route1 || !route2) {
+      throw new Error('Expected L-shaped route coordinates');
+    }
+    expect(onEastSeg?.bearing).toBeCloseTo(computeBearingDeg(route1, route2), 2);
+
+    // Clamps t > 1 and never extrapolates past toProgress
+    const clamped = interpolateAlongRoute(lRoute, 0.5, 1.5, 3.0);
+    expect(clamped?.coords[0]).toBeCloseTo(17.51, 6);
+    expect(clamped?.coords[1]).toBeCloseTo(78.605, 6);
   });
 
   it('deduplicates markers sharing identical coordinates', () => {

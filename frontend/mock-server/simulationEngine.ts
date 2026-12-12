@@ -62,7 +62,7 @@ export interface MockEngineOptions {
   simSecondsPerTick?: number;
 }
 
-const BASE_SEGMENT_ETA_MINS = 3.0;
+const BASE_SEGMENT_ETA_MINS = 0.25;
 const DEFAULT_PICKUP_TRANSIT_MINS = 4.0;
 const DEFAULT_DELIVERY_TRANSIT_MINS = 8.0;
 const DEFAULT_KOT_BUFFER_MINS = 2.0;

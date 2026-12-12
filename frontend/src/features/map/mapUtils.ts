@@ -75,6 +75,58 @@ export function shortestAngleLerp(fromDeg: number, toDeg: number, t: number): nu
   return result >= 360 ? 0 : result;
 }
 
+export function computeBearingDeg(from: Coordinate, to: Coordinate): number {
+  const lat1 = (from[0] * Math.PI) / 180;
+  const lat2 = (to[0] * Math.PI) / 180;
+  const dLon = ((to[1] - from[1]) * Math.PI) / 180;
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  const deg = (Math.atan2(y, x) * 180) / Math.PI;
+  const normalized = ((deg % 360) + 360) % 360;
+  return normalized >= 360 ? 0 : normalized;
+}
+
+export function positionAlongRoute(
+  routeCoords: Coordinate[],
+  segmentIndex: number,
+  segmentProgress: number,
+): { coords: Coordinate; bearing: number } | null {
+  if (routeCoords.length < 2) {
+    return null;
+  }
+  const maxSegIdx = routeCoords.length - 2;
+  const safeIdx = Math.max(0, Math.min(maxSegIdx, segmentIndex));
+  const start = routeCoords[safeIdx];
+  const end = routeCoords[safeIdx + 1];
+  if (!start || !end) {
+    return null;
+  }
+  const safeProgress = Math.max(0, Math.min(1, segmentProgress));
+  return {
+    coords: interpolateCoordinate(start, end, safeProgress),
+    bearing: computeBearingDeg(start, end),
+  };
+}
+
+export function interpolateAlongRoute(
+  routeCoords: Coordinate[],
+  fromProgress: number,
+  toProgress: number,
+  t: number,
+): { coords: Coordinate; bearing: number } | null {
+  if (routeCoords.length < 2) {
+    return null;
+  }
+  const maxTotalProgress = routeCoords.length - 1;
+  const clampedT = Math.max(0, Math.min(1, t));
+  const rawProgress = fromProgress + (toProgress - fromProgress) * clampedT;
+  const clampedProgress = Math.max(0, Math.min(maxTotalProgress, rawProgress));
+
+  const segIdx = Math.min(routeCoords.length - 2, Math.max(0, Math.floor(clampedProgress)));
+  const segProgress = Math.max(0, Math.min(1, clampedProgress - segIdx));
+  return positionAlongRoute(routeCoords, segIdx, segProgress);
+}
+
 function coordKey(coords: Coordinate): string {
   return `${coords[0].toFixed(5)},${coords[1].toFixed(5)}`;
 }
