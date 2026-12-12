@@ -6,6 +6,7 @@ interface PunctualityBadgeProps {
 }
 
 const STYLE_MAP: Record<PunctualityResult['status'], string> = {
+  pending: 'border-orange-200 bg-[#FFF3E8] text-[#FC8019]',
   on_time: 'border-emerald-200 bg-emerald-50 text-emerald-800',
   early: 'border-sky-200 bg-sky-50 text-sky-800',
   late: 'border-amber-200 bg-amber-50 text-amber-900',

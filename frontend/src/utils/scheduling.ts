@@ -1,4 +1,5 @@
 import type { OrderState } from '../types/simulation';
+import { formatSimClock } from './formatters';
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
@@ -90,7 +91,8 @@ export function formatKotCountdown(
   return `${String(mins)}m ${String(secs).padStart(2, '0')}s`;
 }
 
-export type PunctualityStatus = 'on_time' | 'early' | 'late' | 'delivered' | 'unavailable';
+export type PunctualityStatus =
+  'pending' | 'on_time' | 'early' | 'late' | 'delivered' | 'unavailable';
 
 export interface PunctualityResult {
   status: PunctualityStatus;
@@ -101,6 +103,7 @@ export interface PunctualityResult {
 /**
  * Frontend presentation thresholds comparing predicted arrival (sim_time + live_eta_mins)
  * against requested target_time: within +-2 mins is "Expected on time".
+ * During SCHEDULED_HOLD, live_eta_mins excludes the hold duration, so we show a pending label.
  */
 export function evaluatePunctuality(
   order: {
@@ -110,6 +113,15 @@ export function evaluatePunctuality(
   },
   simTimeIso: string | undefined,
 ): PunctualityResult {
+  if (order.state === 'SCHEDULED_HOLD') {
+    return {
+      status: 'pending',
+      label: order.target_time
+        ? `Scheduled for ${formatSimClock(order.target_time)}`
+        : 'Arrival estimate pending',
+      diffMins: null,
+    };
+  }
   if (!order.target_time) {
     return { status: 'unavailable', label: 'Arrival estimate unavailable', diffMins: null };
   }

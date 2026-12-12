@@ -57,6 +57,7 @@ vi.mock('react-leaflet', () => ({
   Popup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   useMap: () => ({
     invalidateSize: vi.fn(),
+    getContainer: () => document.createElement('div'),
     setView: vi.fn(),
     fitBounds: vi.fn(),
     panTo: vi.fn(),
@@ -212,6 +213,9 @@ describe('Phase 4 map utilities and animation', () => {
     });
 
     expect(screen.getByText('Awaiting assignment')).toBeInTheDocument();
+    expect(
+      screen.getByText('Live rider tracking will begin after rider assignment.'),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText('Scheduled delivery timeline')).toBeInTheDocument();
     expect(screen.queryByText(/Actual Cost/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Chaos Laboratory/i)).not.toBeInTheDocument();

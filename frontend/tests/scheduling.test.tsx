@@ -55,6 +55,17 @@ describe('Phase 5 timely ordering and scheduled delivery', () => {
 
     expect(
       evaluatePunctuality(
+        { state: 'SCHEDULED_HOLD', target_time: '2026-12-12T19:58:00+05:30', live_eta_mins: 22 },
+        '2026-12-12T19:13:00+05:30',
+      ),
+    ).toEqual({
+      status: 'pending',
+      label: 'Scheduled for 19:58:00',
+      diffMins: null,
+    });
+
+    expect(
+      evaluatePunctuality(
         { state: 'OUT_FOR_DELIVERY', target_time: '2026-12-12T14:15:00+05:30', live_eta_mins: 15 },
         simTime,
       ).status,

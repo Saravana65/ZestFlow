@@ -39,6 +39,7 @@ interface DeliveryMapProps {
   onSelectSegment?: (segment: SelectedSegmentInfo) => void;
   heightClassName?: string;
   title?: string;
+  infoBanner?: string;
 }
 
 interface CameraControllerProps {
@@ -76,6 +77,17 @@ function CameraController({
 
   useEffect(() => {
     map.invalidateSize();
+    const container = map.getContainer();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      map.invalidateSize();
+    });
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+    };
   }, [map, fullscreenActive]);
 
   useEffect(() => {
@@ -124,9 +136,11 @@ export function DeliveryMap({
   onSelectSegment,
   heightClassName = 'h-[420px] lg:h-[460px]',
   title = 'Live Delivery Map',
+  infoBanner,
 }: DeliveryMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [tileError, setTileError] = useState(false);
+  const [tileStatus, setTileStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [tileRetryKey, setTileRetryKey] = useState(0);
   const [followEnabled, setFollowEnabled] = useState(false);
   const [recenterSignal, setRecenterSignal] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -281,12 +295,40 @@ export function DeliveryMap({
           </div>
         )}
 
-        {tileError && (
+        {tileStatus === 'loading' && !loading && !unavailable && (
           <div
             role="status"
-            className="absolute bottom-3 left-3 z-[400] rounded-md border border-orange-200 bg-white/95 px-2.5 py-1 text-[11px] text-orange-900 shadow-xs"
+            className="absolute top-3 left-14 z-[400] rounded-md border border-[#E5E5E5] bg-white/95 px-2.5 py-1 text-[11px] text-neutral-600 shadow-xs"
           >
-            OpenStreetMap tiles unavailable — displaying live coordinates.
+            Loading map tiles...
+          </div>
+        )}
+
+        {infoBanner && !loading && !unavailable && (
+          <div
+            role="status"
+            className="absolute bottom-3 right-3 z-[400] rounded-md border border-orange-200 bg-[#FFF3E8]/95 px-3 py-1.5 text-[11px] font-medium text-orange-950 shadow-xs"
+          >
+            {infoBanner}
+          </div>
+        )}
+
+        {tileStatus === 'error' && (
+          <div
+            role="alert"
+            className="absolute bottom-3 left-3 z-[400] flex items-center gap-2 rounded-md border border-orange-200 bg-white/95 px-3 py-1.5 text-[11px] text-orange-900 shadow-xs"
+          >
+            <span>OpenStreetMap tiles unavailable.</span>
+            <button
+              type="button"
+              onClick={() => {
+                setTileStatus('loading');
+                setTileRetryKey((k) => k + 1);
+              }}
+              className="rounded bg-[#FC8019] px-2 py-0.5 font-semibold text-white hover:bg-[#e57112]"
+            >
+              Retry Map
+            </button>
           </div>
         )}
 
@@ -297,11 +339,18 @@ export function DeliveryMap({
           scrollWheelZoom
         >
           <TileLayer
+            key={tileRetryKey}
             attribution="&copy; OpenStreetMap contributors"
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             eventHandlers={{
+              loading: () => {
+                setTileStatus('loading');
+              },
+              load: () => {
+                setTileStatus('loaded');
+              },
               tileerror: () => {
-                setTileError(true);
+                setTileStatus('error');
               },
             }}
           />

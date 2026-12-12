@@ -199,6 +199,9 @@ export function LiveTrackingPage({
             snapshot === null && connectionStatus !== 'connecting' && isLiveDataInterrupted
           }
           {...(assignedRider ? { selectedRiderId: assignedRider.rider_id } : {})}
+          {...(resolvedOrder && !assignedRider && resolvedOrder.state !== 'DELIVERED'
+            ? { infoBanner: 'Live rider tracking will begin after rider assignment.' }
+            : {})}
           title="Live Delivery Map"
         />
 
