@@ -13,7 +13,9 @@ const SURGE_ORDER_THRESHOLD = 4;
 export function AlgorithmSwitchingPanel({ snapshot }: AlgorithmSwitchingPanelProps) {
   const prefersReduced = useReducedMotion();
   const currentAlgo = snapshot?.active_algorithm;
-  const activeOrders = snapshot ? snapshot.orders.filter((o) => o.state !== 'DELIVERED').length : 0;
+  const activeOrders = snapshot
+    ? snapshot.orders.filter((o) => o.state !== 'DELIVERED' && o.state !== 'CANCELLED').length
+    : 0;
 
   const [history, setHistory] = useState<{
     current: AlgorithmMode | undefined;

@@ -13,6 +13,7 @@ import {
   SearchResponseSchema,
 } from '../schemas/catalogue';
 import {
+  CancelOrderResponseSchema,
   ChaosResponseSchema,
   CreateOrderResponseSchema,
   SpawnPoolOrderResponseSchema,
@@ -366,6 +367,19 @@ export function estimateSchedule(
     '/scheduling/estimate',
     ScheduleEstimateResponseSchema,
     payload,
+    options,
+  );
+}
+
+export function cancelOrder(
+  orderId: string,
+  options?: RequestOptions,
+): Promise<z.infer<typeof CancelOrderResponseSchema>> {
+  return requestJson(
+    'POST',
+    `/orders/${encodeURIComponent(orderId)}/cancel`,
+    CancelOrderResponseSchema,
+    undefined,
     options,
   );
 }

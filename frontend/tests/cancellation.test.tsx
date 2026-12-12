@@ -1,0 +1,135 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { SimulationSnapshotSchema } from '../src/schemas/simulation';
+import { OverviewMetrics } from '../src/features/telemetry/OverviewMetrics';
+import { OrdersPage } from '../src/features/orders/OrdersPage';
+import * as apiClient from '../src/services/apiClient';
+import type { SimulationSnapshot } from '../src/types/simulation';
+
+const baseSnapshot: SimulationSnapshot = {
+  sim_time: '2026-12-13T01:00:00+05:30',
+  active_algorithm: 'A_STAR',
+  riders: [
+    {
+      rider_id: 'R1',
+      lat: 17.52,
+      lon: 78.63,
+      bearing: 0,
+      speed_kmh: 24,
+      state: 'IDLE',
+      route_version: 1,
+      route_coords: [],
+      segment_traffic_multipliers: [],
+      current_segment_idx: 0,
+      segment_progress: 0,
+      pooled_order_ids: [],
+      live_eta_mins: 0,
+      g_cost: 0,
+      h_cost: 0,
+    },
+  ],
+  orders: [
+    {
+      order_id: 'ORD_SCHED_1',
+      rider_id: null,
+      restaurant: 'Mehfil Biryani',
+      food_item: 'Chicken Dum Biryani',
+      location: 'Hostel Gate 2',
+      restaurant_coords: [17.516483, 78.627252],
+      drop_coords: [17.524303, 78.634121],
+      state: 'SCHEDULED_HOLD',
+      created_at: '2026-12-13T00:45:00+05:30',
+      target_time: '2026-12-13T01:45:00+05:30',
+      kot_trigger_time: '2026-12-13T01:25:00+05:30',
+      kot_fired: false,
+      kpt_remaining_mins: 14,
+      live_eta_mins: 45,
+      freshness_limit_mins: 30,
+      freshness_remaining_mins: 30,
+      live_pulse_score: null,
+      review_tags: [],
+      is_pooled: false,
+    },
+    {
+      order_id: 'ORD_CANC_1',
+      rider_id: null,
+      restaurant: 'Mehfil Biryani',
+      food_item: 'Chicken Dum Biryani',
+      location: 'Hostel Gate 2',
+      restaurant_coords: [17.516483, 78.627252],
+      drop_coords: [17.524303, 78.634121],
+      state: 'CANCELLED',
+      created_at: '2026-12-13T00:40:00+05:30',
+      target_time: '2026-12-13T01:40:00+05:30',
+      kot_trigger_time: '2026-12-13T01:20:00+05:30',
+      kot_fired: false,
+      kpt_remaining_mins: 0,
+      live_eta_mins: 0,
+      freshness_limit_mins: 30,
+      freshness_remaining_mins: 30,
+      live_pulse_score: null,
+      review_tags: [],
+      is_pooled: false,
+      cancelled_at: '2026-12-13T00:50:00+05:30',
+    },
+  ],
+};
+
+describe('Scheduled Order Cancellation (Phase 8E.1)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('validates CANCELLED state in SimulationSnapshotSchema', () => {
+    const parsed = SimulationSnapshotSchema.safeParse(baseSnapshot);
+    expect(parsed.success).toBe(true);
+  });
+
+  it('excludes CANCELLED orders from active-order metrics', () => {
+    render(<OverviewMetrics snapshot={baseSnapshot} />);
+    expect(screen.getByText('Active Orders').nextElementSibling?.textContent).toBe('1');
+  });
+
+  it('renders Cancel Order for eligible scheduled order and handles confirmation + 409 conflict', async () => {
+    vi.spyOn(apiClient, 'fetchOrders').mockResolvedValue({
+      orders: baseSnapshot.orders.map((o) => ({
+        ...o,
+        kpt_total_mins: 14,
+        freshness_violated: false,
+        pool_id: null,
+        executed_algorithm: 'A_STAR',
+        rider_coords: null,
+        route_coords: [],
+        restaurant_id: 'REST_MEHFIL',
+        menu_item_id: 'ITEM_MEHFIL_CHICKEN_BIRYANI',
+        location_id: 'LOC_HOSTEL_GATE_2',
+        campus_zone_id: 'ZONE_NORTH_HOSTELS',
+        price_inr: 249,
+        dietary_type: 'NON_VEG',
+      })),
+      total: 2,
+      counts: { total: 2, active: 1, scheduled: 1, completed: 0 },
+    });
+
+    const cancelSpy = vi
+      .spyOn(apiClient, 'cancelOrder')
+      .mockRejectedValueOnce(new apiClient.ApiError('CONFLICT', 409, 'Conflict'));
+
+    render(<OrdersPage snapshot={baseSnapshot} initialTab="scheduled" onNavigate={vi.fn()} />);
+
+    const cancelBtn = await screen.findByRole('button', { name: 'Cancel Order' });
+    fireEvent.click(cancelBtn);
+
+    expect(screen.getByText('Cancel scheduled order?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Cancellation' }));
+
+    await waitFor(() => {
+      expect(cancelSpy).toHaveBeenCalledWith('ORD_SCHED_1');
+      expect(
+        screen.getByText(
+          'Your order can no longer be cancelled because kitchen preparation has started or the cancellation deadline has passed.',
+        ),
+      ).toBeTruthy();
+    });
+  });
+});

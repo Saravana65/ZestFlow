@@ -32,6 +32,8 @@ function getCompletedStageIndex(state: OrderState, kotFired: boolean): number {
       return 5;
     case 'DELIVERED':
       return 6;
+    case 'CANCELLED':
+      return -1;
   }
 }
 

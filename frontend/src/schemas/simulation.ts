@@ -13,6 +13,7 @@ export const OrderStateSchema = z.enum([
   'RIDER_WAITING_AT_RESTAURANT',
   'OUT_FOR_DELIVERY',
   'DELIVERED',
+  'CANCELLED',
 ]);
 
 export const RiderStateSchema = z.enum([
@@ -107,6 +108,17 @@ export const OrderSnapshotSchema = z.strictObject({
   live_pulse_score: z.number().min(1).max(5).nullable(),
   review_tags: z.array(z.string()),
   is_pooled: z.boolean(),
+  cancelled_at: IsoDateTimeOffsetSchema.nullable().optional(),
+  cancellation_deadline: IsoDateTimeOffsetSchema.nullable().optional(),
+  can_cancel: z.boolean().optional(),
+});
+
+export const CancelOrderResponseSchema = z.object({
+  success: z.boolean(),
+  order_id: z.string().min(1),
+  state: OrderStateSchema,
+  cancelled_at: IsoDateTimeOffsetSchema.nullable().optional(),
+  message: z.string().optional(),
 });
 
 export const SimulationSnapshotSchema = z.strictObject({

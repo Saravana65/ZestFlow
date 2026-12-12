@@ -128,6 +128,9 @@ export function evaluatePunctuality(
   if (order.state === 'DELIVERED') {
     return { status: 'delivered', label: 'Delivered', diffMins: null };
   }
+  if (order.state === 'CANCELLED') {
+    return { status: 'unavailable', label: 'Cancelled', diffMins: null };
+  }
   const targetMs = Date.parse(order.target_time);
   const nowMs = getAuthoritativeNowMs(simTimeIso);
   if (Number.isNaN(targetMs) || !Number.isFinite(order.live_eta_mins)) {

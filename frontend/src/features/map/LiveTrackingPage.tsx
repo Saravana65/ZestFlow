@@ -48,7 +48,8 @@ export function LiveTrackingPage({
     if (selectedOrderId && orders.some((o) => o.order_id === selectedOrderId)) {
       return selectedOrderId;
     }
-    const fallback = orders.find((o) => o.state !== 'DELIVERED') ?? orders[0];
+    const fallback =
+      orders.find((o) => o.state !== 'DELIVERED' && o.state !== 'CANCELLED') ?? orders[0];
     return fallback?.order_id ?? '';
   }, [orders, selectedOrderId]);
 
@@ -277,7 +278,9 @@ export function LiveTrackingPage({
                   <dd className="font-mono font-semibold text-[#171717]">
                     {resolvedOrder.state === 'DELIVERED'
                       ? 'Delivered'
-                      : formatMinutes(resolvedOrder.live_eta_mins)}
+                      : resolvedOrder.state === 'CANCELLED'
+                        ? 'Cancelled'
+                        : formatMinutes(resolvedOrder.live_eta_mins)}
                   </dd>
                 </div>
 

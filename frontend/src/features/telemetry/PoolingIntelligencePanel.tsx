@@ -28,7 +28,10 @@ export function PoolingIntelligencePanel({
 
   const assignedOrders =
     snapshot && rider
-      ? snapshot.orders.filter((o) => o.rider_id === rider.rider_id && o.state !== 'DELIVERED')
+      ? snapshot.orders.filter(
+          (o) =>
+            o.rider_id === rider.rider_id && o.state !== 'DELIVERED' && o.state !== 'CANCELLED',
+        )
       : [];
 
   const minFreshness =

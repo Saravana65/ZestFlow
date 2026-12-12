@@ -3,7 +3,7 @@ import { CalendarClock, Clock, MapPinned, ReceiptText, RefreshCw } from 'lucide-
 import { PunctualityBadge } from '../../components/PunctualityBadge';
 import { ScheduledDeliveryTimeline } from '../../components/ScheduledDeliveryTimeline';
 import { useAsyncData } from '../../hooks/useAsyncData';
-import { fetchOrders } from '../../services/apiClient';
+import { ApiError, cancelOrder, fetchOrders } from '../../services/apiClient';
 import type { SimulationSnapshot } from '../../types/simulation';
 import {
   formatInr,
@@ -21,15 +21,21 @@ interface OrdersPageProps {
 
 export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersPageProps) {
   const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
-  const [statusGroup, setStatusGroup] = useState<'all' | 'active' | 'scheduled' | 'completed'>(
-    initialTab,
-  );
+  const [statusGroup, setStatusGroup] = useState<
+    'all' | 'active' | 'scheduled' | 'completed' | 'cancelled'
+  >(initialTab);
   if (initialTab !== prevInitialTab) {
     setPrevInitialTab(initialTab);
     setStatusGroup(initialTab);
   }
 
   const [refreshTick, setRefreshTick] = useState(0);
+  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelFeedback, setCancelFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const orderCountKey = snapshot ? String(snapshot.orders.length) : 'none';
 
   const { data, loading, error } = useAsyncData(
@@ -63,7 +69,7 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
 
     return synced.filter((o) => {
       if (statusGroup === 'active') {
-        return o.state !== 'DELIVERED' && o.state !== 'SCHEDULED_HOLD';
+        return o.state !== 'DELIVERED' && o.state !== 'SCHEDULED_HOLD' && o.state !== 'CANCELLED';
       }
       if (statusGroup === 'scheduled') {
         return o.target_time !== null || o.state === 'SCHEDULED_HOLD';
@@ -71,9 +77,46 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
       if (statusGroup === 'completed') {
         return o.state === 'DELIVERED';
       }
+      if (statusGroup === 'cancelled') {
+        return o.state === 'CANCELLED';
+      }
       return true;
     });
   }, [data, snapshot, statusGroup]);
+
+  const handleConfirmCancel = async () => {
+    if (!cancelTargetId || cancelling) {
+      return;
+    }
+    setCancelling(true);
+    setCancelFeedback(null);
+    try {
+      await cancelOrder(cancelTargetId);
+      setCancelFeedback({
+        type: 'success',
+        message: `Order ${cancelTargetId} has been cancelled.`,
+      });
+      setCancelTargetId(null);
+      setRefreshTick((t) => t + 1);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setCancelFeedback({
+          type: 'error',
+          message:
+            'Your order can no longer be cancelled because kitchen preparation has started or the cancellation deadline has passed.',
+        });
+      } else {
+        setCancelFeedback({
+          type: 'error',
+          message: err instanceof Error ? err.message : 'Unable to cancel order.',
+        });
+      }
+      setCancelTargetId(null);
+      setRefreshTick((t) => t + 1);
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -108,6 +151,7 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
             { key: 'active', label: 'Active' },
             { key: 'scheduled', label: 'Scheduled' },
             { key: 'completed', label: 'Completed' },
+            { key: 'cancelled', label: 'Cancelled' },
           ] as const
         ).map((tab) => (
           <button
@@ -219,6 +263,28 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
                       <MapPinned className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
                       Track Order
                     </button>
+                    {order.state === 'SCHEDULED_HOLD' && (
+                      <button
+                        type="button"
+                        disabled={
+                          cancelling ||
+                          order.kot_fired ||
+                          order.can_cancel === false ||
+                          (Boolean(order.cancellation_deadline ?? order.kot_trigger_time) &&
+                            Boolean(snapshot?.sim_time) &&
+                            Date.parse(snapshot?.sim_time ?? '') >=
+                              Date.parse(
+                                order.cancellation_deadline ?? order.kot_trigger_time,
+                              ))
+                        }
+                        onClick={() => {
+                          setCancelTargetId(order.order_id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Cancel Order
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -228,7 +294,9 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
                     <dd className="mt-0.5 font-mono font-medium text-[#171717]">
                       {order.state === 'DELIVERED'
                         ? 'Delivered'
-                        : formatMinutes(order.live_eta_mins)}
+                        : order.state === 'CANCELLED'
+                          ? 'Cancelled'
+                          : formatMinutes(order.live_eta_mins)}
                     </dd>
                   </div>
                   <div>
@@ -254,6 +322,31 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
 
                 {isScheduled && (
                   <div className="border-t border-[#F5F5F5] pt-3">
+                    {order.state === 'SCHEDULED_HOLD' && (
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-medium ${
+                            order.kot_fired || order.can_cancel === false
+                              ? 'bg-red-50 text-red-700'
+                              : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          {order.kot_fired || order.can_cancel === false
+                            ? 'Cancellation closed'
+                            : 'Cancellation available'}
+                        </span>
+                        <span className="font-mono text-neutral-600">
+                          Deadline:{' '}
+                          {formatSimClock(order.cancellation_deadline ?? order.kot_trigger_time)} (
+                          {formatKotCountdown(
+                            order.cancellation_deadline ?? order.kot_trigger_time,
+                            snapshot?.sim_time,
+                            order.kot_fired,
+                          )}
+                          )
+                        </span>
+                      </div>
+                    )}
                     <ScheduledDeliveryTimeline
                       state={order.state}
                       createdAt={order.created_at}
@@ -268,6 +361,60 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
               </article>
             );
           })}
+        </div>
+      )}
+
+      {cancelFeedback && (
+        <div
+          role="status"
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            cancelFeedback.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-red-200 bg-red-50 text-red-800'
+          }`}
+        >
+          {cancelFeedback.message}
+        </div>
+      )}
+
+      {cancelTargetId && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#E5E5E5] bg-white p-5 shadow-lg">
+            <h2 id="cancel-dialog-title" className="text-base font-bold text-[#171717]">
+              Cancel scheduled order?
+            </h2>
+            <p className="mt-2 text-sm text-neutral-600">
+              Your order will not be sent to the restaurant if you cancel before kitchen preparation
+              begins.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => {
+                  setCancelTargetId(null);
+                }}
+                className="rounded-lg border border-[#E5E5E5] bg-white px-3.5 py-2 text-xs font-semibold text-[#171717] hover:bg-[#F5F5F5] disabled:opacity-50"
+              >
+                Keep Order
+              </button>
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => {
+                  void handleConfirmCancel();
+                }}
+                className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {cancelling ? 'Cancelling…' : 'Confirm Cancellation'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

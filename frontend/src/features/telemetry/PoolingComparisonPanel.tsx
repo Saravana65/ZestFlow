@@ -6,7 +6,9 @@ interface PoolingComparisonPanelProps {
 }
 
 export function PoolingComparisonPanel({ snapshot }: PoolingComparisonPanelProps) {
-  const activeOrders = snapshot ? snapshot.orders.filter((o) => o.state !== 'DELIVERED') : [];
+  const activeOrders = snapshot
+    ? snapshot.orders.filter((o) => o.state !== 'DELIVERED' && o.state !== 'CANCELLED')
+    : [];
   const activeRiders = snapshot ? snapshot.riders.filter((r) => r.state !== 'IDLE') : [];
   const pooledCount = activeOrders.filter((o) => o.is_pooled).length;
   const individualCount = activeOrders.length - pooledCount;

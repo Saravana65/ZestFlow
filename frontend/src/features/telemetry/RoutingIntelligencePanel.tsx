@@ -24,7 +24,10 @@ export function RoutingIntelligencePanel({
   const assignedOrders =
     snapshot && selectedRider
       ? snapshot.orders.filter(
-          (o) => o.rider_id === selectedRider.rider_id && o.state !== 'DELIVERED',
+          (o) =>
+            o.rider_id === selectedRider.rider_id &&
+            o.state !== 'DELIVERED' &&
+            o.state !== 'CANCELLED',
         )
       : [];
 

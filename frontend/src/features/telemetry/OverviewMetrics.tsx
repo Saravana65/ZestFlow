@@ -13,11 +13,14 @@ export function OverviewMetrics({ snapshot }: OverviewMetricsProps) {
   const totalRiders = snapshot ? snapshot.riders.length : 0;
 
   const activeOrders = snapshot
-    ? snapshot.orders.filter((order) => order.state !== 'DELIVERED').length
+    ? snapshot.orders.filter((order) => order.state !== 'DELIVERED' && order.state !== 'CANCELLED')
+        .length
     : 0;
 
   const pooledOrders = snapshot
-    ? snapshot.orders.filter((order) => order.is_pooled && order.state !== 'DELIVERED').length
+    ? snapshot.orders.filter(
+        (order) => order.is_pooled && order.state !== 'DELIVERED' && order.state !== 'CANCELLED',
+      ).length
     : 0;
 
   const algorithmLabel = snapshot ? formatAlgorithmLabel(snapshot.active_algorithm) : '—';

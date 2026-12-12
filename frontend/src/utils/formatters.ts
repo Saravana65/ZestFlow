@@ -16,6 +16,8 @@ export function formatOrderStateLabel(state: OrderState): string {
       return 'Out for Delivery';
     case 'DELIVERED':
       return 'Delivered';
+    case 'CANCELLED':
+      return 'Cancelled';
   }
 }
 

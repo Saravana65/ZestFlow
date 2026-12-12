@@ -144,6 +144,9 @@ export const OrderDetailViewSchema = z.strictObject({
   campus_zone_id: z.string().nullable(),
   price_inr: z.number().nullable(),
   dietary_type: DietaryTypeSchema.nullable(),
+  cancelled_at: z.string().nullable().optional(),
+  cancellation_deadline: z.string().nullable().optional(),
+  can_cancel: z.boolean().optional(),
 });
 
 export const OrderListResponseSchema = z.strictObject({
