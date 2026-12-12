@@ -273,9 +273,7 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
                           (Boolean(order.cancellation_deadline ?? order.kot_trigger_time) &&
                             Boolean(snapshot?.sim_time) &&
                             Date.parse(snapshot?.sim_time ?? '') >=
-                              Date.parse(
-                                order.cancellation_deadline ?? order.kot_trigger_time,
-                              ))
+                              Date.parse(order.cancellation_deadline ?? order.kot_trigger_time))
                         }
                         onClick={() => {
                           setCancelTargetId(order.order_id);

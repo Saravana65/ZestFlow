@@ -223,5 +223,7 @@ export function formatCustomerLifecycleLabel(state: OrderState): string {
       return 'On the way';
     case 'DELIVERED':
       return 'Delivered';
+    case 'CANCELLED':
+      return 'Cancelled';
   }
 }

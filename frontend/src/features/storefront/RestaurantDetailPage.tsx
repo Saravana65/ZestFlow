@@ -23,6 +23,7 @@ import {
 import { useLocationStore } from '../../store/locationStore';
 import { useSimulationStore } from '../../store/simulationStore';
 import type { DietaryType, MenuItem, OrderDetailView } from '../../types/catalogue';
+import type { SimulationSnapshot } from '../../types/simulation';
 import type { CreateOrderResponse } from '../../types/simulation';
 import {
   formatInr,
@@ -39,6 +40,7 @@ import {
 
 interface RestaurantDetailPageProps {
   restaurantId: string;
+  snapshot?: SimulationSnapshot | null;
   onNavigate: (path: string) => void;
 }
 

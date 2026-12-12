@@ -14,6 +14,7 @@ import {
   formatSimClock,
 } from '../../utils/formatters';
 import { evaluatePunctuality } from '../../utils/scheduling';
+import { ReverseKotTimeline } from '../orders/ReverseKotTimeline';
 import { DeliveryMap } from './DeliveryMap';
 
 interface LiveTrackingPageProps {
@@ -223,7 +224,7 @@ export function LiveTrackingPage({
                   {resolvedOrder.order_id}
                 </span>
                 <span className="rounded-full bg-[#FFF3E8] px-2.5 py-0.5 font-semibold text-[#FC8019]">
-                  {formatCustomerLifecycleLabel(resolvedOrder.state)}
+                  {formatOrderStateLabel(resolvedOrder.state)}
                 </span>
               </div>
 

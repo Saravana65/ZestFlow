@@ -204,10 +204,7 @@ export function useSnapshotEvents(snapshot: SimulationSnapshot | null): Snapshot
     const isReset =
       !snapshot ||
       (state.prev !== null && Date.parse(snapshot.sim_time) < Date.parse(state.prev.sim_time)) ||
-      (state.prev !== null &&
-        snapshot !== null &&
-        state.prev.orders.length > 0 &&
-        snapshot.orders.length === 0);
+      (state.prev !== null && state.prev.orders.length > 0 && snapshot.orders.length === 0);
     const transitions = snapshot && !isReset ? deriveSnapshotTransitions(state.prev, snapshot) : [];
     setState({
       prev: snapshot,
