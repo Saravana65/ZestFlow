@@ -1,9 +1,23 @@
 import {
   CreateOrderRequestSchema,
   KitchenDelayChaosRequestSchema,
+  OrderStateSchema,
   SimulationSnapshotSchema,
   TrafficChaosRequestSchema,
 } from '../src/schemas/simulation';
+import type {
+  CampusLocationsResponse,
+  CategoriesListResponse,
+  DietaryType,
+  EligiblePoolingResponse,
+  OrderDetailView,
+  OrderListResponse,
+  RestaurantDetailResponse,
+  RestaurantMenuResponse,
+  RestaurantPulseResponse,
+  RestaurantsListResponse,
+  SearchResponse,
+} from '../src/types/catalogue';
 import type {
   AlgorithmMode,
   ChaosResponse,
@@ -17,6 +31,12 @@ import type {
   SpawnPoolOrderResponse,
   TrafficChaosRequest,
 } from '../src/types/simulation';
+import {
+  buildMockCategories,
+  MOCK_CAMPUS_LOCATIONS,
+  MOCK_MENU_ITEMS,
+  MOCK_RESTAURANTS,
+} from './catalogueFixtures';
 import {
   createInitialOrders,
   createInitialRiders,
@@ -81,6 +101,16 @@ function computeRemainingRouteEta(rider: RiderSnapshot): number {
   return Number(Math.max(0, total).toFixed(2));
 }
 
+interface OrderCatalogueMeta {
+  restaurant_id: string | null;
+  menu_item_id: string | null;
+  location_id: string | null;
+  campus_zone_id: string | null;
+  price_inr: number | null;
+  dietary_type: DietaryType | null;
+  kpt_total_mins: number;
+}
+
 export class MockSimulationEngine {
   private readonly clock: () => number;
   private readonly simSecondsPerTick: number;
@@ -89,6 +119,7 @@ export class MockSimulationEngine {
   private nextOrderSeq = 102;
   private riders: RiderSnapshot[] = [];
   private orders: OrderSnapshot[] = [];
+  private orderMeta = new Map<string, OrderCatalogueMeta>();
 
   public constructor(options: MockEngineOptions = {}) {
     this.clock = options.clock ?? (() => Date.now());
@@ -118,6 +149,25 @@ export class MockSimulationEngine {
     this.nextOrderSeq = 102;
     this.riders = createInitialRiders();
     this.orders = createInitialOrders(this.simTimeMs);
+    this.orderMeta.clear();
+    this.orderMeta.set('ORD_100', {
+      restaurant_id: 'REST_MEHFIL',
+      menu_item_id: 'ITEM_MEHFIL_CHICKEN_BIRYANI',
+      location_id: 'LOC_HOSTEL_GATE_2',
+      campus_zone_id: 'ZONE_NORTH_HOSTELS',
+      price_inr: 249.0,
+      dietary_type: 'NON_VEG',
+      kpt_total_mins: 14.0,
+    });
+    this.orderMeta.set('ORD_101', {
+      restaurant_id: 'REST_ZAIKA',
+      menu_item_id: 'ITEM_ZAIKA_PANEER_ROLL',
+      location_id: 'LOC_ACADEMIC_MAIN',
+      campus_zone_id: 'ZONE_ACADEMIC_CORE',
+      price_inr: 129.0,
+      dietary_type: 'VEG',
+      kpt_total_mins: 8.0,
+    });
     this.running = true;
   }
 
@@ -162,6 +212,88 @@ export class MockSimulationEngine {
     return SimulationSnapshotSchema.parse(rawSnapshot);
   }
 
+  private resolveOrderInputs(input: CreateOrderRequest): {
+    restaurant: string;
+    foodItem: string;
+    location: string;
+    restaurantCoords: Coordinate;
+    dropCoords: Coordinate;
+    kptMins: number;
+    freshnessLimit: number;
+    meta: OrderCatalogueMeta;
+  } {
+    const restObj = input.restaurant_id
+      ? MOCK_RESTAURANTS.find((r) => r.restaurant_id === input.restaurant_id)
+      : MOCK_RESTAURANTS.find((r) => r.name.toLowerCase() === input.restaurant?.toLowerCase());
+
+    if (input.restaurant_id && !restObj) {
+      throw new MockApiError(404, `Unknown restaurant_id: ${input.restaurant_id}`);
+    }
+    if (restObj && !restObj.available) {
+      throw new MockApiError(409, `Restaurant '${restObj.restaurant_id}' is currently unavailable`);
+    }
+
+    const itemObj = input.menu_item_id
+      ? MOCK_MENU_ITEMS.find((i) => i.item_id === input.menu_item_id)
+      : MOCK_MENU_ITEMS.find((i) => i.name.toLowerCase() === input.food_item?.toLowerCase());
+
+    if (input.menu_item_id && !itemObj) {
+      throw new MockApiError(404, `Unknown menu_item_id: ${input.menu_item_id}`);
+    }
+    if (itemObj && restObj && itemObj.restaurant_id !== restObj.restaurant_id) {
+      throw new MockApiError(
+        422,
+        `menu_item_id '${itemObj.item_id}' does not belong to restaurant_id '${restObj.restaurant_id}'`,
+      );
+    }
+    if (itemObj && !itemObj.available) {
+      throw new MockApiError(409, `Menu item '${itemObj.item_id}' is currently unavailable`);
+    }
+
+    const locObj = input.location_id
+      ? MOCK_CAMPUS_LOCATIONS.find((l) => l.location_id === input.location_id)
+      : MOCK_CAMPUS_LOCATIONS.find(
+          (l) =>
+            l.name.toLowerCase() === input.location?.toLowerCase() ||
+            l.gate_name.toLowerCase() === input.location?.toLowerCase(),
+        );
+
+    if (input.location_id && !locObj) {
+      throw new MockApiError(404, `Unknown location_id: ${input.location_id}`);
+    }
+
+    const kptMins =
+      input.kpt_mins ?? itemObj?.estimated_kpt_mins ?? restObj?.estimated_kpt_mins ?? 6.0;
+    const freshnessLimit = input.freshness_limit_mins ?? itemObj?.freshness_limit_mins ?? 25.0;
+
+    return {
+      restaurant: input.restaurant ?? restObj?.name ?? 'Mehfil Biryani',
+      foodItem: input.food_item ?? itemObj?.name ?? 'Chicken Dum Biryani',
+      location: input.location ?? locObj?.gate_name ?? 'Hostel Gate 2',
+      restaurantCoords: input.restaurant_coords
+        ? [...input.restaurant_coords]
+        : restObj
+          ? [...restObj.coords]
+          : [...DEMO_RESTAURANT_COORDS],
+      dropCoords: input.drop_coords
+        ? [...input.drop_coords]
+        : locObj
+          ? [...locObj.coords]
+          : [17.521, 78.632],
+      kptMins,
+      freshnessLimit,
+      meta: {
+        restaurant_id: restObj?.restaurant_id ?? null,
+        menu_item_id: itemObj?.item_id ?? null,
+        location_id: locObj?.location_id ?? null,
+        campus_zone_id: locObj?.campus_zone_id ?? null,
+        price_inr: itemObj?.price_inr ?? null,
+        dietary_type: itemObj?.dietary_type ?? null,
+        kpt_total_mins: kptMins,
+      },
+    };
+  }
+
   public createOrder(rawInput: unknown): CreateOrderResponse {
     const parsed = CreateOrderRequestSchema.safeParse(rawInput);
     if (!parsed.success) {
@@ -169,15 +301,9 @@ export class MockSimulationEngine {
     }
 
     const input: CreateOrderRequest = parsed.data;
+    const resolved = this.resolveOrderInputs(input);
     const orderId = `ORD_${String(this.nextOrderSeq)}`;
     this.nextOrderSeq += 1;
-
-    const kptMins = input.kpt_mins ?? 6.0;
-    const freshnessLimit = input.freshness_limit_mins ?? 25.0;
-    const restaurantCoords: Coordinate = input.restaurant_coords
-      ? [...input.restaurant_coords]
-      : [...DEMO_RESTAURANT_COORDS];
-    const dropCoords: Coordinate = input.drop_coords ? [...input.drop_coords] : [17.521, 78.632];
 
     let kotTriggerMs = this.simTimeMs;
     let state: OrderSnapshot['state'] = 'KOT_FIRED_PREPARING';
@@ -189,7 +315,7 @@ export class MockSimulationEngine {
         throw new MockApiError(422, 'Invalid target_time timestamp');
       }
       const leadMs =
-        (kptMins + DEFAULT_DELIVERY_TRANSIT_MINS + DEFAULT_KOT_BUFFER_MINS) * 60 * 1000;
+        (resolved.kptMins + DEFAULT_DELIVERY_TRANSIT_MINS + DEFAULT_KOT_BUFFER_MINS) * 60 * 1000;
       kotTriggerMs = targetMs - leadMs;
       if (kotTriggerMs > this.simTimeMs) {
         state = 'SCHEDULED_HOLD';
@@ -200,26 +326,27 @@ export class MockSimulationEngine {
     const order: OrderSnapshot = {
       order_id: orderId,
       rider_id: null,
-      restaurant: input.restaurant,
-      food_item: input.food_item,
-      location: input.location,
-      restaurant_coords: restaurantCoords,
-      drop_coords: dropCoords,
+      restaurant: resolved.restaurant,
+      food_item: resolved.foodItem,
+      location: resolved.location,
+      restaurant_coords: resolved.restaurantCoords,
+      drop_coords: resolved.dropCoords,
       state,
       created_at: formatKolkataIso(this.simTimeMs),
       target_time: input.target_time,
       kot_trigger_time: formatKolkataIso(kotTriggerMs),
       kot_fired: kotFired,
-      kpt_remaining_mins: kptMins,
-      live_eta_mins: Number((kptMins + DEFAULT_DELIVERY_TRANSIT_MINS).toFixed(2)),
-      freshness_limit_mins: freshnessLimit,
-      freshness_remaining_mins: freshnessLimit,
+      kpt_remaining_mins: resolved.kptMins,
+      live_eta_mins: Number((resolved.kptMins + DEFAULT_DELIVERY_TRANSIT_MINS).toFixed(2)),
+      freshness_limit_mins: resolved.freshnessLimit,
+      freshness_remaining_mins: resolved.freshnessLimit,
       live_pulse_score: null,
       review_tags: [],
       is_pooled: false,
     };
 
     this.orders.push(order);
+    this.orderMeta.set(orderId, resolved.meta);
 
     return {
       success: true,
@@ -305,6 +432,7 @@ export class MockSimulationEngine {
     }
 
     const input: CreateOrderRequest = parsed.data;
+    const resolved = this.resolveOrderInputs(input);
     const orderId = `ORD_${String(this.nextOrderSeq)}`;
     this.nextOrderSeq += 1;
 
@@ -326,20 +454,18 @@ export class MockSimulationEngine {
       }
     }
 
-    const freshnessLimit = Math.max(20.0, input.freshness_limit_mins ?? 25.0);
+    const freshnessLimit = Math.max(20.0, resolved.freshnessLimit);
     const kptMins = input.kpt_mins ?? 5.0;
     const isPooled = candidateRider !== undefined && candidateRider.pooled_order_ids.length >= 2;
 
     const order: OrderSnapshot = {
       order_id: orderId,
       rider_id: assignedRiderId,
-      restaurant: input.restaurant,
-      food_item: input.food_item,
-      location: input.location,
-      restaurant_coords: input.restaurant_coords
-        ? [...input.restaurant_coords]
-        : [...DEMO_RESTAURANT_COORDS],
-      drop_coords: input.drop_coords ? [...input.drop_coords] : [17.521, 78.632],
+      restaurant: resolved.restaurant,
+      food_item: resolved.foodItem,
+      location: resolved.location,
+      restaurant_coords: resolved.restaurantCoords,
+      drop_coords: resolved.dropCoords,
       state: 'KOT_FIRED_PREPARING',
       created_at: formatKolkataIso(this.simTimeMs),
       target_time: input.target_time,
@@ -355,6 +481,7 @@ export class MockSimulationEngine {
     };
 
     this.orders.push(order);
+    this.orderMeta.set(orderId, resolved.meta);
     this.recomputeEtas();
 
     return {
@@ -363,6 +490,296 @@ export class MockSimulationEngine {
       state: order.state,
       rider_id: assignedRiderId,
       is_pooled: order.is_pooled,
+    };
+  }
+
+  public getRestaurants(params: {
+    cuisine?: string;
+    availableOnly?: boolean;
+  }): RestaurantsListResponse {
+    const availableOnly = params.availableOnly ?? true;
+    const cuisineLower = params.cuisine?.trim().toLowerCase();
+    const filtered = MOCK_RESTAURANTS.filter((r) => {
+      if (availableOnly && !r.available) {
+        return false;
+      }
+      if (
+        cuisineLower &&
+        !r.cuisine_categories.some((c) => c.toLowerCase().includes(cuisineLower))
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return { restaurants: filtered.map((r) => ({ ...r })), total: filtered.length };
+  }
+
+  public getRestaurantDetail(restaurantId: string): RestaurantDetailResponse {
+    const restaurant = MOCK_RESTAURANTS.find((r) => r.restaurant_id === restaurantId);
+    if (!restaurant) {
+      throw new MockApiError(404, `Unknown restaurant_id: ${restaurantId}`);
+    }
+    const menu = MOCK_MENU_ITEMS.filter((i) => i.restaurant_id === restaurantId).map((i) => ({
+      ...i,
+    }));
+    const pulse = this.getRestaurantPulse(restaurantId);
+    return { restaurant: { ...restaurant }, menu, pulse };
+  }
+
+  public getRestaurantMenu(
+    restaurantId: string,
+    params: { category?: string; dietaryType?: string; availableOnly?: boolean },
+  ): RestaurantMenuResponse {
+    const restaurant = MOCK_RESTAURANTS.find((r) => r.restaurant_id === restaurantId);
+    if (!restaurant) {
+      throw new MockApiError(404, `Unknown restaurant_id: ${restaurantId}`);
+    }
+    if (params.dietaryType && params.dietaryType !== 'VEG' && params.dietaryType !== 'NON_VEG') {
+      throw new MockApiError(422, `Invalid dietary_type: ${params.dietaryType}`);
+    }
+    const availableOnly = params.availableOnly ?? true;
+    const categoryLower = params.category?.trim().toLowerCase();
+    const items = MOCK_MENU_ITEMS.filter((i) => {
+      if (i.restaurant_id !== restaurantId) {
+        return false;
+      }
+      if (availableOnly && !i.available) {
+        return false;
+      }
+      if (categoryLower && i.category.toLowerCase() !== categoryLower) {
+        return false;
+      }
+      if (params.dietaryType && i.dietary_type !== params.dietaryType) {
+        return false;
+      }
+      return true;
+    }).map((i) => ({ ...i }));
+
+    return {
+      restaurant_id: restaurant.restaurant_id,
+      restaurant_name: restaurant.name,
+      items,
+      total: items.length,
+    };
+  }
+
+  public getCategories(): CategoriesListResponse {
+    const categories = buildMockCategories();
+    return { categories, total: categories.length };
+  }
+
+  public searchCatalogue(params: {
+    q: string;
+    cuisine?: string;
+    category?: string;
+    availableOnly?: boolean;
+  }): SearchResponse {
+    const qLower = params.q.trim().toLowerCase();
+    const cuisineLower = params.cuisine?.trim().toLowerCase();
+    const categoryLower = params.category?.trim().toLowerCase();
+    const availableOnly = params.availableOnly ?? true;
+
+    const restaurants = MOCK_RESTAURANTS.filter((r) => {
+      if (availableOnly && !r.available) {
+        return false;
+      }
+      if (
+        cuisineLower &&
+        !r.cuisine_categories.some((c) => c.toLowerCase().includes(cuisineLower))
+      ) {
+        return false;
+      }
+      if (!qLower) {
+        return true;
+      }
+      return (
+        r.name.toLowerCase().includes(qLower) ||
+        r.cuisine_categories.some((c) => c.toLowerCase().includes(qLower))
+      );
+    }).map((r) => ({ ...r }));
+
+    const items = MOCK_MENU_ITEMS.filter((i) => {
+      if (availableOnly && !i.available) {
+        return false;
+      }
+      if (categoryLower && i.category.toLowerCase() !== categoryLower) {
+        return false;
+      }
+      if (!qLower) {
+        return true;
+      }
+      return (
+        i.name.toLowerCase().includes(qLower) ||
+        i.description.toLowerCase().includes(qLower) ||
+        i.category.toLowerCase().includes(qLower)
+      );
+    }).map((i) => ({ ...i }));
+
+    return {
+      query: params.q,
+      restaurants,
+      items,
+      total_restaurants: restaurants.length,
+      total_items: items.length,
+    };
+  }
+
+  public getLocations(params: { zoneId?: string }): CampusLocationsResponse {
+    const locations = MOCK_CAMPUS_LOCATIONS.filter(
+      (l) => !params.zoneId || l.campus_zone_id === params.zoneId,
+    ).map((l) => ({ ...l, coords: [...l.coords] as Coordinate, aliases: [...l.aliases] }));
+    return { locations, total: locations.length };
+  }
+
+  public getOrders(params: { statusGroup?: string; state?: string }): OrderListResponse {
+    if (params.state && !OrderStateSchema.safeParse(params.state).success) {
+      throw new MockApiError(422, `Invalid order state filter: ${params.state}`);
+    }
+
+    const activeOrdersCount = this.orders.filter((o) => o.state !== 'DELIVERED').length;
+    const activeAlgo: AlgorithmMode = activeOrdersCount >= 4 ? 'GREEDY_BEST_FIRST' : 'A_STAR';
+
+    const detailed: OrderDetailView[] = this.orders.map((o) => {
+      const meta = this.orderMeta.get(o.order_id);
+      const rider = o.rider_id ? this.riders.find((r) => r.rider_id === o.rider_id) : undefined;
+      return {
+        ...o,
+        restaurant_coords: [...o.restaurant_coords],
+        drop_coords: [...o.drop_coords],
+        review_tags: [...o.review_tags],
+        kpt_total_mins: meta?.kpt_total_mins ?? Math.max(o.kpt_remaining_mins, 8.0),
+        freshness_violated: o.freshness_remaining_mins <= 0,
+        pool_id: o.is_pooled && o.rider_id ? `POOL_${o.rider_id}` : null,
+        executed_algorithm: activeAlgo,
+        rider_coords: rider ? [rider.lat, rider.lon] : null,
+        route_coords: rider ? rider.route_coords.map(([lat, lon]) => [lat, lon]) : [],
+        restaurant_id: meta?.restaurant_id ?? null,
+        menu_item_id: meta?.menu_item_id ?? null,
+        location_id: meta?.location_id ?? null,
+        campus_zone_id: meta?.campus_zone_id ?? null,
+        price_inr: meta?.price_inr ?? null,
+        dietary_type: meta?.dietary_type ?? null,
+      };
+    });
+
+    const filtered = detailed.filter((o) => {
+      if (params.state && o.state !== params.state) {
+        return false;
+      }
+      if (params.statusGroup === 'active') {
+        return o.state !== 'DELIVERED' && o.state !== 'SCHEDULED_HOLD';
+      }
+      if (params.statusGroup === 'scheduled') {
+        return o.state === 'SCHEDULED_HOLD';
+      }
+      if (params.statusGroup === 'completed') {
+        return o.state === 'DELIVERED';
+      }
+      return true;
+    });
+
+    const counts = {
+      total: detailed.length,
+      active: detailed.filter((o) => o.state !== 'DELIVERED' && o.state !== 'SCHEDULED_HOLD')
+        .length,
+      scheduled: detailed.filter((o) => o.state === 'SCHEDULED_HOLD').length,
+      completed: detailed.filter((o) => o.state === 'DELIVERED').length,
+    };
+
+    return { orders: filtered, total: filtered.length, counts };
+  }
+
+  public getOrderDetail(orderId: string): OrderDetailView {
+    const all = this.getOrders({});
+    const found = all.orders.find((o) => o.order_id === orderId);
+    if (!found) {
+      throw new MockApiError(404, `Unknown order_id: ${orderId}`);
+    }
+    return found;
+  }
+
+  public getRestaurantPulse(restaurantId: string): RestaurantPulseResponse {
+    const restaurant = MOCK_RESTAURANTS.find((r) => r.restaurant_id === restaurantId);
+    if (!restaurant) {
+      throw new MockApiError(404, `Unknown restaurant_id: ${restaurantId}`);
+    }
+    return {
+      restaurant_id: restaurant.restaurant_id,
+      restaurant_name: restaurant.name,
+      live_pulse_score: null,
+      lifetime_avg_rating: null,
+      review_tags: [],
+      eligible_count: 0,
+      confidence: 'INSUFFICIENT_DATA',
+      preparation_performance: {
+        avg_kpt_mins: null,
+        sample_size: 0,
+      },
+      contains_demo_data: false,
+    };
+  }
+
+  public getPoolingEligible(params: {
+    restaurantId?: string;
+    locationId?: string;
+  }): EligiblePoolingResponse {
+    if (
+      params.restaurantId &&
+      !MOCK_RESTAURANTS.some((r) => r.restaurant_id === params.restaurantId)
+    ) {
+      throw new MockApiError(404, `Unknown restaurant_id: ${params.restaurantId}`);
+    }
+    if (
+      params.locationId &&
+      !MOCK_CAMPUS_LOCATIONS.some((l) => l.location_id === params.locationId)
+    ) {
+      throw new MockApiError(404, `Unknown location_id: ${params.locationId}`);
+    }
+
+    const activeOrdersCount = this.orders.filter((o) => o.state !== 'DELIVERED').length;
+    const activeAlgorithm: AlgorithmMode = activeOrdersCount >= 4 ? 'GREEDY_BEST_FIRST' : 'A_STAR';
+
+    const opportunities = this.riders
+      .filter((r) => r.state !== 'IDLE')
+      .map((r) => {
+        const riderOrders = this.orders.filter(
+          (o) => o.rider_id === r.rider_id && o.state !== 'DELIVERED',
+        );
+        const remainingCapacity = Math.max(0, 3 - riderOrders.length);
+        const minFreshness =
+          riderOrders.length > 0
+            ? Math.min(...riderOrders.map((o) => o.freshness_remaining_mins))
+            : 0;
+        const eligible = remainingCapacity >= 1 && minFreshness >= 10.0;
+        const zoneIds = Array.from(
+          new Set(
+            riderOrders
+              .map((o) => this.orderMeta.get(o.order_id)?.campus_zone_id)
+              .filter((z): z is string => Boolean(z)),
+          ),
+        );
+
+        return {
+          rider_id: r.rider_id,
+          pool_id: r.pooled_order_ids.length > 1 ? `POOL_${r.rider_id}` : null,
+          rider_state: r.state,
+          current_order_ids: [...r.pooled_order_ids],
+          restaurants: Array.from(new Set(riderOrders.map((o) => o.restaurant))),
+          drop_locations: Array.from(new Set(riderOrders.map((o) => o.location))),
+          campus_zone_ids: zoneIds,
+          remaining_capacity: remainingCapacity,
+          min_freshness_remaining_mins: Number(minFreshness.toFixed(1)),
+          eligible_for_pooling: eligible,
+          reason: eligible
+            ? `${String(remainingCapacity)} slot(s) open with min freshness ${minFreshness.toFixed(1)}m`
+            : 'Insufficient capacity or freshness headroom (<10m)',
+        };
+      });
+
+    return {
+      active_algorithm: activeAlgorithm,
+      opportunities,
+      total_eligible_riders: opportunities.filter((o) => o.eligible_for_pooling).length,
     };
   }
 

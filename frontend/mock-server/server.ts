@@ -164,7 +164,9 @@ async function handleHttpRequest(
     return;
   }
 
-  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const pathname = url.pathname;
+  const sp = url.searchParams;
 
   try {
     if (req.method === 'GET' && pathname === '/health') {
@@ -184,6 +186,100 @@ async function handleHttpRequest(
 
     if (req.method === 'GET' && pathname === '/simulation/state') {
       sendJson(res, 200, engine.getSnapshot());
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/restaurants') {
+      const cuisine = sp.get('cuisine') ?? undefined;
+      const availableOnly = sp.get('available_only') !== 'false';
+      sendJson(res, 200, engine.getRestaurants({ ...(cuisine ? { cuisine } : {}), availableOnly }));
+      return;
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/restaurants/')) {
+      const rest = pathname.slice('/restaurants/'.length);
+      const segments = rest.split('/').filter(Boolean);
+      const restaurantId = decodeURIComponent(segments[0] ?? '');
+      if (segments.length === 1 && restaurantId) {
+        sendJson(res, 200, engine.getRestaurantDetail(restaurantId));
+        return;
+      }
+      if (segments.length === 2 && restaurantId && segments[1] === 'menu') {
+        const category = sp.get('category') ?? undefined;
+        const dietaryType = sp.get('dietary_type') ?? undefined;
+        const availableOnly = sp.get('available_only') !== 'false';
+        sendJson(
+          res,
+          200,
+          engine.getRestaurantMenu(restaurantId, {
+            ...(category ? { category } : {}),
+            ...(dietaryType ? { dietaryType } : {}),
+            availableOnly,
+          }),
+        );
+        return;
+      }
+      if (segments.length === 2 && restaurantId && segments[1] === 'pulse') {
+        sendJson(res, 200, engine.getRestaurantPulse(restaurantId));
+        return;
+      }
+    }
+
+    if (req.method === 'GET' && pathname === '/categories') {
+      sendJson(res, 200, engine.getCategories());
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/search') {
+      const q = sp.get('q') ?? '';
+      const cuisine = sp.get('cuisine') ?? undefined;
+      const category = sp.get('category') ?? undefined;
+      const availableOnly = sp.get('available_only') !== 'false';
+      sendJson(
+        res,
+        200,
+        engine.searchCatalogue({
+          q,
+          ...(cuisine ? { cuisine } : {}),
+          ...(category ? { category } : {}),
+          availableOnly,
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/locations') {
+      const zoneId = sp.get('zone_id') ?? undefined;
+      sendJson(res, 200, engine.getLocations({ ...(zoneId ? { zoneId } : {}) }));
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/orders') {
+      const statusGroup = sp.get('status_group') ?? 'all';
+      const state = sp.get('state') ?? undefined;
+      sendJson(res, 200, engine.getOrders({ statusGroup, ...(state ? { state } : {}) }));
+      return;
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/orders/')) {
+      const orderId = decodeURIComponent(pathname.slice('/orders/'.length));
+      if (orderId && !orderId.includes('/')) {
+        sendJson(res, 200, engine.getOrderDetail(orderId));
+        return;
+      }
+    }
+
+    if (req.method === 'GET' && pathname === '/pooling/eligible') {
+      const restaurantId = sp.get('restaurant_id') ?? undefined;
+      const locationId = sp.get('location_id') ?? undefined;
+      sendJson(
+        res,
+        200,
+        engine.getPoolingEligible({
+          ...(restaurantId ? { restaurantId } : {}),
+          ...(locationId ? { locationId } : {}),
+        }),
+      );
       return;
     }
 

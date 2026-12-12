@@ -116,17 +116,44 @@ export const SimulationSnapshotSchema = z.strictObject({
   orders: z.array(OrderSnapshotSchema),
 });
 
-export const CreateOrderRequestSchema = z.strictObject({
-  restaurant: z.string().min(1),
-  food_item: z.string().min(1),
-  location: z.string().min(1),
-  target_time: IsoDateTimeOffsetSchema.nullable(),
-  restaurant_coords: CoordinateSchema.optional(),
-  drop_coords: CoordinateSchema.optional(),
-  route_coords: z.array(CoordinateSchema).min(2).optional(),
-  kpt_mins: z.number().gt(0).optional(),
-  freshness_limit_mins: z.number().gt(0).optional(),
-});
+export const CreateOrderRequestSchema = z
+  .strictObject({
+    restaurant: z.string().min(1).optional(),
+    food_item: z.string().min(1).optional(),
+    location: z.string().min(1).optional(),
+    restaurant_id: z.string().min(1).optional(),
+    menu_item_id: z.string().min(1).optional(),
+    location_id: z.string().min(1).optional(),
+    target_time: IsoDateTimeOffsetSchema.nullable(),
+    restaurant_coords: CoordinateSchema.optional(),
+    drop_coords: CoordinateSchema.optional(),
+    route_coords: z.array(CoordinateSchema).min(2).optional(),
+    kpt_mins: z.number().gt(0).optional(),
+    freshness_limit_mins: z.number().gt(0).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.restaurant && !data.restaurant_id) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['restaurant'],
+        message: 'Either restaurant or restaurant_id is required',
+      });
+    }
+    if (!data.food_item && !data.menu_item_id) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['food_item'],
+        message: 'Either food_item or menu_item_id is required',
+      });
+    }
+    if (!data.location && !data.location_id) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['location'],
+        message: 'Either location or location_id is required',
+      });
+    }
+  });
 
 export const CreateOrderResponseSchema = z.strictObject({
   success: z.boolean(),

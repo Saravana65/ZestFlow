@@ -1,8 +1,16 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildMockCategories,
+  MOCK_CAMPUS_LOCATIONS,
+  MOCK_RESTAURANTS,
+} from '../mock-server/catalogueFixtures';
 import { DEFAULT_SIM_START_MS } from '../mock-server/fixtures';
 import { MockSimulationEngine } from '../mock-server/simulationEngine';
 import { App } from '../src/app/App';
+import * as apiClient from '../src/services/apiClient';
+import { simulationSocket } from '../src/services/simulationSocket';
+import { useLocationStore } from '../src/store/locationStore';
 import { useSimulationStore } from '../src/store/simulationStore';
 
 vi.mock('../src/services/simulationSocket', () => ({
@@ -13,12 +21,33 @@ vi.mock('../src/services/simulationSocket', () => ({
   },
 }));
 
-describe('App Phase 3B dashboard integration', () => {
+describe('App Phase 3C storefront and Simulation Lab navigation', () => {
   beforeEach(() => {
+    window.history.pushState({}, '', '/');
     useSimulationStore.getState().reset();
+    useLocationStore.setState({
+      locations: [],
+      selectedLocationId: '',
+      loading: false,
+      error: null,
+    });
+
+    vi.spyOn(apiClient, 'fetchLocations').mockResolvedValue({
+      locations: [...MOCK_CAMPUS_LOCATIONS],
+      total: MOCK_CAMPUS_LOCATIONS.length,
+    });
+    vi.spyOn(apiClient, 'fetchCategories').mockResolvedValue({
+      categories: buildMockCategories(),
+      total: buildMockCategories().length,
+    });
+    vi.spyOn(apiClient, 'fetchRestaurants').mockResolvedValue({
+      restaurants: [...MOCK_RESTAURANTS],
+      total: MOCK_RESTAURANTS.length,
+    });
   });
 
-  it('renders minimal header, 4 overview metrics, and 3-column dashboard without connection badges', () => {
+  it('renders DoorDash-inspired shell, preserves WebSocket continuity during navigation, and loads Simulation Lab', async () => {
+    const connectSpy = vi.spyOn(simulationSocket, 'connect');
     const engine = new MockSimulationEngine({ clock: () => DEFAULT_SIM_START_MS });
     const snapshot = engine.getSnapshot();
     useSimulationStore.getState().setConnectionStatus('connected');
@@ -26,46 +55,46 @@ describe('App Phase 3B dashboard integration', () => {
 
     render(<App />);
 
-    expect(screen.getByRole('heading', { name: 'ZestFlow' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Simulation clock')).toHaveTextContent('13:00:00');
+    expect(screen.getByText('ZestFlow')).toBeInTheDocument();
     expect(screen.queryByText(/Logistics Intelligence/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/WS:/i)).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/\b(Connected|Disconnected|Reconnecting)\b/i),
-    ).not.toBeInTheDocument();
 
-    const metrics = screen.getByLabelText('Overview metrics');
-    expect(metrics).toHaveTextContent('Active Riders');
-    expect(metrics).toHaveTextContent('Active Orders');
-    expect(metrics).toHaveTextContent('Pooled Orders');
-    expect(metrics).toHaveTextContent('A* Search');
+    await waitFor(() => {
+      expect(screen.getByText('Discover campus dining')).toBeInTheDocument();
+      expect(screen.getByText('Mehfil Biryani')).toBeInTheDocument();
+    });
+
+    // Navigate to Simulation Lab — WebSocket connect should still only be called once
+    fireEvent.click(screen.getByRole('button', { name: 'Simulation Lab' }));
 
     expect(screen.getByRole('heading', { name: 'Order Management' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Live Delivery Map' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Chaos Laboratory' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Routing Intelligence' })).toBeInTheDocument();
+    expect(connectSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('shows subtle interruption notice only when live data is interrupted', () => {
+  it('shows subtle interruption notice only when live data is interrupted', async () => {
     useSimulationStore.getState().setConnectionStatus('connected');
     useSimulationStore.getState().setStale(true);
 
     render(<App />);
 
-    expect(screen.getByRole('status')).toHaveTextContent(
-      /Live updates are temporarily interrupted/i,
-    );
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(
+        /Live updates are temporarily interrupted/i,
+      );
+    });
   });
 
-  it('opens Developer Tools drawer from the compact Dev header button', () => {
+  it('opens Developer Tools drawer from the compact Dev header button', async () => {
     render(<App />);
 
-    expect(screen.queryByRole('dialog', { name: 'Developer Tools' })).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Open Developer Tools' })).toBeInTheDocument();
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Developer Tools' }));
 
     expect(screen.getByRole('dialog', { name: 'Developer Tools' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Create Immediate Order/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /WS RESET/i })).toBeInTheDocument();
   });
 });
