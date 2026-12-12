@@ -39,6 +39,12 @@ export function ScheduledIntelligencePanel({ snapshot }: ScheduledIntelligencePa
         {punctuality && <PunctualityBadge punctuality={punctuality} />}
       </div>
 
+      <div className="rounded-lg border border-orange-200 bg-[#FFF3E8] px-2.5 py-1.5 text-[11px] text-orange-950">
+        <span className="font-mono font-semibold">
+          T_trigger = T_target - (KPT + Transit + Buffer)
+        </span>
+      </div>
+
       {scheduledOrders.length === 0 ? (
         <p className="text-xs text-neutral-500">
           No scheduled orders in the current simulation snapshot.

@@ -66,7 +66,7 @@ describe('Phase 3B dashboard components', () => {
     const snap1 = engine.getSnapshot();
     const { rerender } = render(<RoutingIntelligencePanel snapshot={snap1} />);
 
-    expect(screen.getByText(/Total Cost \(f = g \+ h\)/i)).toBeInTheDocument();
+    expect(screen.getByText('f(n) = g(n) + h(n)')).toBeInTheDocument();
 
     engine.createOrder({
       restaurant: 'R',
@@ -84,7 +84,8 @@ describe('Phase 3B dashboard components', () => {
     expect(snap2.active_algorithm).toBe('GREEDY_BEST_FIRST');
 
     rerender(<RoutingIntelligencePanel snapshot={snap2} />);
-    expect(screen.queryByText(/Total Cost \(f = g \+ h\)/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('f(n) = g(n) + h(n)')).not.toBeInTheDocument();
+    expect(screen.getByText('f(n) = h(n)')).toBeInTheDocument();
 
     const transitions = deriveSnapshotTransitions(snap1, snap2);
     expect(transitions.some((t) => t.message.includes('Algorithm switched'))).toBe(true);
