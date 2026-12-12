@@ -9,7 +9,9 @@ Campus food delivery operates in high-density micro-zones with tight hostel gate
 - Standardize strict Pydantic validation, explicit HTTP error semantics (`404`, `409`, `422`), `Asia/Kolkata` timezone-aware timestamps, and finite-state transitions across orders and riders.
 - Deliver a deterministic, tested 1-second simulation engine with fixture-backed demo routes, lifecycle controls (`start`, `pause`, `reset`), and chaos hooks (`traffic`, `kitchen-delay`, `spawn-pool-order`).
 
-## Upcoming Phases
-- **Phase 2:** OpenStreetMap Nominatim geocoding, OSRM street polyline routing, SQLite caching, and Gemini Search Grounding for KPT & dish perishability.
-- **Phase 3:** Genuine Freshness-Constrained A* and Greedy Best-First Search routing/pooling optimization, plus Rolling 48-Hour Live-Pulse Review scoring.
-- **Phase 4:** Live TomTom/weather telemetry (optional), full frontend integration, and end-to-end demo rehearsal.
+## Phase Delivery Summary (Phases 1–10)
+- **Phases 1–2:** Standardized REST/WebSocket contract (`API_CONTRACT.md`, `simulation.schema.json`), OpenStreetMap Nominatim geocoding, OSRM routing/matrices, and `aiosqlite` WAL caching.
+- **Phases 3–4:** Genuine `heapq` Dijkstra, admissible A*, Greedy Best-First Search (`>= 4` surge switch + A* fallback), geographic clustering, multi-stop pooling, and simulated cost savings.
+- **Phases 5–6:** Opt-in `google-genai` food intelligence (`food_profile.py` fallback) and Rolling 48-Hour Exponential Decay Live-Pulse reviews (`sentiment.py`, HMAC `review_integrity.py`).
+- **Phases 7–8:** Reverse-scheduled Timely Ordering (`SCHEDULED_HOLD`), 15-min kitchen/delivery slot capacities, piecewise Dynamic ETA, Open-Meteo weather, opt-in TomTom traffic, and cooldown-guarded rerouting.
+- **Phases 9–10:** Live full-stack compatibility verification against `origin/feat/frontend` (`99a6acc`), security hardening, `10–100` user load testing, Dockerization, and offline demo readiness.

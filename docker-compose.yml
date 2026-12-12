@@ -1,0 +1,30 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: zestflow-backend
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    env_file:
+      - ./backend/.env
+    environment:
+      - PORT=8000
+      - DATABASE_PATH=/app/data/zestflow_cache.db
+    volumes:
+      - zestflow_data:/app/data
+    restart: unless-stopped
+
+  # Frontend service can be enabled once feat/frontend is merged into the same working tree:
+  # frontend:
+  #   build: ./frontend
+  #   ports:
+  #     - "5173:5173"
+  #   environment:
+  #     - VITE_API_BASE_URL=http://localhost:8000
+  #     - VITE_WS_URL=ws://localhost:8000/ws/simulation
+  #   depends_on:
+  #     - backend
+
+volumes:
+  zestflow_data:

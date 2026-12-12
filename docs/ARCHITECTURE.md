@@ -1,4 +1,4 @@
-# ZestFlow — Architecture Overview (Phase 9)
+# ZestFlow — Architecture Overview (Phase 10)
 
 ## End-to-End Full-Stack Simulation, Grounding, Pooling, Scheduling & Environmental Flow
 
@@ -42,6 +42,8 @@ Client / React Frontend (:5173, origin/feat/frontend)
 ```
 
 ## Documentation Index
+- [Final Project Report](FINAL_PROJECT_REPORT.md), [Feature Matrix](FEATURE_VERIFICATION_MATRIX.md), [Security Audit](SECURITY_AUDIT.md), [Performance Report](PERFORMANCE_REPORT.md), [Final Benchmarks](FINAL_BENCHMARKS.md)
+- [Deployment Guide](DEPLOYMENT_GUIDE.md), [Hackathon Demo Guide](HACKATHON_DEMO_GUIDE.md), [Judges Q&A](JUDGES_Q_AND_A.md), [Known Limitations](KNOWN_LIMITATIONS.md), [Final Handover](FINAL_HANDOVER.md)
 - [Frontend Integration](FRONTEND_INTEGRATION.md), [Backend Handover](BACKEND_HANDOVER.md), [Integration Status](INTEGRATION_STATUS.md), [End-to-End Testing](END_TO_END_TESTING.md), [Demo Scenarios](DEMO_SCENARIOS.md)
 - [API Contract](API_CONTRACT.md), [Timely Ordering API](TIMELY_ORDERING_API.md) & [Environment API](ENVIRONMENT_API.md)
 - [Traffic Integration](TRAFFIC_INTEGRATION.md), [Weather Integration](WEATHER_INTEGRATION.md), [Dynamic Rerouting](DYNAMIC_REROUTING.md) & [Environment Benchmarks](ENVIRONMENT_BENCHMARKS.md)

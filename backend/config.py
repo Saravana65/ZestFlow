@@ -123,6 +123,9 @@ class Settings:
     rerouting_min_improvement_percent: float = 10.0
     rerouting_cooldown_seconds: float = 60.0
     environment_fallback_enabled: bool = True
+    chaos_enabled: bool = True
+    admin_api_key: str = ""
+    max_request_body_bytes: int = 262_144
     timezone: tzinfo = IST_TZ
 
     @property
@@ -260,6 +263,11 @@ def load_settings() -> Settings:
         ),
         environment_fallback_enabled=_parse_bool(
             os.getenv("ENVIRONMENT_FALLBACK_ENABLED"), True
+        ),
+        chaos_enabled=_parse_bool(os.getenv("CHAOS_ENABLED"), True),
+        admin_api_key=os.getenv("ADMIN_API_KEY", "").strip(),
+        max_request_body_bytes=max(
+            4096, int(os.getenv("MAX_REQUEST_BODY_BYTES", "262144"))
         ),
     )
 

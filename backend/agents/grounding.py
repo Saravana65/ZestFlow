@@ -201,9 +201,31 @@ class AutonomousGroundingAgent:
         and return standardized [lat, lon] geometry and segment metrics.
         """
         if self.offline_demo_mode:
-            return self._build_offline_demo_grounding(
+            offline_res = self._build_offline_demo_grounding(
                 restaurant, food_item, location, restaurant_coords, drop_coords, route_coords
             )
+            branch_id = build_restaurant_branch_id(
+                restaurant_name=restaurant,
+                branch_hint=location,
+                coords=offline_res.restaurant_coords,
+            )
+            updates: dict[str, object] = {"restaurant_branch_id": branch_id}
+            if self.review_engine is not None and self.review_engine.config.enabled:
+                try:
+                    eval_dt = sim_eval_time or datetime.now(IST_TZ)
+                    agg, _ = await self.review_engine.get_pulse(
+                        restaurant_name=restaurant,
+                        restaurant_branch_id=branch_id,
+                        sim_eval_time=eval_dt,
+                        food_item=food_item,
+                        include_demo=self.review_engine.config.demo_mode,
+                    )
+                    updates["live_pulse_score"] = agg.live_pulse_score
+                    updates["review_tags"] = list(agg.review_tags)
+                    updates["live_pulse_aggregation"] = agg
+                except Exception:
+                    pass
+            return offline_res.model_copy(update=updates)
 
         now_iso = datetime.now(IST_TZ).isoformat()
         if route_coords is not None:

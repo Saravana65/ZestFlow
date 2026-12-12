@@ -80,6 +80,12 @@ class ScheduledOrderRepository:
                 )
                 """
             )
+            await self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sched_orders_status ON scheduled_orders(schedule_status, restaurant_id)"
+            )
+            await self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sched_revisions_order ON schedule_revisions(order_id, revision)"
+            )
             await self._conn.commit()
 
     async def close(self) -> None:

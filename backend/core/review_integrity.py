@@ -14,6 +14,7 @@ from config import IST_TZ
 
 _URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 _REPEATED_CHAR_RE = re.compile(r"(.)\1{9,}")
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 
 class ReviewValidationError(ValueError):
@@ -75,7 +76,8 @@ class ReviewIntegrityGuard:
         return created_at.astimezone(IST_TZ)
 
     def validate_and_check_spam(self, review_text: str) -> str:
-        cleaned = " ".join((review_text or "").strip().split())
+        stripped_html = _HTML_TAG_RE.sub("", review_text or "")
+        cleaned = " ".join(stripped_html.strip().split())
         if len(cleaned) < 3:
             raise ReviewValidationError("Review text is too short (minimum 3 non-space characters)")
         if len(cleaned) > self.max_text_length:

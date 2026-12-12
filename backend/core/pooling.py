@@ -132,15 +132,22 @@ class PoolingEngine:
             drop_coords=new_order.drop_coords,
         )
 
+        # Bound pooling search space to top-K nearest geographically compatible riders
+        ranked_riders = sorted(
+            (r for r in candidate_riders if not r.is_idle and any(not o.already_delivered for o in r.existing_orders)),
+            key=lambda r: haversine_km(
+                r.lat,
+                r.lon,
+                new_order.restaurant_coords[0],
+                new_order.restaurant_coords[1],
+            ),
+        )[:5]
+
         best_decision: Optional[PoolingDecision] = None
         rejected_count = 0
 
-        for rider in candidate_riders:
-            if rider.is_idle:
-                continue
+        for rider in ranked_riders:
             active_batch = [o for o in rider.existing_orders if not o.already_delivered]
-            if not active_batch:
-                continue
             in_bag = sum(1 for o in active_batch if o.already_picked_up)
             # Ensure rider won't exceed carrying capacity even if all pending orders are picked up
             if len(active_batch) >= rider.carrying_capacity or in_bag >= rider.carrying_capacity:

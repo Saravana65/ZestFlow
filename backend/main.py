@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from agents.food_intelligence import FoodIntelligenceAgent
 from agents.gemini_client import GeminiClientWrapper
@@ -211,7 +213,7 @@ review_engine = LivePulseReviewEngine(
         half_life_hours=settings.live_pulse_half_life_hours,
         min_confidence_sample_size=settings.review_min_confidence_sample_size,
         max_tags=settings.review_max_tags,
-        demo_mode=settings.review_demo_mode,
+        demo_mode=(settings.review_demo_mode or settings.offline_demo_mode),
         external_grounding_enabled=settings.review_external_grounding_enabled,
         cache_ttl_seconds=settings.review_cache_ttl_seconds,
     ),
@@ -421,6 +423,47 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def _limit_request_body_size(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > settings.max_request_body_bytes:
+                return JSONResponse(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    content={"detail": "Request payload exceeds maximum allowed size"},
+                )
+        except ValueError:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"detail": "Invalid Content-Length header"},
+            )
+    if request.method in ("POST", "PUT", "PATCH"):
+        body = await request.body()
+        if len(body) > settings.max_request_body_bytes:
+            return JSONResponse(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                content={"detail": "Request payload exceeds maximum allowed size"},
+            )
+    return await call_next(request)
+
+
+def _enforce_chaos_guard(x_admin_key: Optional[str]) -> None:
+    if not settings.chaos_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chaos simulation endpoints are disabled in this deployment.",
+        )
+    if settings.admin_api_key:
+        if not x_admin_key or not hmac.compare_digest(
+            x_admin_key.strip(), settings.admin_api_key
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Valid X-Admin-Key header required for chaos endpoints.",
+            )
+
+
 async def _ground_and_create_order(
     payload: CreateOrderRequest | SpawnPoolOrderRequest,
 ) -> dict[str, Any]:
@@ -533,6 +576,15 @@ async def _ground_and_create_order(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
 
+    logger.info(
+        "order_created order_id=%s restaurant=%s state=%s rider_id=%s is_pooled=%s offline_demo=%s",
+        order.get("order_id"),
+        payload.restaurant,
+        order.get("state"),
+        order.get("rider_id"),
+        order.get("is_pooled"),
+        settings.offline_demo_mode,
+    )
     await manager.broadcast(engine.get_snapshot())
     return order
 
@@ -601,7 +653,11 @@ async def create_order(
 
 
 @app.post("/chaos/traffic", response_model=ChaosSuccessResponse)
-async def chaos_traffic(payload: TrafficChaosRequest) -> dict[str, Any]:
+async def chaos_traffic(
+    payload: TrafficChaosRequest,
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _enforce_chaos_guard(x_admin_key)
     try:
         result = await engine.inject_traffic_jam(
             rider_id=payload.rider_id,
@@ -618,12 +674,23 @@ async def chaos_traffic(payload: TrafficChaosRequest) -> dict[str, Any]:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
 
+    logger.info(
+        "chaos_traffic rider_id=%s route_version=%s segment_index=%s mult=%.2f",
+        payload.rider_id,
+        payload.route_version,
+        payload.segment_index,
+        payload.traffic_multiplier,
+    )
     await manager.broadcast(engine.get_snapshot())
     return result
 
 
 @app.post("/chaos/kitchen-delay", response_model=ChaosSuccessResponse)
-async def chaos_kitchen_delay(payload: KitchenDelayRequest) -> dict[str, Any]:
+async def chaos_kitchen_delay(
+    payload: KitchenDelayRequest,
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _enforce_chaos_guard(x_admin_key)
     try:
         result = await engine.inject_kitchen_delay(
             order_id=payload.order_id,
@@ -634,6 +701,11 @@ async def chaos_kitchen_delay(payload: KitchenDelayRequest) -> dict[str, Any]:
     except ConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
+    logger.info(
+        "chaos_kitchen_delay order_id=%s delay_minutes=%.2f",
+        payload.order_id,
+        payload.delay_minutes,
+    )
     await manager.broadcast(engine.get_snapshot())
     return result
 
@@ -642,7 +714,9 @@ async def chaos_kitchen_delay(payload: KitchenDelayRequest) -> dict[str, Any]:
 async def chaos_spawn_pool_order(
     payload: SpawnPoolOrderRequest,
     x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
 ) -> dict[str, Any]:
+    _enforce_chaos_guard(x_admin_key)
     cached = _check_idempotency(x_idempotency_key)
     if cached is not None:
         return cached
