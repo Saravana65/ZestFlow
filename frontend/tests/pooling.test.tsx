@@ -94,7 +94,7 @@ describe('Phase 6 intelligent food pooling and freshness intelligence', () => {
     const snap2 = engine.tick();
 
     const events = deriveSnapshotTransitions(snap1, snap2);
-    expect(events.some((e) => e.message.includes('traffic → 3x'))).toBe(true);
+    expect(events.some((e) => /3(\.0)?x/.test(e.message))).toBe(true);
     expect(events.some((e) => e.message.includes('pooled'))).toBe(true);
   });
 

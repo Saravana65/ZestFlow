@@ -50,11 +50,16 @@ function defaultScheduleTimeHHmm(simTimeIso: string | undefined): string {
   return ist.toISOString().slice(11, 16);
 }
 
-export function RestaurantDetailPage({ restaurantId, onNavigate }: RestaurantDetailPageProps) {
+export function RestaurantDetailPage({
+  restaurantId,
+  snapshot,
+  onNavigate,
+}: RestaurantDetailPageProps) {
   const locations = useLocationStore((state) => state.locations);
   const selectedLocationId = useLocationStore((state) => state.selectedLocationId);
   const setSelectedLocationId = useLocationStore((state) => state.setSelectedLocationId);
-  const simTimeIso = useSimulationStore((state) => state.snapshot?.sim_time);
+  const storeSimTimeIso = useSimulationStore((state) => state.snapshot?.sim_time);
+  const simTimeIso = snapshot?.sim_time ?? storeSimTimeIso;
 
   const detailQuery = useAsyncData(`restaurant:${restaurantId}`, (signal) =>
     fetchRestaurantDetail(restaurantId, {}, { signal }),
@@ -678,6 +683,22 @@ export function RestaurantDetailPage({ restaurantId, onNavigate }: RestaurantDet
                         {opt.label}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const baseMs = simTimeIso ? Date.parse(simTimeIso) : Date.now();
+                        const targetIst = new Date(baseMs + 2 * 3600 * 1000 + 5.5 * 3600 * 1000);
+                        const hh = String(targetIst.getUTCHours()).padStart(2, '0');
+                        const mm = String(targetIst.getUTCMinutes()).padStart(2, '0');
+                        const baseIst = new Date(baseMs + 5.5 * 3600 * 1000);
+                        const rolledOver = targetIst.getUTCDate() !== baseIst.getUTCDate();
+                        setDayMode(rolledOver ? 'tomorrow' : 'today');
+                        setTimeHHmm(`${hh}:${mm}`);
+                      }}
+                      className="rounded-md border border-[#E5E5E5] bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700 hover:border-[#FC8019] hover:text-[#FC8019]"
+                    >
+                      In 2 hours
+                    </button>
                   </div>
 
                   {dayMode === 'custom' && (
