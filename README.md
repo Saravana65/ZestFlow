@@ -4,28 +4,31 @@
 
 ---
 
-## Implementation Status (Phase 4)
+## Implementation Status (Phase 5)
 
 ### Implemented & Verified
-- **Real-World Map Grounding & Caching (`backend/agents/`, `backend/database/cache.py`):** OpenStreetMap Nominatim geocoding (`1 req/s` policy), OSRM Route & Table API, `[lon, lat]` ↔ `[lat, lon]` conversion, and `aiosqlite` persistent TTL caching.
+- **Real-World Map Grounding & Caching (`backend/agents/`, `backend/database/cache.py`):** OpenStreetMap Nominatim geocoding (`1 req/s` policy), OSRM Route & Table API, `[lon, lat]` ↔ `[lat, lon]` conversion, and `aiosqlite` persistent TTL caching across geocoding, routes, matrices, and food intelligence.
+- **Gemini AI & Autonomous Food Intelligence (`backend/agents/gemini_client.py`, `food_intelligence.py`, `web_grounding.py`, `review_grounding.py`, `backend/core/ai_budget.py`, `food_profile.py`, `prep_time.py`):**
+  - Official `google-genai` async SDK wrapper (`GEMINI_ENABLED=false` by default; `GEMINI_SEARCH_GROUNDING_ENABLED=false` by default; `AI_ALLOW_PAID_USAGE=false`).
+  - API budget guard (RPM, RPD, concurrency semaphore, circuit breaker, token tracking) with automatic deterministic rule-based category fallback across 10 configured dish profiles.
+  - Optional two-stage Search Grounding with prompt-injection sanitization and source URL attribution.
+  - Persistent schema-versioned `food_intelligence_cache` in SQLite and deterministic KPT adjustments (queue depth, quantity, peak hours, chaos delays) frozen per accepted order.
 - **Graph Search Engine (`backend/core/graph.py`, `graph_builder.py`, `graph_search.py`, `dispatcher.py`):** Manual `heapq` Dijkstra, admissible A*, and Greedy Best-First Search with automatic mode switching (`< 4` active orders → `A_STAR`; `>= 4` → `GREEDY_BEST_FIRST` with `A_STAR` fallback).
-- **Intelligent Multi-Order Pooling & Optimization (`backend/core/`):**
-  - **Campus & Hostel Gate Clustering (`clustering.py`):** Haversine grouping across campus zones, hostel gates, and nearby restaurants.
-  - **Multi-Stop Route Optimizer (`route_optimizer.py`):** State-space A\* / GBFS search (`(coord_idx, picked_mask, delivered_mask)`) enforcing pickup-before-delivery precedence, rider capacity, and hard freshness deadlines, cross-checked against an exhaustive small-pool baseline.
-  - **Pooling Engine & Rider Assignment (`pooling.py`, `rider_assignment.py`, `pool_manager.py`):** Evaluates dedicated vs pooled candidates, mid-route insertions, scheduled lunch-hour cohorts, and internal pool lifecycles (`FORMING` → `ASSIGNED` → `IN_TRANSIT` → `COMPLETED`).
-  - **Weighted Cost Model & Simulated Savings (`cost_model.py`):** Compares duration, distance, dispatch cost, waiting, detour, and lateness; rejects deadhead pseudo-pools and reports illustrative simulated INR savings.
-  - **Multi-Pickup / Multi-Drop Simulation (`backend/sim/state_machine.py`):** Tracks individual `food_ready_dt`, `picked_up_dt`, freshness timers, per-order ETAs, individual gate drop completions, and traffic/kitchen-delay reoptimization.
+- **Intelligent Multi-Order Pooling & Optimization (`backend/core/`):** Haversine gate/restaurant clustering, state-space multi-stop optimizer (`route_optimizer.py`), pooling evaluation (`pooling.py`, `rider_assignment.py`, `pool_manager.py`), weighted cost model (`cost_model.py`), and multi-pickup/multi-drop `SimulationEngine`.
 
 ### Real-World Data vs Simulated Estimates
 - **Real-World Map Data:** Restaurant/address geocoding (Nominatim) and driving polylines/matrices (OSRM, `© OpenStreetMap contributors`).
-- **Simulated Estimates:** Rider movement speed (`SIM_TIME_SCALE`), traffic multipliers, kitchen delays, dish KPT/freshness defaults (`classify_simulation_dish_defaults`), and delivery fee savings (`is_simulated_estimate=True`).
-- **Unimplemented (Planned for Phase 5):** Gemini Search Grounding, Rolling 48-Hour Live-Pulse reviews (`live_pulse_score: null`, `review_tags: []`), TomTom live traffic, weather API, and frontend integration.
+- **AI / Rule-Based Estimates (`is_estimate=true`):** Dish KPT ranges, temperature/packaging sensitivity, freshness thresholds, traffic multipliers, kitchen delays, and simulated delivery fee savings are simulation estimates — never real restaurant kitchen telemetry or scientific food safety limits.
+- **Unimplemented (Planned for Phase 6+):** Rolling 48-Hour Live-Pulse decay review scoring (`live_pulse_score: null`, `review_tags: []`), advanced restaurant capacity slots, TomTom live traffic, weather API, and frontend integration.
 
 ---
 
 ## Documentation
 - [API Contract](docs/API_CONTRACT.md) & [WebSocket JSON Schema](contracts/simulation.schema.json)
 - [Architecture Overview](docs/ARCHITECTURE.md)
+- [AI Integration](docs/AI_INTEGRATION.md)
+- [Food Intelligence & Prep Time](docs/FOOD_INTELLIGENCE.md)
+- [AI Configuration & Budget](docs/AI_CONFIGURATION.md)
 - [Pooling Engine](docs/POOLING_ENGINE.md)
 - [Routing Optimization](docs/ROUTING_OPTIMIZATION.md)
 - [Benchmark Results](docs/BENCHMARK_RESULTS.md)
@@ -41,7 +44,7 @@ cd backend
 uvicorn main:app --reload --port 8000
 ```
 
-Run the complete Phase 1–4 automated test suite (`57` tests):
+Run the complete Phase 1–5 automated test suite (`75` mocked tests):
 ```bash
 cd backend
 python -m pytest -v

@@ -20,12 +20,14 @@ from core.heuristics import (
 )
 from core.pool_manager import PoolManager, PoolStatus
 from core.pooling import PoolingEngine, RiderCandidateState
+from core.prep_time import PrepTimeEstimator
 from core.rider_assignment import RiderAssignmentEngine
 from core.route_optimizer import (
     MultiStopRouteOptimizer,
     StopOrderSpec,
     reconstruct_multi_stop_geometry,
 )
+from models.intelligence import FoodIntelligenceResult, PrepTimeEstimate
 from models.responses import AlgorithmMode, OrderState, RiderState
 from sim.fixtures import build_interpolated_route, resolve_demo_fixture_route
 
@@ -108,6 +110,9 @@ class OrderRecord:
     delivered_dt: Optional[datetime] = None
     pool_id: Optional[str] = None
     freshness_violated: bool = False
+    food_intelligence: Optional[FoodIntelligenceResult] = None
+    prep_time_estimate: Optional[PrepTimeEstimate] = None
+    delay_minutes_applied: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -217,6 +222,7 @@ class SimulationEngine:
         )
         self.road_graph = road_graph
         self.pool_manager = PoolManager()
+        self.prep_time_estimator = PrepTimeEstimator()
         self.route_optimizer = MultiStopRouteOptimizer(
             routing_provider=routing_provider,
             gbfs_order_threshold=gbfs_order_threshold,
@@ -389,6 +395,11 @@ class SimulationEngine:
             already_picked_up=order.picked_up,
             actual_pickup_time=order.picked_up_dt,
             already_delivered=(order.state == OrderState.DELIVERED),
+            pooling_suitability=(
+                order.food_intelligence.pooling_suitability
+                if order.food_intelligence is not None
+                else "HIGH"
+            ),
         )
 
     def _build_rider_candidate_states(self) -> list[RiderCandidateState]:
@@ -815,6 +826,8 @@ class SimulationEngine:
         kpt_mins: Optional[float] = None,
         freshness_limit_mins: Optional[float] = None,
         buffer_mins: float = DEFAULT_BUFFER_MINS,
+        food_intelligence: Optional[FoodIntelligenceResult] = None,
+        prep_time_estimate: Optional[PrepTimeEstimate] = None,
     ) -> dict[str, Any]:
         async with self.lock:
             resolved_route, resolved_kpt, resolved_freshness = (
@@ -876,6 +889,16 @@ class SimulationEngine:
                 freshness_remaining_mins=resolved_freshness,
                 food_ready_dt=(self.sim_clock if resolved_kpt <= 0.0 else None),
                 executed_algorithm=self._update_active_algorithm().value,
+                food_intelligence=(
+                    food_intelligence.model_copy(deep=True)
+                    if food_intelligence is not None
+                    else None
+                ),
+                prep_time_estimate=(
+                    prep_time_estimate.model_copy(deep=True)
+                    if prep_time_estimate is not None
+                    else None
+                ),
             )
             self.orders[order_id] = order
 
@@ -1284,8 +1307,11 @@ class SimulationEngine:
                     f"kitchen delays only apply to KOT_FIRED_PREPARING or RIDER_WAITING_AT_RESTAURANT"
                 )
 
+            order.delay_minutes_applied += delay_minutes
             order.kpt_total_mins += delay_minutes
-            order.kpt_remaining_mins += delay_minutes
+            order.kpt_remaining_mins = self.prep_time_estimator.recalculate_after_delay(
+                order.kpt_remaining_mins, delay_minutes
+            )
             order.food_ready_dt = None
 
             reassigned_note = ""

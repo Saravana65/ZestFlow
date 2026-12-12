@@ -165,6 +165,21 @@ class PoolingEngine:
                 continue
 
             combined_orders = list(active_batch) + [new_order]
+            # Respect explicit AI/food-profile pooling suitability constraints for cold/sensitive items
+            if (
+                new_order.pooling_suitability == "LOW"
+                and new_order.freshness_limit_mins <= 12.0
+                and len(active_batch) > 0
+            ):
+                # Extra cold-chain guard: evaluate strictly; reject if pickup requires detour from another restaurant
+                different_restaurant = any(
+                    o.restaurant.strip().lower() != new_order.restaurant.strip().lower()
+                    for o in active_batch
+                )
+                if different_restaurant:
+                    rejected_count += 1
+                    continue
+
             pool_plan = await self.route_optimizer.optimize(
                 orders=combined_orders,
                 rider_start_coords=[rider.lat, rider.lon],

@@ -65,6 +65,19 @@ class Settings:
     campus_delivery_radius_km: float
     gbfs_order_threshold: int = 4
     upper_bound_speed_kmh: float = 60.0
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_enabled: bool = False
+    gemini_search_grounding_enabled: bool = False
+    ai_allow_paid_usage: bool = False
+    gemini_timeout_seconds: float = 20.0
+    gemini_max_retries: int = 2
+    gemini_max_output_tokens: int = 1024
+    ai_max_requests_per_minute: int = 5
+    ai_max_requests_per_day: int = 50
+    ai_max_concurrent_requests: int = 2
+    food_intelligence_cache_ttl_seconds: int = 86400
+    ai_fallback_enabled: bool = True
     timezone: tzinfo = IST_TZ
 
     @property
@@ -103,6 +116,23 @@ def load_settings() -> Settings:
         campus_delivery_radius_km=float(os.getenv("CAMPUS_DELIVERY_RADIUS_KM", "25.0")),
         gbfs_order_threshold=int(os.getenv("GBFS_ORDER_THRESHOLD", "4")),
         upper_bound_speed_kmh=float(os.getenv("UPPER_BOUND_SPEED_KMH", "60.0")),
+        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
+        gemini_model=(os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip(),
+        gemini_enabled=_parse_bool(os.getenv("GEMINI_ENABLED"), False),
+        gemini_search_grounding_enabled=_parse_bool(
+            os.getenv("GEMINI_SEARCH_GROUNDING_ENABLED"), False
+        ),
+        ai_allow_paid_usage=_parse_bool(os.getenv("AI_ALLOW_PAID_USAGE"), False),
+        gemini_timeout_seconds=max(1.0, float(os.getenv("GEMINI_TIMEOUT_SECONDS", "20"))),
+        gemini_max_retries=max(0, int(os.getenv("GEMINI_MAX_RETRIES", "2"))),
+        gemini_max_output_tokens=max(64, int(os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "1024"))),
+        ai_max_requests_per_minute=max(1, int(os.getenv("AI_MAX_REQUESTS_PER_MINUTE", "5"))),
+        ai_max_requests_per_day=max(1, int(os.getenv("AI_MAX_REQUESTS_PER_DAY", "50"))),
+        ai_max_concurrent_requests=max(1, int(os.getenv("AI_MAX_CONCURRENT_REQUESTS", "2"))),
+        food_intelligence_cache_ttl_seconds=max(
+            60, int(os.getenv("FOOD_INTELLIGENCE_CACHE_TTL_SECONDS", "86400"))
+        ),
+        ai_fallback_enabled=_parse_bool(os.getenv("AI_FALLBACK_ENABLED"), True),
     )
 
 

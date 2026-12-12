@@ -32,6 +32,7 @@ class StopOrderSpec:
     already_picked_up: bool = False
     actual_pickup_time: Optional[datetime] = None
     already_delivered: bool = False
+    pooling_suitability: str = "HIGH"
 
 
 @dataclass

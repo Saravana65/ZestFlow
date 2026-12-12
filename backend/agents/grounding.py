@@ -6,11 +6,15 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from agents.food_intelligence import FoodIntelligenceAgent
 from agents.geocoding import GeocodingResult, NominatimGeocoder
 from agents.routing_provider import OSRMRouteResult, OSRMRoutingProvider
 from config import IST_TZ
+from core.food_profile import build_rule_based_food_intelligence
 from core.geography import haversine_km, validate_lat_lon
 from core.heuristics import classify_simulation_dish_defaults
+from core.prep_time import KitchenContext, PrepTimeEstimator
+from models.intelligence import FoodIntelligenceResult, PrepTimeEstimate
 from sim.fixtures import build_interpolated_route, resolve_demo_fixture_route
 
 
@@ -28,9 +32,10 @@ class GroundedOrderResult(BaseModel):
     duration_seconds: float = Field(..., ge=0.0)
     segment_distances_m: list[float]
     segment_durations_s: list[float]
-    # Explicit simulation estimates (Gemini telemetry integration is deferred to Phase 3)
     estimated_kpt_mins: float = Field(..., ge=0.0)
     estimated_freshness_limit_mins: float = Field(..., gt=0.0)
+    food_intelligence: Optional[FoodIntelligenceResult] = None
+    prep_time_estimate: Optional[PrepTimeEstimate] = None
     is_estimate: bool = True
     is_offline_demo: bool = False
 
@@ -54,10 +59,14 @@ class AutonomousGroundingAgent:
         geocoder: NominatimGeocoder,
         routing_provider: OSRMRoutingProvider,
         offline_demo_mode: bool = False,
+        food_intelligence_agent: Optional[FoodIntelligenceAgent] = None,
+        prep_time_estimator: Optional[PrepTimeEstimator] = None,
     ) -> None:
         self.geocoder = geocoder
         self.routing_provider = routing_provider
         self.offline_demo_mode = offline_demo_mode
+        self.food_intelligence_agent = food_intelligence_agent
+        self.prep_time_estimator = prep_time_estimator or PrepTimeEstimator()
 
     def _build_offline_demo_grounding(
         self,
@@ -134,6 +143,16 @@ class AutonomousGroundingAgent:
             snapped_dropoff=route_coords[-1],
             cache_status="BYPASS",
         )
+        demo_intel = build_rule_based_food_intelligence(
+            restaurant=restaurant,
+            food_item=food_item,
+            campus_location=location,
+            resolved_branch=f"{restaurant} (Offline Demo Fixture)",
+            restaurant_location=f"{restaurant} (Offline Demo Fixture)",
+            fallback_reason="offline_demo_mode",
+        ).model_copy(update={"data_source": "DEMO_FIXTURE", "estimated_kpt_mins": est_kpt, "freshness_limit_mins": est_fresh})
+        prep_est = self.prep_time_estimator.estimate(demo_intel)
+
         return GroundedOrderResult(
             restaurant=restaurant,
             food_item=food_item,
@@ -150,6 +169,8 @@ class AutonomousGroundingAgent:
             segment_durations_s=seg_durs_s,
             estimated_kpt_mins=est_kpt,
             estimated_freshness_limit_mins=est_fresh,
+            food_intelligence=demo_intel,
+            prep_time_estimate=prep_est,
             is_estimate=True,
             is_offline_demo=True,
         )
@@ -162,6 +183,9 @@ class AutonomousGroundingAgent:
         restaurant_coords: Optional[list[float]] = None,
         drop_coords: Optional[list[float]] = None,
         route_coords: Optional[list[list[float]]] = None,
+        target_time: Optional[str] = None,
+        active_kitchen_orders: int = 0,
+        sim_hour_ist: Optional[int] = None,
     ) -> GroundedOrderResult:
         """
         Resolve restaurant & campus drop locations, fetch OSRM driving route,
@@ -255,11 +279,42 @@ class AutonomousGroundingAgent:
                     self.geocoder.geocode(location, is_campus_destination=True),
                 )
 
-            route_res = await self.routing_provider.get_route(
-                [[rest_geo.lat, rest_geo.lon], [drop_geo.lat, drop_geo.lon]]
+        async def _resolve_food_intel() -> FoodIntelligenceResult:
+            if self.food_intelligence_agent is not None:
+                return await self.food_intelligence_agent.resolve_food_intelligence(
+                    restaurant=restaurant,
+                    food_item=food_item,
+                    campus_location=location,
+                    resolved_branch=rest_geo.display_address or restaurant,
+                    restaurant_location=rest_geo.display_address or restaurant,
+                    target_time=target_time,
+                )
+            return build_rule_based_food_intelligence(
+                restaurant=restaurant,
+                food_item=food_item,
+                campus_location=location,
+                resolved_branch=rest_geo.display_address or restaurant,
+                restaurant_location=rest_geo.display_address or restaurant,
+                fallback_reason="food_intelligence_agent_not_configured",
             )
 
-        est_kpt, est_fresh = estimate_simulation_prep_and_freshness(food_item)
+        if route_coords is None:
+            route_res, food_intel = await asyncio.gather(
+                self.routing_provider.get_route(
+                    [[rest_geo.lat, rest_geo.lon], [drop_geo.lat, drop_geo.lon]]
+                ),
+                _resolve_food_intel(),
+            )
+        else:
+            food_intel = await _resolve_food_intel()
+
+        prep_est = self.prep_time_estimator.estimate(
+            food_intel,
+            context=KitchenContext(
+                active_kitchen_orders=active_kitchen_orders,
+                sim_hour_ist=sim_hour_ist,
+            ),
+        )
         return GroundedOrderResult(
             restaurant=restaurant,
             food_item=food_item,
@@ -274,8 +329,10 @@ class AutonomousGroundingAgent:
             duration_seconds=route_res.duration_seconds,
             segment_distances_m=route_res.segment_distances_m,
             segment_durations_s=route_res.segment_durations_s,
-            estimated_kpt_mins=est_kpt,
-            estimated_freshness_limit_mins=est_fresh,
+            estimated_kpt_mins=prep_est.adjusted_kpt_mins,
+            estimated_freshness_limit_mins=food_intel.freshness_limit_mins,
+            food_intelligence=food_intel,
+            prep_time_estimate=prep_est,
             is_estimate=True,
             is_offline_demo=False,
         )

@@ -5,6 +5,7 @@ python-dotenv
 tzdata
 httpx
 aiosqlite
+google-genai
 pytest
 pytest-asyncio
 jsonschema

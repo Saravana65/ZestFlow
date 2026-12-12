@@ -12,6 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import main as main_module  # noqa: E402
+from core.ai_budget import AIBudgetConfig  # noqa: E402
 from core.geography import haversine_km  # noqa: E402
 from database.cache import SQLiteCacheManager  # noqa: E402
 
@@ -132,6 +133,8 @@ def client(tmp_path):
     orig_cache = main_module.cache_manager
     orig_geo_cache = main_module.geocoder.cache
     orig_route_cache = main_module.routing_provider.cache
+    orig_food_cache = main_module.food_intelligence_agent.cache
+    orig_budget_cfg = main_module.ai_budget_guard.config
     orig_geo_client = main_module.geocoder._client
     orig_geo_ext = main_module.geocoder._external_client
     orig_route_client = main_module.routing_provider._client
@@ -140,6 +143,13 @@ def client(tmp_path):
     main_module.cache_manager = test_cache
     main_module.geocoder.cache = test_cache
     main_module.routing_provider.cache = test_cache
+    main_module.food_intelligence_agent.cache = test_cache
+    main_module.ai_budget_guard.config = AIBudgetConfig(
+        gemini_enabled=False,
+        search_grounding_enabled=False,
+        allow_paid_usage=False,
+        model_id=orig_budget_cfg.model_id,
+    )
     main_module.geocoder._client = mock_http
     main_module.geocoder._external_client = True
     main_module.routing_provider._client = mock_http
@@ -157,6 +167,8 @@ def client(tmp_path):
         main_module.cache_manager = orig_cache
         main_module.geocoder.cache = orig_geo_cache
         main_module.routing_provider.cache = orig_route_cache
+        main_module.food_intelligence_agent.cache = orig_food_cache
+        main_module.ai_budget_guard.config = orig_budget_cfg
         main_module.geocoder._client = orig_geo_client
         main_module.geocoder._external_client = orig_geo_ext
         main_module.routing_provider._client = orig_route_client

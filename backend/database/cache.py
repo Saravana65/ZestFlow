@@ -35,12 +35,14 @@ class SQLiteCacheManager:
         geocoding_ttl_seconds: int = 2_592_000,
         route_ttl_seconds: int = 86_400,
         matrix_ttl_seconds: int = 86_400,
+        food_intelligence_ttl_seconds: int = 86_400,
     ) -> None:
         self.db_path = Path(db_path)
         self.ttls: dict[str, int] = {
             "geocoding": geocoding_ttl_seconds,
             "route": route_ttl_seconds,
             "matrix": matrix_ttl_seconds,
+            "food_intelligence": food_intelligence_ttl_seconds,
         }
         self._conn: Optional[aiosqlite.Connection] = None
         self._db_lock = asyncio.Lock()
@@ -73,6 +75,29 @@ class SQLiteCacheManager:
                 await self._conn.execute(
                     f"CREATE INDEX IF NOT EXISTS idx_{table}_expires ON {table}(expires_at)"
                 )
+
+            await self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS food_intelligence_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    restaurant_branch TEXT NOT NULL,
+                    normalized_dish TEXT NOT NULL,
+                    location TEXT NOT NULL,
+                    model_id TEXT NOT NULL,
+                    prompt_version TEXT NOT NULL,
+                    schema_version TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    data_source TEXT NOT NULL,
+                    is_estimate INTEGER NOT NULL,
+                    confidence TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+                """
+            )
+            await self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_food_intel_expires ON food_intelligence_cache(expires_at)"
+            )
 
             await self._conn.execute(
                 """
@@ -205,6 +230,117 @@ class SQLiteCacheManager:
     ) -> None:
         await self._set("matrix", cache_key, normalized_query, payload, provider_name, ttl_seconds)
 
+    @staticmethod
+    def build_food_intelligence_key(
+        restaurant_branch: str,
+        dish_name: str,
+        location: str,
+        model_id: str,
+        prompt_version: str,
+        schema_version: str,
+    ) -> str:
+        norm = lambda s: " ".join((s or "").strip().lower().split())
+        return "|".join(
+            [
+                norm(restaurant_branch),
+                norm(dish_name),
+                norm(location),
+                norm(model_id),
+                norm(prompt_version),
+                norm(schema_version),
+            ]
+        )
+
+    async def get_food_intelligence(
+        self, cache_key: str, expected_schema_version: str
+    ) -> Optional[dict[str, Any]]:
+        conn = await self._ensure_initialized()
+        now = time.time()
+        async with self._db_lock:
+            cursor = await conn.execute(
+                """
+                SELECT payload_json, schema_version, expires_at
+                FROM food_intelligence_cache
+                WHERE cache_key = ?
+                """,
+                (cache_key,),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+
+            if row is None:
+                self.stats.misses += 1
+                return None
+
+            payload_json, schema_version, expires_at = row
+            if schema_version != expected_schema_version or expires_at <= now:
+                await conn.execute(
+                    "DELETE FROM food_intelligence_cache WHERE cache_key = ?",
+                    (cache_key,),
+                )
+                await conn.commit()
+                self.stats.expirations += 1
+                self.stats.misses += 1
+                return None
+
+            self.stats.hits += 1
+            return json.loads(payload_json)
+
+    async def set_food_intelligence(
+        self,
+        cache_key: str,
+        restaurant_branch: str,
+        normalized_dish: str,
+        location: str,
+        model_id: str,
+        prompt_version: str,
+        schema_version: str,
+        payload: dict[str, Any],
+        data_source: str,
+        is_estimate: bool,
+        confidence: str,
+        ttl_seconds: Optional[int] = None,
+    ) -> None:
+        conn = await self._ensure_initialized()
+        now = time.time()
+        ttl = self.ttls["food_intelligence"] if ttl_seconds is None else ttl_seconds
+        expires_at = now + max(0, ttl)
+        serialized = json.dumps(payload)
+
+        async with self._db_lock:
+            await conn.execute(
+                """
+                INSERT INTO food_intelligence_cache (
+                    cache_key, restaurant_branch, normalized_dish, location,
+                    model_id, prompt_version, schema_version, payload_json,
+                    data_source, is_estimate, confidence, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    data_source = excluded.data_source,
+                    is_estimate = excluded.is_estimate,
+                    confidence = excluded.confidence,
+                    created_at = excluded.created_at,
+                    expires_at = excluded.expires_at
+                """,
+                (
+                    cache_key,
+                    restaurant_branch,
+                    normalized_dish,
+                    location,
+                    model_id,
+                    prompt_version,
+                    schema_version,
+                    serialized,
+                    data_source,
+                    1 if is_estimate else 0,
+                    confidence,
+                    now,
+                    expires_at,
+                ),
+            )
+            await conn.commit()
+
     async def record_provider_request(
         self,
         provider_name: str,
@@ -273,7 +409,7 @@ class SQLiteCacheManager:
         now = time.time()
         removed = 0
         async with self._db_lock:
-            for table in CACHE_TABLES.values():
+            for table in list(CACHE_TABLES.values()) + ["food_intelligence_cache"]:
                 cursor = await conn.execute(
                     f"DELETE FROM {table} WHERE expires_at <= ?", (now,)
                 )
@@ -291,6 +427,11 @@ class SQLiteCacheManager:
                 await cursor.close()
                 counts[kind] = int(row[0]) if row else 0
 
+            cursor = await conn.execute("SELECT COUNT(*) FROM food_intelligence_cache")
+            ai_row = await cursor.fetchone()
+            await cursor.close()
+            ai_count = int(ai_row[0]) if ai_row else 0
+
             cursor = await conn.execute("SELECT COUNT(*) FROM provider_request_metadata")
             meta_row = await cursor.fetchone()
             await cursor.close()
@@ -302,5 +443,6 @@ class SQLiteCacheManager:
             "expirations": self.stats.expirations,
             "deduplicated": self.stats.deduplicated,
             "entries": counts,
+            "food_intelligence_entries": ai_count,
             "provider_requests_logged": metadata_count,
         }

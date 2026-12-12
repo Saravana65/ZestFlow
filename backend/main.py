@@ -8,6 +8,8 @@ from typing import Any, Optional
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 
+from agents.food_intelligence import FoodIntelligenceAgent
+from agents.gemini_client import GeminiClientWrapper
 from agents.geocoding import (
     AmbiguousLocationError,
     GeocodingProviderError,
@@ -16,14 +18,19 @@ from agents.geocoding import (
     NominatimGeocoder,
 )
 from agents.grounding import AutonomousGroundingAgent
+from agents.review_grounding import ReviewGroundingAgent
 from agents.routing_provider import (
     InvalidRouteCoordinatesError,
     OSRMRoutingProvider,
     RoutingProviderError,
     UnreachableRouteError,
 )
+from agents.web_grounding import WebGroundingAgent
 from config import settings
+from core.ai_budget import AIBudgetConfig, AIBudgetGuard
+from core.prep_time import PrepTimeEstimator
 from database.cache import SQLiteCacheManager
+from models.responses import OrderState
 from models.requests import (
     CreateOrderRequest,
     KitchenDelayRequest,
@@ -79,6 +86,7 @@ cache_manager = SQLiteCacheManager(
     geocoding_ttl_seconds=settings.geocoding_cache_ttl_seconds,
     route_ttl_seconds=settings.route_cache_ttl_seconds,
     matrix_ttl_seconds=settings.matrix_cache_ttl_seconds,
+    food_intelligence_ttl_seconds=settings.food_intelligence_cache_ttl_seconds,
 )
 geocoder = NominatimGeocoder(
     cache=cache_manager,
@@ -97,10 +105,41 @@ routing_provider = OSRMRoutingProvider(
     timeout_seconds=settings.http_timeout_seconds,
     max_retries=settings.http_max_retries,
 )
+ai_budget_guard = AIBudgetGuard(
+    AIBudgetConfig(
+        gemini_enabled=settings.gemini_enabled,
+        search_grounding_enabled=settings.gemini_search_grounding_enabled,
+        allow_paid_usage=settings.ai_allow_paid_usage,
+        model_id=settings.gemini_model,
+        max_requests_per_minute=settings.ai_max_requests_per_minute,
+        max_requests_per_day=settings.ai_max_requests_per_day,
+        max_output_tokens=settings.gemini_max_output_tokens,
+        max_concurrent_requests=settings.ai_max_concurrent_requests,
+    )
+)
+gemini_client = GeminiClientWrapper(
+    api_key=settings.gemini_api_key,
+    model_id=settings.gemini_model,
+    budget_guard=ai_budget_guard,
+    timeout_seconds=settings.gemini_timeout_seconds,
+    max_retries=settings.gemini_max_retries,
+    max_output_tokens=settings.gemini_max_output_tokens,
+)
+web_grounding_agent = WebGroundingAgent(gemini_client=gemini_client)
+food_intelligence_agent = FoodIntelligenceAgent(
+    gemini_client=gemini_client,
+    web_grounding_agent=web_grounding_agent,
+    cache=cache_manager,
+    fallback_enabled=settings.ai_fallback_enabled,
+)
+review_grounding_agent = ReviewGroundingAgent(gemini_client=gemini_client)
+prep_time_estimator = PrepTimeEstimator()
 grounding_agent = AutonomousGroundingAgent(
     geocoder=geocoder,
     routing_provider=routing_provider,
     offline_demo_mode=settings.offline_demo_mode,
+    food_intelligence_agent=food_intelligence_agent,
+    prep_time_estimator=prep_time_estimator,
 )
 engine = SimulationEngine(
     time_scale=settings.sim_time_scale,
@@ -141,6 +180,7 @@ async def lifespan(_: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        await gemini_client.aclose()
         await geocoder.aclose()
         await routing_provider.aclose()
         await cache_manager.close()
@@ -166,6 +206,12 @@ async def _ground_and_create_order(
     payload: CreateOrderRequest | SpawnPoolOrderRequest,
 ) -> dict[str, Any]:
     try:
+        active_kitchen_orders = sum(
+            1
+            for o in list(engine.orders.values())
+            if o.restaurant.strip().lower() == payload.restaurant.strip().lower()
+            and o.state == OrderState.KOT_FIRED_PREPARING
+        )
         grounded = await grounding_agent.ground_order(
             restaurant=payload.restaurant,
             food_item=payload.food_item,
@@ -173,6 +219,9 @@ async def _ground_and_create_order(
             restaurant_coords=payload.restaurant_coords,
             drop_coords=payload.drop_coords,
             route_coords=payload.route_coords,
+            target_time=(payload.target_time.isoformat() if payload.target_time else None),
+            active_kitchen_orders=active_kitchen_orders,
+            sim_hour_ist=engine.sim_clock.hour,
         )
         freshness = (
             payload.freshness_limit_mins
@@ -194,6 +243,8 @@ async def _ground_and_create_order(
             segment_durations_s=grounded.segment_durations_s,
             kpt_mins=kpt,
             freshness_limit_mins=freshness,
+            food_intelligence=grounded.food_intelligence,
+            prep_time_estimate=grounded.prep_time_estimate,
         )
     except AmbiguousLocationError as exc:
         raise HTTPException(
