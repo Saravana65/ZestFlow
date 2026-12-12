@@ -4,9 +4,13 @@
 
 ---
 
-## Implementation Status (Phase 7)
+## Implementation Status (Phase 8)
 
 ### Implemented & Verified
+- **Live Traffic, Weather & Dynamic Environmental Routing (`backend/agents/traffic_provider.py`, `weather_provider.py`, `backend/core/traffic_engine.py`, `traffic_mapping.py`, `weather_engine.py`, `environment_manager.py`, `rerouting.py`):**
+  - Opt-in **TomTom Flow Segment v4** (`TOMTOM_ENABLED=false` default, `TrafficAPIBudgetGuard` with daily/monthly caps, concurrency `<=2`, key redaction, circuit breaker, mocked HTTP verified; live TomTom unverified without `TOMTOM_API_KEY`).
+  - **Open-Meteo Forecast API** (`https://api.open-meteo.com/v1/forecast`, current model conditions for immediate deliveries and hourly forecasts for future scheduled deliveries; live connectivity verified for Hyderabad `17.52, 78.63`).
+  - Direction-aware segment matching (`<= 55 m`, `<= 45°` bearing diff), double-count avoidance (`max(traffic_mult, weather_mult)` when live traffic slows roads), cooldown-guarded dynamic graph rerouting (`DynamicReroutingEngine`), manual `/chaos/traffic` layer preservation, and proposed read-only `/environment/*` endpoints.
 - **Timely Ordering, Kitchen Scheduling & Dynamic ETA (`backend/core/timely_ordering.py`, `kot_scheduler.py`, `kitchen_capacity.py`, `delivery_slots.py`, `dispatch_scheduler.py`, `dynamic_eta.py`, `delivery_prediction.py`, `backend/database/scheduled_order_repository.py`):**
   - Reverse-scheduled KOT trigger priority queue ($T_{\text{KOT}} = T_{\text{target}} - (\max(T_{\text{KPT}}, T_{\text{approach}}) + T_{\text{transit}} + T_{\text{handover}} + T_{\text{buffer}})$) with single-fire event guarantees and prep–approach overlap modeling.
   - Simulated 15-minute restaurant kitchen capacity slots, `asyncio.Lock`-protected delivery slot reservations, impossible-deadline rejection with alternative slots, pre-KOT scheduled pooling, and persistent revision history in `aiosqlite`.
@@ -17,14 +21,16 @@
 - **Graph Search Engine & Multi-Order Pooling (`backend/core/`):** Manual `heapq` Dijkstra, admissible A*, Greedy Best-First Search (`< 4` → `A_STAR`; `>= 4` → `GREEDY_BEST_FIRST`), geographic clustering, state-space multi-stop pooling, and multi-pickup/multi-drop `SimulationEngine`.
 
 ### Real-World Data vs Simulated Parameters
-- **Real-World Map Data:** Restaurant/address geocoding (Nominatim) and driving polylines/matrices (OSRM, `© OpenStreetMap contributors`).
-- **Simulated Operations (`is_simulation_parameter=true` / `is_estimate=true`):** Restaurant kitchen capacities (`12` concurrent orders per 15m slot default), dish KPT/freshness thresholds, campus break profiles, traffic multipliers, kitchen delays, and rider dispatch timing are simulated models — ZestFlow does not transmit real KOTs to restaurants or process real payments.
-- **Unimplemented (Planned for Phase 8+):** TomTom live traffic integration, Open-Meteo weather integration, production deployment, and React-Leaflet UI integration.
+- **Real-World Map & Weather Data:** Restaurant/address geocoding (Nominatim), driving polylines/matrices (OSRM, `© OpenStreetMap contributors`), and weather model/forecast observations (`Weather data by Open-Meteo.com (CC BY 4.0)`). TomTom live traffic integration is implemented behind `TOMTOM_ENABLED=false` and remains unverified against live servers until a `TOMTOM_API_KEY` is provided.
+- **Simulated Operations (`is_simulation_parameter=true` / `is_estimate=true` / `is_simulation_adjustment=true`):** Restaurant kitchen capacities (`12` concurrent orders per 15m slot default), dish KPT/freshness thresholds, campus break profiles, rain/wind slowdown factors (`1.10x`/`1.20x`/`1.40x`), manual traffic multipliers, kitchen delays, and rider dispatch timing are simulated models — ZestFlow does not transmit real KOTs to restaurants or process real payments.
+- **Next Steps (Phase 9+):** Live React-Leaflet UI integration and production deployment hardening.
 
 ---
 
 ## Documentation
 - [API Contract](docs/API_CONTRACT.md) & [WebSocket JSON Schema](contracts/simulation.schema.json)
+- [Traffic Integration](docs/TRAFFIC_INTEGRATION.md), [Weather Integration](docs/WEATHER_INTEGRATION.md) & [Dynamic Rerouting](docs/DYNAMIC_REROUTING.md)
+- [Proposed Environment API](docs/ENVIRONMENT_API.md) & [Environment Benchmarks](docs/ENVIRONMENT_BENCHMARKS.md)
 - [Timely Ordering Overview](docs/TIMELY_ORDERING.md) & [Proposed Scheduling API](docs/TIMELY_ORDERING_API.md)
 - [KOT Scheduler & Dispatch](docs/KOT_SCHEDULER.md) & [Dynamic ETA Engine](docs/DYNAMIC_ETA.md)
 - [Kitchen Capacity & Delivery Slots](docs/KITCHEN_CAPACITY.md) & [Scheduling Benchmarks](docs/SCHEDULING_BENCHMARKS.md)
@@ -44,10 +50,16 @@ cd backend
 uvicorn main:app --reload --port 8000
 ```
 
-Run the complete Phase 1–7 automated test suite (`95` mocked tests):
+Run the complete Phase 1–8 automated test suite (`109` tests):
 ```bash
 cd backend
 python -m pytest -v
+```
+
+Run the 7-scenario Environmental Routing & Rerouting benchmark:
+```bash
+cd backend
+python -m core.environment_benchmark
 ```
 
 Run the 6-scenario Timely Ordering & Dynamic ETA benchmark:

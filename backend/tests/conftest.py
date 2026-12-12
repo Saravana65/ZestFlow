@@ -148,6 +148,10 @@ def client(tmp_path):
     orig_sim_rev_repo = main_module.engine.review_repository
     orig_sched_repo = main_module.schedule_repository
     orig_sim_sched_repo = main_module.engine.schedule_repository
+    orig_tt_cache = main_module.tomtom_provider.cache
+    orig_w_cache = main_module.weather_provider.cache
+    orig_tt_enabled = main_module.tomtom_provider.budget_guard.enabled
+    orig_w_enabled = main_module.weather_provider.enabled
     orig_rev_cfg = main_module.review_engine.config
     orig_budget_cfg = main_module.ai_budget_guard.config
     orig_geo_client = main_module.geocoder._client
@@ -161,6 +165,10 @@ def client(tmp_path):
     main_module.food_intelligence_agent.cache = test_cache
     main_module.sentiment_analyzer.cache = test_cache
     main_module.review_engine.cache = test_cache
+    main_module.tomtom_provider.cache = test_cache
+    main_module.weather_provider.cache = test_cache
+    main_module.tomtom_provider.budget_guard.enabled = False
+    main_module.weather_provider.enabled = False
     main_module.review_repository = test_reviews
     main_module.review_engine.repository = test_reviews
     main_module.engine.review_repository = test_reviews
@@ -202,6 +210,10 @@ def client(tmp_path):
         main_module.engine.review_repository = orig_sim_rev_repo
         main_module.schedule_repository = orig_sched_repo
         main_module.engine.schedule_repository = orig_sim_sched_repo
+        main_module.tomtom_provider.cache = orig_tt_cache
+        main_module.weather_provider.cache = orig_w_cache
+        main_module.tomtom_provider.budget_guard.enabled = orig_tt_enabled
+        main_module.weather_provider.enabled = orig_w_enabled
         main_module.review_engine.config = orig_rev_cfg
         main_module.ai_budget_guard.config = orig_budget_cfg
         main_module.geocoder._client = orig_geo_client

@@ -26,11 +26,15 @@ from agents.routing_provider import (
     RoutingProviderError,
     UnreachableRouteError,
 )
+from agents.traffic_provider import TomTomTrafficProvider, TrafficAPIBudgetGuard
+from agents.weather_provider import OpenMeteoWeatherProvider
 from agents.web_grounding import WebGroundingAgent
 from config import settings
 from core.ai_budget import AIBudgetConfig, AIBudgetGuard
+from core.environment_manager import EnvironmentManager
 from core.food_profile import build_rule_based_food_intelligence
 from core.prep_time import PrepTimeEstimator
+from core.rerouting import ReroutingConfig
 from core.review_integrity import (
     ReviewAuthorizationError,
     ReviewIntegrityGuard,
@@ -45,6 +49,9 @@ from core.reviews import (
 )
 from core.sentiment import AspectSentimentAnalyzer
 from core.timely_ordering import TimelyOrderingConfig
+from core.traffic_engine import TrafficCongestionEngine
+from core.traffic_mapping import TrafficRouteMapper
+from core.weather_engine import WeatherAdjustmentConfig, WeatherIntelligenceEngine
 from database.cache import SQLiteCacheManager
 from database.review_repository import (
     DuplicateExternalReviewError,
@@ -52,7 +59,12 @@ from database.review_repository import (
     ReviewRepository,
 )
 from database.scheduled_order_repository import ScheduledOrderRepository
-from models.responses import OrderState
+from models.environment import (
+    EnvironmentStatusResponse,
+    TrafficEndpointResponse,
+    WeatherEndpointResponse,
+)
+from models.responses import OrderState, RiderState
 from models.reviews import (
     PulseEndpointResponse,
     RestaurantReviewsResponse,
@@ -205,6 +217,48 @@ review_engine = LivePulseReviewEngine(
     ),
 )
 prep_time_estimator = PrepTimeEstimator()
+traffic_budget_guard = TrafficAPIBudgetGuard(
+    enabled=settings.tomtom_enabled,
+    incidents_enabled=settings.tomtom_incidents_enabled,
+    max_requests_per_day=settings.traffic_max_requests_per_day,
+    max_requests_per_month=settings.traffic_max_requests_per_month,
+    max_concurrent_requests=settings.traffic_max_concurrent_requests,
+    allow_paid_usage=settings.traffic_allow_paid_usage,
+)
+tomtom_provider = TomTomTrafficProvider(
+    api_key=settings.tomtom_api_key,
+    base_url=settings.tomtom_base_url,
+    cache=cache_manager,
+    budget_guard=traffic_budget_guard,
+    timeout_seconds=settings.http_timeout_seconds,
+    refresh_seconds=settings.traffic_refresh_seconds,
+)
+weather_provider = OpenMeteoWeatherProvider(
+    enabled=settings.weather_enabled,
+    base_url=settings.weather_api_url,
+    cache=cache_manager,
+    timeout_seconds=settings.http_timeout_seconds,
+    refresh_seconds=settings.weather_refresh_seconds,
+)
+traffic_engine = TrafficCongestionEngine(min_confidence=settings.traffic_min_confidence)
+traffic_mapper = TrafficRouteMapper(traffic_engine=traffic_engine)
+weather_engine = WeatherIntelligenceEngine(
+    WeatherAdjustmentConfig(
+        light_rain_multiplier=settings.weather_light_rain_multiplier,
+        moderate_rain_multiplier=settings.weather_moderate_rain_multiplier,
+        heavy_rain_multiplier=settings.weather_heavy_rain_multiplier,
+    )
+)
+environment_manager = EnvironmentManager(
+    traffic_provider=tomtom_provider,
+    weather_provider=weather_provider,
+    traffic_engine=traffic_engine,
+    traffic_mapper=traffic_mapper,
+    weather_engine=weather_engine,
+    max_samples_per_route=settings.traffic_max_samples_per_route,
+    traffic_ttl_seconds=settings.traffic_refresh_seconds,
+    weather_ttl_seconds=settings.weather_refresh_seconds,
+)
 grounding_agent = AutonomousGroundingAgent(
     geocoder=geocoder,
     routing_provider=routing_provider,
@@ -238,9 +292,57 @@ engine = SimulationEngine(
         persistence_enabled=settings.schedule_persistence_enabled,
         restore_on_startup=settings.schedule_restore_on_startup,
     ),
+    environment_manager=environment_manager,
+    rerouting_config=ReroutingConfig(
+        enabled=settings.rerouting_enabled,
+        min_improvement_percent=settings.rerouting_min_improvement_percent,
+        cooldown_seconds=settings.rerouting_cooldown_seconds,
+    ),
 )
 manager = ConnectionManager()
 _simulation_task: Optional[asyncio.Task[None]] = None
+_env_refresh_task: Optional[asyncio.Task[None]] = None
+
+
+async def environmental_refresh_loop() -> None:
+    """
+    Independent bounded background refresh loop for live traffic & weather.
+    Never blocks the 1s simulation loop or performs HTTP calls while holding engine.lock.
+    """
+    while True:
+        await asyncio.sleep(settings.traffic_refresh_seconds)
+        if not engine.running:
+            continue
+        if not (tomtom_provider.budget_guard.enabled or weather_provider.enabled):
+            continue
+        active_riders = [
+            (r.rider_id, r.route_version, [list(p) for p in r.route_coords])
+            for r in list(engine.riders.values())
+            if r.state != RiderState.IDLE and len(r.route_coords) >= 2
+        ]
+        for rider_id, r_ver, r_coords in active_riders:
+            try:
+                eval_res = await environment_manager.evaluate_route(
+                    route_coords=r_coords,
+                    rider_id=rider_id,
+                    route_version=r_ver,
+                )
+                await engine.apply_environmental_refresh(
+                    rider_id=rider_id,
+                    expected_route_version=r_ver,
+                    segment_multipliers=eval_res.segment_multipliers,
+                    closed_indices=eval_res.closed_segment_indices,
+                    weather_uncertainty_factor=eval_res.weather_adjustment.uncertainty_factor,
+                )
+            except Exception:
+                continue
+
+
+def _ensure_single_env_task() -> asyncio.Task[None]:
+    global _env_refresh_task
+    if _env_refresh_task is None or _env_refresh_task.done():
+        _env_refresh_task = asyncio.create_task(environmental_refresh_loop())
+    return _env_refresh_task
 
 
 async def simulation_loop() -> None:
@@ -265,13 +367,17 @@ async def lifespan(_: FastAPI):
     await review_repository.initialize()
     await schedule_repository.initialize()
     task = _ensure_single_simulation_task()
+    env_task = _ensure_single_env_task()
     try:
         yield
     finally:
-        if not task.done():
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
+        for t in (task, env_task):
+            if not t.done():
+                t.cancel()
+                with suppress(asyncio.CancelledError):
+                    await t
+        await tomtom_provider.aclose()
+        await weather_provider.aclose()
         await gemini_client.aclose()
         await geocoder.aclose()
         await routing_provider.aclose()
@@ -328,6 +434,34 @@ async def _ground_and_create_order(
             if payload.kpt_mins is not None
             else grounded.estimated_kpt_mins
         )
+        env_mults: Optional[list[float]] = None
+        weather_unc = 0.0
+        if not settings.offline_demo_mode and (
+            tomtom_provider.budget_guard.enabled or weather_provider.enabled
+        ):
+            try:
+                temp_sens = (
+                    grounded.food_intelligence.temperature_sensitivity
+                    if grounded.food_intelligence is not None
+                    else "MEDIUM"
+                )
+                pack_sens = (
+                    grounded.food_intelligence.packaging_sensitivity
+                    if grounded.food_intelligence is not None
+                    else "MEDIUM"
+                )
+                env_eval = await environment_manager.evaluate_route(
+                    route_coords=grounded.route_coords,
+                    target_time=payload.target_time,
+                    temperature_sensitivity=temp_sens,
+                    packaging_sensitivity=pack_sens,
+                )
+                env_mults = env_eval.segment_multipliers
+                weather_unc = env_eval.weather_adjustment.uncertainty_factor
+            except Exception:
+                env_mults = None
+                weather_unc = 0.0
+
         order = await engine.create_order(
             restaurant=payload.restaurant,
             food_item=payload.food_item,
@@ -343,6 +477,8 @@ async def _ground_and_create_order(
             restaurant_branch_id=grounded.restaurant_branch_id or None,
             live_pulse_score=grounded.live_pulse_score,
             review_tags=grounded.review_tags,
+            initial_traffic_multipliers=env_mults,
+            weather_uncertainty_factor=weather_unc,
         )
     except AmbiguousLocationError as exc:
         raise HTTPException(
@@ -765,6 +901,31 @@ async def cancel_scheduled_order(payload: CancelScheduledOrderRequest) -> Schedu
         schedule_status=plan.schedule_status,
         message=f"Cancelled scheduled order {plan.order_id} and released slot reservations",
         plan=plan,
+    )
+
+
+@app.get("/environment/status", response_model=EnvironmentStatusResponse)
+async def get_environment_status() -> EnvironmentStatusResponse:
+    stats = await cache_manager.get_stats()
+    return await environment_manager.get_status_payload(cache_stats=stats)
+
+
+@app.get("/environment/traffic", response_model=TrafficEndpointResponse)
+async def get_environment_traffic(
+    lat: float = Query(default=17.5165, ge=-90.0, le=90.0),
+    lon: float = Query(default=78.6272, ge=-180.0, le=180.0),
+) -> TrafficEndpointResponse:
+    return await environment_manager.get_traffic_payload(lat=lat, lon=lon)
+
+
+@app.get("/environment/weather", response_model=WeatherEndpointResponse)
+async def get_environment_weather(
+    lat: float = Query(default=17.5205, ge=-90.0, le=90.0),
+    lon: float = Query(default=78.6312, ge=-180.0, le=180.0),
+    target_time: Optional[datetime] = Query(default=None),
+) -> WeatherEndpointResponse:
+    return await environment_manager.get_weather_payload(
+        lat=lat, lon=lon, target_time=target_time
     )
 
 

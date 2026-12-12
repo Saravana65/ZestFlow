@@ -284,3 +284,13 @@ Authoritative REST and WebSocket specification shared between Backend (Person 1)
   - `409 Conflict` — Order not yet in `DELIVERED` state or duplicate review for `order_id`
   - `422 Unprocessable Entity` — Invalid rating, future timestamp, or spam/length violation
   - `429 Too Many Requests` — Rate limit exceeded
+
+---
+
+## Proposed Phase 8 Environment Endpoints (Awaiting Frontend Coordination)
+
+> **Non-Breaking Additions**: Read-only telemetry endpoints documented in full in [ENVIRONMENT_API.md](ENVIRONMENT_API.md). Frozen Phase 1–4 endpoints and `contracts/simulation.schema.json` remain unchanged.
+
+- `GET /environment/status` — TomTom/Open-Meteo flags, budget counters, circuit breaker status, and SQLite cache stats.
+- `GET /environment/traffic?lat=...&lon=...` — Traffic flow assessment & congestion multiplier around a point (`UNAVAILABLE` safely when key disabled/offline).
+- `GET /environment/weather?lat=...&lon=...&target_time=...` — Open-Meteo current observation or future hourly forecast + simulated delay multiplier.

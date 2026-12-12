@@ -51,6 +51,7 @@ class DynamicETAEngine:
         rider_stop_schedule: Optional[Sequence[dict[str, Any]]] = None,
         rider_next_stop_idx: int = 0,
         extra_pickup_wait_mins: float = 0.0,
+        weather_uncertainty_mins: float = 0.0,
     ) -> DynamicETABreakdown:
         if order_state == OrderState.DELIVERED:
             return DynamicETABreakdown(
@@ -128,6 +129,7 @@ class DynamicETAEngine:
                 seg_base_mins *= 1.0 - prog
             mult = max(1.0, seg_mults[idx]) if idx < len(seg_mults) else 1.0
             remaining_transit_mins += seg_base_mins * mult
+        remaining_transit_mins += max(0.0, float(weather_uncertainty_mins))
 
         remaining_hold_mins = 0.0
         remaining_prep_mins = max(0.0, float(kpt_remaining_mins))

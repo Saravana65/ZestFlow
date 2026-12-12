@@ -131,6 +131,21 @@ class SQLiteCacheManager:
 
             await self._conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS environment_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    provider TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+                """
+            )
+            await self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_env_cache_expires ON environment_cache(expires_at)"
+            )
+
+            await self._conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS provider_request_metadata (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider_name TEXT NOT NULL,
@@ -546,6 +561,55 @@ class SQLiteCacheManager:
             )
             await conn.commit()
 
+    async def get_environment(self, cache_key: str) -> Optional[dict[str, Any]]:
+        conn = await self._ensure_initialized()
+        now = time.time()
+        async with self._db_lock:
+            cursor = await conn.execute(
+                "SELECT payload_json, expires_at FROM environment_cache WHERE cache_key = ?",
+                (cache_key,),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+            if row is None:
+                self.stats.misses += 1
+                return None
+            payload_json, expires_at = row
+            if expires_at <= now:
+                await conn.execute("DELETE FROM environment_cache WHERE cache_key = ?", (cache_key,))
+                await conn.commit()
+                self.stats.expirations += 1
+                self.stats.misses += 1
+                return None
+            self.stats.hits += 1
+            return json.loads(payload_json)
+
+    async def set_environment(
+        self,
+        cache_key: str,
+        provider: str,
+        payload: dict[str, Any],
+        ttl_seconds: int = 120,
+    ) -> None:
+        conn = await self._ensure_initialized()
+        now = time.time()
+        expires_at = now + max(0, ttl_seconds)
+        async with self._db_lock:
+            await conn.execute(
+                """
+                INSERT INTO environment_cache (
+                    cache_key, provider, payload_json, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    provider = excluded.provider,
+                    payload_json = excluded.payload_json,
+                    created_at = excluded.created_at,
+                    expires_at = excluded.expires_at
+                """,
+                (cache_key, provider, json.dumps(payload), now, expires_at),
+            )
+            await conn.commit()
+
     async def purge_expired(self) -> int:
         conn = await self._ensure_initialized()
         now = time.time()
@@ -555,6 +619,7 @@ class SQLiteCacheManager:
                 "food_intelligence_cache",
                 "review_pulse_cache",
                 "review_sentiment_cache",
+                "environment_cache",
             ]:
                 cursor = await conn.execute(
                     f"DELETE FROM {table} WHERE expires_at <= ?", (now,)

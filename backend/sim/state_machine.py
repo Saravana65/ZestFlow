@@ -13,6 +13,7 @@ from core.delivery_slots import DeliverySlotConflictError
 from core.dispatcher import AlgorithmDispatcher, DispatchOutcome
 from core.dispatch_scheduler import RiderDispatchSnapshot
 from core.dynamic_eta import DynamicETAConfig, DynamicETAEngine
+from core.environment_manager import EnvironmentManager
 from core.geography import compute_bearing, haversine_km
 from core.graph import DirectedWeightedGraph
 from core.graph_builder import GraphBuilder
@@ -25,6 +26,7 @@ from core.kitchen_capacity import KitchenCapacityError
 from core.pool_manager import PoolManager, PoolStatus
 from core.pooling import PoolingEngine, RiderCandidateState
 from core.prep_time import PrepTimeEstimator
+from core.rerouting import DynamicReroutingEngine, ReroutingConfig
 from core.review_integrity import ReviewIntegrityGuard
 from core.reviews import build_restaurant_branch_id, normalize_food_name, normalize_restaurant_slug
 from core.rider_assignment import RiderAssignmentEngine
@@ -149,6 +151,8 @@ class OrderRecord:
     review_token: Optional[str] = None
     schedule_plan: Optional[ScheduledOrderPlan] = None
     delivery_prediction: Optional[DeliveryPrediction] = None
+    initial_traffic_multipliers: list[float] = field(default_factory=list)
+    weather_uncertainty_factor: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -253,6 +257,8 @@ class SimulationEngine:
         timely_ordering: Optional[TimelyOrderingEngine] = None,
         schedule_repository: Optional[ScheduledOrderRepository] = None,
         timely_config: Optional[TimelyOrderingConfig] = None,
+        environment_manager: Optional[EnvironmentManager] = None,
+        rerouting_config: Optional[ReroutingConfig] = None,
     ) -> None:
         self.time_scale = time_scale
         self.demo_mode = demo_mode
@@ -263,6 +269,7 @@ class SimulationEngine:
         self.review_repository = review_repository
         self.review_integrity = review_integrity
         self.schedule_repository = schedule_repository
+        self.environment_manager = environment_manager
         self._pending_telemetry: list[OrderTelemetryRecord] = []
         self._pending_schedule_upserts: list[tuple[ScheduledOrderPlan, str]] = []
         self._pending_kot_events: list[tuple[str, str, str]] = []
@@ -281,6 +288,10 @@ class SimulationEngine:
         self.dispatcher = AlgorithmDispatcher(
             gbfs_order_threshold=gbfs_order_threshold,
             upper_bound_speed_kmh=upper_bound_speed_kmh,
+        )
+        self.rerouting_engine = DynamicReroutingEngine(
+            dispatcher=self.dispatcher,
+            config=rerouting_config or ReroutingConfig(cooldown_seconds=0.0, min_improvement_percent=0.0),
         )
         self.road_graph = road_graph
         self.pool_manager = PoolManager()
@@ -743,7 +754,18 @@ class SimulationEngine:
         chosen_rider.route_version += 1
         chosen_rider.current_segment_idx = 0
         chosen_rider.segment_progress = 0.0
-        chosen_rider.segment_traffic_multipliers = list(r_mults)
+        merged_mults = list(r_mults)
+        if (
+            order.initial_traffic_multipliers
+            and len(order.initial_traffic_multipliers) == len(merged_mults)
+        ):
+            merged_mults = [
+                max(float(a), float(b))
+                for a, b in zip(merged_mults, order.initial_traffic_multipliers)
+            ]
+            if graph is not None and node_path:
+                EnvironmentManager.apply_to_graph(graph, node_path, merged_mults)
+        chosen_rider.segment_traffic_multipliers = merged_mults
         chosen_rider.lat = chosen_rider.route_coords[0][0]
         chosen_rider.lon = chosen_rider.route_coords[0][1]
         chosen_rider.bearing = compute_bearing(
@@ -802,6 +824,8 @@ class SimulationEngine:
                     if p_order and p_order.kpt_remaining_mins > extra_pickup_wait_mins:
                         extra_pickup_wait_mins = p_order.kpt_remaining_mins
 
+        transit_base = sum(order.segment_durations_s) / 60.0
+        weather_unc_mins = round(transit_base * order.weather_uncertainty_factor, 2)
         breakdown = self.timely_ordering.eta_engine.compute_order_eta(
             order_id=order.order_id,
             order_state=order.state,
@@ -826,6 +850,7 @@ class SimulationEngine:
             rider_stop_schedule=rider.stop_schedule if rider is not None else None,
             rider_next_stop_idx=rider.next_stop_idx if rider is not None else 0,
             extra_pickup_wait_mins=extra_pickup_wait_mins,
+            weather_uncertainty_mins=weather_unc_mins,
         )
         return breakdown.live_eta_mins, breakdown.g_cost_mins, breakdown.h_cost_mins
 
@@ -936,6 +961,8 @@ class SimulationEngine:
         restaurant_branch_id: Optional[str] = None,
         live_pulse_score: Optional[float] = None,
         review_tags: Optional[list[str]] = None,
+        initial_traffic_multipliers: Optional[list[float]] = None,
+        weather_uncertainty_factor: float = 0.0,
     ) -> dict[str, Any]:
         async with self.lock:
             resolved_route, resolved_kpt, resolved_freshness = (
@@ -953,6 +980,11 @@ class SimulationEngine:
             seg_dists_m, seg_durs_s = _compute_segment_metrics(
                 resolved_route, segment_distances_m, segment_durations_s
             )
+            env_mults = (
+                list(initial_traffic_multipliers)
+                if initial_traffic_multipliers and len(initial_traffic_multipliers) == len(seg_durs_s)
+                else [1.0] * len(seg_durs_s)
+            )
 
             target_dt: Optional[datetime] = None
             if target_time is not None:
@@ -961,7 +993,10 @@ class SimulationEngine:
             self._order_seq += 1
             order_id = f"ORD_{self._order_seq}"
 
-            transit_mins = sum(seg_durs_s) / 60.0
+            transit_mins = (
+                sum(seg_durs_s[i] * max(1.0, env_mults[i]) for i in range(len(seg_durs_s)))
+                / 60.0
+            )
             branch_id = restaurant_branch_id or build_restaurant_branch_id(
                 restaurant_name=restaurant,
                 coords=list(resolved_route[0]),
@@ -1055,6 +1090,8 @@ class SimulationEngine:
                     max(0.0, resolved_kpt + transit_mins + plan.handover_buffer_mins), 2
                 ),
                 schedule_plan=plan,
+                initial_traffic_multipliers=env_mults,
+                weather_uncertainty_factor=max(0.0, float(weather_uncertainty_factor)),
             )
             self.orders[order_id] = order
 
@@ -1419,7 +1456,13 @@ class SimulationEngine:
 
         await self._flush_schedule_persistence()
 
-    def _attempt_traffic_reroute(self, rider: RiderRecord, congested_segment_idx: int) -> bool:
+    def _attempt_traffic_reroute(
+        self,
+        rider: RiderRecord,
+        congested_segment_idx: Optional[int] = None,
+        road_blocked: bool = False,
+        force_bypass_cooldown: bool = True,
+    ) -> bool:
         graph = rider.active_graph
         node_path = rider.graph_node_path
         if (
@@ -1429,66 +1472,51 @@ class SimulationEngine:
         ):
             return False
 
-        if congested_segment_idx < len(node_path) - 1:
+        if congested_segment_idx is not None and congested_segment_idx < len(node_path) - 1:
             u = node_path[congested_segment_idx]
             v = node_path[congested_segment_idx + 1]
             try:
-                graph.update_edge_weight(
-                    u,
-                    v,
-                    traffic_multiplier=rider.segment_traffic_multipliers[congested_segment_idx],
-                )
+                if road_blocked:
+                    graph.block_edge(u, v)
+                else:
+                    graph.update_edge_weight(
+                        u,
+                        v,
+                        traffic_multiplier=rider.segment_traffic_multipliers[congested_segment_idx],
+                    )
             except KeyError:
                 return False
 
-        if rider.state in (RiderState.EN_ROUTE_TO_PICKUP, RiderState.RIDER_WAITING_AT_RESTAURANT):
-            anchor_idx = 0
-        else:
-            anchor_idx = min(rider.current_segment_idx + 1, len(node_path) - 1)
-
-        if anchor_idx >= len(node_path) - 1:
-            return False
-
-        anchor_node = node_path[anchor_idx]
-        goal_node = node_path[-1]
-
-        current_rem_mins = sum(
-            rider.segment_durations_s[i] * max(1.0, rider.segment_traffic_multipliers[i])
-            for i in range(anchor_idx, len(rider.segment_durations_s))
-        ) / 60.0
-
-        outcome = self.dispatcher.route_with_dispatch(
-            graph=graph,
-            start_id=anchor_node,
-            goal_id=goal_node,
-            active_zone_orders=self._active_order_count(),
+        now_ts = self.sim_clock.timestamp()
+        completed_stops = sum(1 for s in rider.stop_schedule if s.get("completed"))
+        decision, n_coords, n_dists, n_durs, n_mults, n_nodes, exec_algo = (
+            self.rerouting_engine.evaluate_and_reroute(
+                rider_id=rider.rider_id,
+                rider_state=rider.state,
+                route_version=rider.route_version,
+                route_coords=rider.route_coords,
+                seg_distances_m=rider.segment_distances_m,
+                seg_durations_s=rider.segment_durations_s,
+                seg_multipliers=rider.segment_traffic_multipliers,
+                current_seg_idx=rider.current_segment_idx,
+                graph=graph,
+                node_path=node_path,
+                active_zone_orders=self._active_order_count(),
+                now_ts=now_ts,
+                road_blocked=(road_blocked or force_bypass_cooldown),
+                preserved_completed_stops=completed_stops,
+            )
         )
-        res = outcome.search_result
-        if not res.path_found or not res.edges:
-            return False
-        if res.node_path == node_path[anchor_idx:]:
-            return False
-        if res.total_cost_mins >= current_rem_mins - 1e-4:
+        if not decision.rerouted:
             return False
 
-        new_tail_coords, new_tail_dists, new_tail_durs, new_tail_mults = (
-            graph.stitch_edge_geometry(res.edges)
-        )
-        if len(new_tail_coords) < 2:
-            return False
-
-        prefix_coords = [list(pt) for pt in rider.route_coords[: anchor_idx + 1]]
-        prefix_dists = list(rider.segment_distances_m[:anchor_idx])
-        prefix_durs = list(rider.segment_durations_s[:anchor_idx])
-        prefix_mults = list(rider.segment_traffic_multipliers[:anchor_idx])
-
-        rider.route_coords = prefix_coords + [list(pt) for pt in new_tail_coords[1:]]
-        rider.segment_distances_m = prefix_dists + new_tail_dists
-        rider.segment_durations_s = prefix_durs + new_tail_durs
-        rider.segment_traffic_multipliers = prefix_mults + new_tail_mults
-        rider.graph_node_path = list(node_path[:anchor_idx]) + list(res.node_path)
-        rider.executed_algorithm = outcome.executed_algorithm
-        rider.route_version += 1
+        rider.route_coords = n_coords
+        rider.segment_distances_m = n_dists
+        rider.segment_durations_s = n_durs
+        rider.segment_traffic_multipliers = n_mults
+        rider.graph_node_path = n_nodes
+        rider.executed_algorithm = exec_algo
+        rider.route_version = decision.new_route_version
 
         new_end_seg = len(rider.route_coords) - 1
         for stop in rider.stop_schedule:
@@ -1500,7 +1528,7 @@ class SimulationEngine:
                 self.orders[oid].route_coords = [list(pt) for pt in rider.route_coords]
                 self.orders[oid].segment_distances_m = list(rider.segment_distances_m)
                 self.orders[oid].segment_durations_s = list(rider.segment_durations_s)
-                self.orders[oid].executed_algorithm = outcome.executed_algorithm
+                self.orders[oid].executed_algorithm = exec_algo
 
         return True
 
@@ -1534,7 +1562,13 @@ class SimulationEngine:
                 )
 
             rider.segment_traffic_multipliers[segment_index] = float(traffic_multiplier)
-            rerouted = self._attempt_traffic_reroute(rider, segment_index)
+            if self.environment_manager is not None:
+                self.environment_manager.record_manual_override(
+                    rider_id, rider.route_version, segment_index, float(traffic_multiplier)
+                )
+            rerouted = self._attempt_traffic_reroute(
+                rider, segment_index, force_bypass_cooldown=True
+            )
 
             # For multi-order pools with multiple drops, re-evaluate remaining drop ordering if needed
             if (
@@ -1846,6 +1880,62 @@ class SimulationEngine:
         )
         return plan, {"eta": eta, "prediction": pred}
 
+    async def apply_environmental_refresh(
+        self,
+        rider_id: str,
+        expected_route_version: int,
+        segment_multipliers: list[float],
+        closed_indices: list[int],
+        weather_uncertainty_factor: float = 0.0,
+    ) -> bool:
+        """
+        Apply background-computed traffic & weather multipliers under lock ONLY if
+        route_version matches and NEVER overriding manual /chaos/traffic jams.
+        """
+        async with self.lock:
+            rider = self.riders.get(rider_id)
+            if rider is None or rider.state == RiderState.IDLE:
+                return False
+            if rider.route_version != expected_route_version:
+                return False
+            if len(segment_multipliers) != len(rider.segment_traffic_multipliers):
+                return False
+
+            manual_overrides = (
+                self.environment_manager.get_manual_overrides(rider_id, rider.route_version)
+                if self.environment_manager is not None
+                else {}
+            )
+            for idx, val in enumerate(segment_multipliers):
+                if idx in manual_overrides:
+                    rider.segment_traffic_multipliers[idx] = manual_overrides[idx]
+                else:
+                    rider.segment_traffic_multipliers[idx] = max(1.0, float(val))
+
+            for oid in rider.pooled_order_ids:
+                if oid in self.orders:
+                    self.orders[oid].weather_uncertainty_factor = max(
+                        0.0, float(weather_uncertainty_factor)
+                    )
+
+            if rider.active_graph is not None and rider.graph_node_path:
+                EnvironmentManager.apply_to_graph(
+                    rider.active_graph,
+                    rider.graph_node_path,
+                    rider.segment_traffic_multipliers,
+                    closed_indices=closed_indices,
+                )
+                if closed_indices or any(m >= 1.5 for m in rider.segment_traffic_multipliers):
+                    self._attempt_traffic_reroute(
+                        rider,
+                        congested_segment_idx=(closed_indices[0] if closed_indices else None),
+                        road_blocked=bool(closed_indices),
+                        force_bypass_cooldown=False,
+                    )
+
+            self._refresh_all_metrics()
+            return True
+
     async def reset(self) -> dict[str, Any]:
         async with self.lock:
             self.sim_clock = datetime.now(self.timezone)
@@ -1858,6 +1948,9 @@ class SimulationEngine:
             self._pending_slot_releases.clear()
             self.pool_manager.reset()
             self.timely_ordering.reset()
+            self.rerouting_engine.reset()
+            if self.environment_manager is not None:
+                self.environment_manager.clear_manual_overrides()
             self._order_seq = 100
             self._rider_seq = 0
             self._seed_initial_riders()

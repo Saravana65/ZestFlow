@@ -102,6 +102,27 @@ class Settings:
     kot_reschedule_threshold_mins: float = 2.0
     schedule_persistence_enabled: bool = True
     schedule_restore_on_startup: bool = False
+    tomtom_api_key: str = ""
+    tomtom_enabled: bool = False
+    tomtom_incidents_enabled: bool = False
+    tomtom_base_url: str = "https://api.tomtom.com"
+    traffic_refresh_seconds: int = 120
+    traffic_max_samples_per_route: int = 5
+    traffic_max_requests_per_day: int = 200
+    traffic_max_requests_per_month: int = 2500
+    traffic_max_concurrent_requests: int = 2
+    traffic_min_confidence: float = 0.7
+    traffic_allow_paid_usage: bool = False
+    weather_enabled: bool = True
+    weather_api_url: str = "https://api.open-meteo.com/v1/forecast"
+    weather_refresh_seconds: int = 900
+    weather_light_rain_multiplier: float = 1.10
+    weather_moderate_rain_multiplier: float = 1.20
+    weather_heavy_rain_multiplier: float = 1.40
+    rerouting_enabled: bool = True
+    rerouting_min_improvement_percent: float = 10.0
+    rerouting_cooldown_seconds: float = 60.0
+    environment_fallback_enabled: bool = True
     timezone: tzinfo = IST_TZ
 
     @property
@@ -198,6 +219,47 @@ def load_settings() -> Settings:
         ),
         schedule_restore_on_startup=_parse_bool(
             os.getenv("SCHEDULE_RESTORE_ON_STARTUP"), False
+        ),
+        tomtom_api_key=os.getenv("TOMTOM_API_KEY", "").strip(),
+        tomtom_enabled=_parse_bool(os.getenv("TOMTOM_ENABLED"), False),
+        tomtom_incidents_enabled=_parse_bool(os.getenv("TOMTOM_INCIDENTS_ENABLED"), False),
+        tomtom_base_url=os.getenv("TOMTOM_BASE_URL", "https://api.tomtom.com").rstrip("/"),
+        traffic_refresh_seconds=max(15, int(os.getenv("TRAFFIC_REFRESH_SECONDS", "120"))),
+        traffic_max_samples_per_route=max(1, int(os.getenv("TRAFFIC_MAX_SAMPLES_PER_ROUTE", "5"))),
+        traffic_max_requests_per_day=max(1, int(os.getenv("TRAFFIC_MAX_REQUESTS_PER_DAY", "200"))),
+        traffic_max_requests_per_month=max(
+            1, int(os.getenv("TRAFFIC_MAX_REQUESTS_PER_MONTH", "2500"))
+        ),
+        traffic_max_concurrent_requests=max(
+            1, int(os.getenv("TRAFFIC_MAX_CONCURRENT_REQUESTS", "2"))
+        ),
+        traffic_min_confidence=max(
+            0.0, min(1.0, float(os.getenv("TRAFFIC_MIN_CONFIDENCE", "0.7")))
+        ),
+        traffic_allow_paid_usage=_parse_bool(os.getenv("TRAFFIC_ALLOW_PAID_USAGE"), False),
+        weather_enabled=_parse_bool(os.getenv("WEATHER_ENABLED"), True),
+        weather_api_url=os.getenv(
+            "WEATHER_API_URL", "https://api.open-meteo.com/v1/forecast"
+        ).rstrip("/"),
+        weather_refresh_seconds=max(60, int(os.getenv("WEATHER_REFRESH_SECONDS", "900"))),
+        weather_light_rain_multiplier=max(
+            1.0, float(os.getenv("WEATHER_LIGHT_RAIN_MULTIPLIER", "1.10"))
+        ),
+        weather_moderate_rain_multiplier=max(
+            1.0, float(os.getenv("WEATHER_MODERATE_RAIN_MULTIPLIER", "1.20"))
+        ),
+        weather_heavy_rain_multiplier=max(
+            1.0, float(os.getenv("WEATHER_HEAVY_RAIN_MULTIPLIER", "1.40"))
+        ),
+        rerouting_enabled=_parse_bool(os.getenv("REROUTING_ENABLED"), True),
+        rerouting_min_improvement_percent=max(
+            0.0, float(os.getenv("REROUTING_MIN_IMPROVEMENT_PERCENT", "10"))
+        ),
+        rerouting_cooldown_seconds=max(
+            0.0, float(os.getenv("REROUTING_COOLDOWN_SECONDS", "60"))
+        ),
+        environment_fallback_enabled=_parse_bool(
+            os.getenv("ENVIRONMENT_FALLBACK_ENABLED"), True
         ),
     )
 
