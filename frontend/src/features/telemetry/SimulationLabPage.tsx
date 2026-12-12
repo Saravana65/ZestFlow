@@ -6,6 +6,7 @@ import { DeliveryMap, type SelectedSegmentInfo } from '../map/DeliveryMap';
 import { OrderManagementPanel } from '../orders/OrderManagementPanel';
 import { OverviewMetrics } from './OverviewMetrics';
 import { RoutingIntelligencePanel } from './RoutingIntelligencePanel';
+import { ScheduledIntelligencePanel } from './ScheduledIntelligencePanel';
 
 interface SimulationLabPageProps {
   snapshot: SimulationSnapshot | null;
@@ -80,14 +81,17 @@ export function SimulationLabPage({
           />
         </div>
 
-        <RoutingIntelligencePanel
-          snapshot={snapshot}
-          selectedRiderId={resolvedRiderId}
-          onSelectRider={(id) => {
-            setSelectedRiderId(id);
-            setSelectedSegmentIndex(0);
-          }}
-        />
+        <div className="flex flex-col gap-4 min-w-0">
+          <RoutingIntelligencePanel
+            snapshot={snapshot}
+            selectedRiderId={resolvedRiderId}
+            onSelectRider={(id) => {
+              setSelectedRiderId(id);
+              setSelectedSegmentIndex(0);
+            }}
+          />
+          <ScheduledIntelligencePanel snapshot={snapshot} />
+        </div>
       </div>
     </div>
   );

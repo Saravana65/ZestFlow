@@ -9,6 +9,7 @@ import {
   RestaurantMenuResponseSchema,
   RestaurantPulseResponseSchema,
   RestaurantsListResponseSchema,
+  ScheduleEstimateResponseSchema,
   SearchResponseSchema,
 } from '../schemas/catalogue';
 import {
@@ -27,6 +28,8 @@ import type {
   RestaurantMenuResponse,
   RestaurantPulseResponse,
   RestaurantsListResponse,
+  ScheduleEstimateRequest,
+  ScheduleEstimateResponse,
   SearchResponse,
 } from '../types/catalogue';
 import type {
@@ -350,6 +353,19 @@ export function fetchPoolingEligible(
     `/pooling/eligible${qs}`,
     EligiblePoolingResponseSchema,
     undefined,
+    options,
+  );
+}
+
+export function estimateSchedule(
+  payload: ScheduleEstimateRequest,
+  options?: RequestOptions,
+): Promise<ScheduleEstimateResponse> {
+  return requestJson(
+    'POST',
+    '/scheduling/estimate',
+    ScheduleEstimateResponseSchema,
+    payload,
     options,
   );
 }

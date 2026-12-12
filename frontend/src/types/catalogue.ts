@@ -16,6 +16,8 @@ import type {
   RestaurantPulseResponseSchema,
   RestaurantsListResponseSchema,
   RestaurantSummarySchema,
+  ScheduleEstimateRequestSchema,
+  ScheduleEstimateResponseSchema,
   SearchResponseSchema,
 } from '../schemas/catalogue';
 
@@ -36,3 +38,5 @@ export type OrderDetailView = z.infer<typeof OrderDetailViewSchema>;
 export type OrderListResponse = z.infer<typeof OrderListResponseSchema>;
 export type EligiblePoolingOpportunity = z.infer<typeof EligiblePoolingOpportunitySchema>;
 export type EligiblePoolingResponse = z.infer<typeof EligiblePoolingResponseSchema>;
+export type ScheduleEstimateRequest = z.infer<typeof ScheduleEstimateRequestSchema>;
+export type ScheduleEstimateResponse = z.infer<typeof ScheduleEstimateResponseSchema>;

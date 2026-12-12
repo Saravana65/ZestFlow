@@ -343,6 +343,13 @@ async function handleHttpRequest(
       return;
     }
 
+    if (req.method === 'POST' && pathname === '/scheduling/estimate') {
+      const body = await readJsonBody(req);
+      const result = engine.estimateSchedule(body);
+      sendJson(res, 200, result);
+      return;
+    }
+
     sendJson(res, 404, { detail: `Route ${req.method ?? 'UNKNOWN'} ${pathname} not found` });
   } catch (error) {
     if (error instanceof MockApiError) {

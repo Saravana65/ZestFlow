@@ -171,3 +171,34 @@ export const EligiblePoolingResponseSchema = z.strictObject({
   opportunities: z.array(EligiblePoolingOpportunitySchema),
   total_eligible_riders: z.int().min(0),
 });
+
+export const ScheduleEstimateRequestSchema = z.strictObject({
+  restaurant: z.string().min(1).max(120),
+  food_item: z.string().min(1).max(120),
+  location: z.string().min(1).max(120),
+  target_time: z.string().nullable().optional(),
+  kpt_mins: z.number().min(0).max(180).optional(),
+  transit_mins: z.number().min(0).max(180).optional(),
+});
+
+export const ScheduleEstimateResponseSchema = z.strictObject({
+  feasible: z.boolean(),
+  restaurant: z.string(),
+  food_item: z.string(),
+  target_time: z.string().nullable().optional(),
+  kot_trigger_time: z.string(),
+  estimated_food_ready_time: z.string(),
+  planned_rider_dispatch_time: z.string(),
+  predicted_delivery_time: z.string(),
+  estimated_kpt_mins: z.number(),
+  min_kpt_mins: z.number(),
+  max_kpt_mins: z.number(),
+  estimated_transit_mins: z.number(),
+  operational_buffer_mins: z.number(),
+  handover_buffer_mins: z.number(),
+  freshness_limit_mins: z.number(),
+  kitchen_slot_available: z.boolean(),
+  delivery_slot_available: z.boolean(),
+  alternative_slots: z.array(z.string()),
+  reason: z.string().nullable().optional(),
+});

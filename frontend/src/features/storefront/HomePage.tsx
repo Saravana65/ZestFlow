@@ -163,28 +163,43 @@ export function HomePage({ snapshot, onNavigate }: HomePageProps) {
       </section>
 
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="flex items-center justify-between rounded-xl border border-[#E5E5E5] bg-white p-5">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FC8019]">
-              <CalendarClock className="h-4 w-4" aria-hidden="true" />
-              <span>Scheduled Delivery</span>
+        <div className="flex flex-col sm:flex-row items-stretch justify-between gap-4 rounded-xl border border-[#E5E5E5] bg-white p-5">
+          <div className="flex flex-1 flex-col justify-between space-y-2">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FC8019]">
+                <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                <span>Intelligent Scheduled Delivery</span>
+              </div>
+              <h3 className="text-base font-bold text-[#171717]">Your food. Your time.</h3>
+              <p className="text-xs text-neutral-600">
+                Schedule your meals around classes, breaks and hostel timings.
+              </p>
+              <p className="text-[11px] text-neutral-500">
+                Reverse KOT scheduling times kitchen prep and rider dispatch for your chosen window.
+              </p>
             </div>
-            <h3 className="text-sm font-bold text-[#171717]">
-              Plan meals around your class timetable
-            </h3>
-            <p className="text-xs text-neutral-500">
-              Reverse KOT scheduling fires kitchen prep just in time for your target slot.
-            </p>
+            <div>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigate('/restaurants');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#FC8019] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#e57112]"
+              >
+                <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+                Schedule Delivery
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              onNavigate('/scheduled');
-            }}
-            className="shrink-0 rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-xs font-semibold text-[#171717] hover:border-[#FC8019] hover:text-[#FC8019]"
-          >
-            View Scheduled
-          </button>
+          {restaurants[0] && (
+            <div className="hidden sm:block w-32 shrink-0 overflow-hidden rounded-lg bg-[#F5F5F5]">
+              <SafeImage
+                src={restaurants[0].image_url}
+                alt={restaurants[0].name}
+                className="h-full w-full"
+              />
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between rounded-xl border border-[#E5E5E5] bg-white p-5">

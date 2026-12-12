@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CalendarClock, Clock, MapPinned, ReceiptText, RefreshCw } from 'lucide-react';
+import { PunctualityBadge } from '../../components/PunctualityBadge';
+import { ScheduledDeliveryTimeline } from '../../components/ScheduledDeliveryTimeline';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import { fetchOrders } from '../../services/apiClient';
 import type { SimulationSnapshot } from '../../types/simulation';
@@ -9,6 +11,7 @@ import {
   formatOrderStateLabel,
   formatSimClock,
 } from '../../utils/formatters';
+import { evaluatePunctuality, formatKotCountdown } from '../../utils/scheduling';
 
 interface OrdersPageProps {
   snapshot: SimulationSnapshot | null;
@@ -63,7 +66,7 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
         return o.state !== 'DELIVERED' && o.state !== 'SCHEDULED_HOLD';
       }
       if (statusGroup === 'scheduled') {
-        return o.state === 'SCHEDULED_HOLD';
+        return o.target_time !== null || o.state === 'SCHEDULED_HOLD';
       }
       if (statusGroup === 'completed') {
         return o.state === 'DELIVERED';
@@ -163,81 +166,108 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
       )}
 
       {!loading && !error && mergedOrders.length > 0 && (
-        <div className="space-y-3">
-          {mergedOrders.map((order) => (
-            <article
-              key={order.order_id}
-              className="rounded-xl border border-[#E5E5E5] bg-white p-4 space-y-3"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-neutral-500">
-                      {order.order_id}
-                    </span>
-                    <span className="rounded-full bg-[#FFF3E8] px-2.5 py-0.5 text-xs font-semibold text-[#FC8019]">
-                      {formatOrderStateLabel(order.state)}
-                    </span>
-                    {order.is_pooled && (
-                      <span className="rounded-full border border-[#E5E5E5] bg-[#F5F5F5] px-2 py-0.5 text-[11px] font-medium text-neutral-700">
-                        Pooled
+        <div className="space-y-4">
+          {mergedOrders.map((order) => {
+            const punctuality = evaluatePunctuality(order, snapshot?.sim_time);
+            const kotCountdown = formatKotCountdown(
+              order.kot_trigger_time,
+              snapshot?.sim_time,
+              order.kot_fired,
+            );
+            const isScheduled = order.target_time !== null || order.state === 'SCHEDULED_HOLD';
+
+            return (
+              <article
+                key={order.order_id}
+                className="rounded-xl border border-[#E5E5E5] bg-white p-4 space-y-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-neutral-500">
+                        {order.order_id}
+                      </span>
+                      <span className="rounded-full bg-[#FFF3E8] px-2.5 py-0.5 text-xs font-semibold text-[#FC8019]">
+                        {formatOrderStateLabel(order.state)}
+                      </span>
+                      {isScheduled && <PunctualityBadge punctuality={punctuality} />}
+                      {order.is_pooled && (
+                        <span className="rounded-full border border-[#E5E5E5] bg-[#F5F5F5] px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+                          Pooled
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="mt-1 text-sm font-bold text-[#171717]">
+                      {order.food_item} · {order.restaurant}
+                    </h2>
+                    <p className="text-xs text-neutral-500">Deliver to: {order.location}</p>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    {order.price_inr !== null && (
+                      <span className="font-mono text-sm font-semibold text-[#171717]">
+                        {formatInr(order.price_inr)}
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigate(`/tracking/${order.order_id}`);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-1.5 text-xs font-semibold text-[#171717] hover:border-[#FC8019] hover:text-[#FC8019]"
+                    >
+                      <MapPinned className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
+                      Track Order
+                    </button>
                   </div>
-                  <h2 className="mt-1 text-sm font-bold text-[#171717]">
-                    {order.food_item} · {order.restaurant}
-                  </h2>
-                  <p className="text-xs text-neutral-500">Deliver to: {order.location}</p>
                 </div>
 
-                <div className="flex items-center gap-3">
-                  {order.price_inr !== null && (
-                    <span className="font-mono text-sm font-semibold text-[#171717]">
-                      {formatInr(order.price_inr)}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigate(`/tracking/${order.order_id}`);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-1.5 text-xs font-semibold text-[#171717] hover:border-[#FC8019] hover:text-[#FC8019]"
-                  >
-                    <MapPinned className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
-                    Track
-                  </button>
-                </div>
-              </div>
+                <dl className="grid grid-cols-2 gap-3 border-t border-[#F5F5F5] pt-3 text-xs sm:grid-cols-4">
+                  <div>
+                    <dt className="text-neutral-500">Live ETA</dt>
+                    <dd className="mt-0.5 font-mono font-medium text-[#171717]">
+                      {order.state === 'DELIVERED'
+                        ? 'Delivered'
+                        : formatMinutes(order.live_eta_mins)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-neutral-500">KOT Trigger</dt>
+                    <dd className="mt-0.5 font-mono text-[#171717]">
+                      {formatSimClock(order.kot_trigger_time)} ({kotCountdown})
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-neutral-500">Target Time</dt>
+                    <dd className="mt-0.5 inline-flex items-center gap-1 font-mono text-[#171717]">
+                      <Clock className="h-3 w-3 text-[#FC8019]" aria-hidden="true" />
+                      {order.target_time ? formatSimClock(order.target_time) : 'Immediate'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-neutral-500">Assigned Rider</dt>
+                    <dd className="mt-0.5 font-mono text-[#171717]">
+                      {order.rider_id ?? 'Unassigned'}
+                    </dd>
+                  </div>
+                </dl>
 
-              <dl className="grid grid-cols-2 gap-3 border-t border-[#F5F5F5] pt-3 text-xs sm:grid-cols-4">
-                <div>
-                  <dt className="text-neutral-500">Live ETA</dt>
-                  <dd className="mt-0.5 font-mono font-medium text-[#171717]">
-                    {order.state === 'DELIVERED' ? 'Delivered' : formatMinutes(order.live_eta_mins)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-neutral-500">KOT Trigger</dt>
-                  <dd className="mt-0.5 font-mono text-[#171717]">
-                    {formatSimClock(order.kot_trigger_time)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-neutral-500">Target Time</dt>
-                  <dd className="mt-0.5 inline-flex items-center gap-1 font-mono text-[#171717]">
-                    <Clock className="h-3 w-3 text-[#FC8019]" aria-hidden="true" />
-                    {order.target_time ? formatSimClock(order.target_time) : 'Immediate'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-neutral-500">Assigned Rider</dt>
-                  <dd className="mt-0.5 font-mono text-[#171717]">
-                    {order.rider_id ?? 'Unassigned'}
-                  </dd>
-                </div>
-              </dl>
-            </article>
-          ))}
+                {isScheduled && (
+                  <div className="border-t border-[#F5F5F5] pt-3">
+                    <ScheduledDeliveryTimeline
+                      state={order.state}
+                      createdAt={order.created_at}
+                      targetTime={order.target_time}
+                      kotTriggerTime={order.kot_trigger_time}
+                      kotFired={order.kot_fired}
+                      kptRemainingMins={order.kpt_remaining_mins}
+                      simTimeIso={snapshot?.sim_time}
+                    />
+                  </div>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

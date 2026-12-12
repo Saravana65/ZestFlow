@@ -16,6 +16,7 @@ import type {
   RestaurantMenuResponse,
   RestaurantPulseResponse,
   RestaurantsListResponse,
+  ScheduleEstimateResponse,
   SearchResponse,
 } from '../src/types/catalogue';
 import type {
@@ -780,6 +781,59 @@ export class MockSimulationEngine {
       active_algorithm: activeAlgorithm,
       opportunities,
       total_eligible_riders: opportunities.filter((o) => o.eligible_for_pooling).length,
+    };
+  }
+
+  public estimateSchedule(rawInput: unknown): ScheduleEstimateResponse {
+    if (typeof rawInput !== 'object' || rawInput === null) {
+      throw new MockApiError(422, 'Invalid schedule estimate payload');
+    }
+    const body = rawInput as {
+      restaurant?: string;
+      food_item?: string;
+      target_time?: string | null;
+      kpt_mins?: number;
+      transit_mins?: number;
+    };
+    const restaurant = body.restaurant ?? 'Mehfil Biryani';
+    const foodItem = body.food_item ?? 'Chicken Dum Biryani';
+    const kpt = body.kpt_mins ?? 12.0;
+    const transit = body.transit_mins ?? 6.0;
+    const opBuffer = 2.0;
+    const handoverBuffer = 1.0;
+
+    const targetMs = body.target_time ? Date.parse(body.target_time) : this.simTimeMs + 30 * 60_000;
+    if (Number.isNaN(targetMs)) {
+      throw new MockApiError(422, 'target_time must be valid timezone-aware ISO 8601');
+    }
+    const leadMs = (kpt + transit + opBuffer) * 60_000;
+    const kotMs = targetMs - leadMs;
+    const feasible = kotMs >= this.simTimeMs;
+
+    return {
+      feasible,
+      restaurant,
+      food_item: foodItem,
+      target_time: body.target_time ?? null,
+      kot_trigger_time: formatKolkataIso(Math.max(this.simTimeMs, kotMs)),
+      estimated_food_ready_time: formatKolkataIso(Math.max(this.simTimeMs, kotMs) + kpt * 60_000),
+      planned_rider_dispatch_time: formatKolkataIso(
+        Math.max(this.simTimeMs, kotMs) + (kpt - 2) * 60_000,
+      ),
+      predicted_delivery_time: formatKolkataIso(feasible ? targetMs : this.simTimeMs + leadMs),
+      estimated_kpt_mins: kpt,
+      min_kpt_mins: Math.max(2, kpt - 2),
+      max_kpt_mins: kpt + 4,
+      estimated_transit_mins: transit,
+      operational_buffer_mins: opBuffer,
+      handover_buffer_mins: handoverBuffer,
+      freshness_limit_mins: 25.0,
+      kitchen_slot_available: true,
+      delivery_slot_available: true,
+      alternative_slots: feasible ? [] : [formatKolkataIso(this.simTimeMs + leadMs + 10 * 60_000)],
+      reason: feasible
+        ? null
+        : 'Requested time is earlier than minimum preparation + transit lead time',
     };
   }
 

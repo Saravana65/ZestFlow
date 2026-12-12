@@ -212,7 +212,7 @@ describe('Phase 4 map utilities and animation', () => {
     });
 
     expect(screen.getByText('Awaiting assignment')).toBeInTheDocument();
-    expect(screen.getByLabelText('Order progress timeline')).toBeInTheDocument();
+    expect(screen.getByLabelText('Scheduled delivery timeline')).toBeInTheDocument();
     expect(screen.queryByText(/Actual Cost/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Chaos Laboratory/i)).not.toBeInTheDocument();
   });

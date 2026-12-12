@@ -1,15 +1,18 @@
 import { useMemo, useState } from 'react';
-import { Bike, CheckCircle2, Clock, MapPin, MapPinned } from 'lucide-react';
+import { AlertTriangle, Bike, Clock, MapPin, MapPinned } from 'lucide-react';
+import { PunctualityBadge } from '../../components/PunctualityBadge';
+import { ScheduledDeliveryTimeline } from '../../components/ScheduledDeliveryTimeline';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import { fetchOrderDetail, fetchOrders } from '../../services/apiClient';
 import type { ConnectionStatus } from '../../store/simulationStore';
-import type { OrderSnapshot, OrderState } from '../../types/simulation';
+import type { OrderSnapshot, SimulationSnapshot } from '../../types/simulation';
 import {
   formatMinutes,
   formatOrderStateLabel,
   formatRiderStateLabel,
   formatSimClock,
 } from '../../utils/formatters';
+import { evaluatePunctuality } from '../../utils/scheduling';
 import { DeliveryMap } from './DeliveryMap';
 
 interface LiveTrackingPageProps {
@@ -17,22 +20,6 @@ interface LiveTrackingPageProps {
   snapshot: SimulationSnapshot | null;
   connectionStatus: ConnectionStatus;
   isLiveDataInterrupted: boolean;
-}
-
-import type { SimulationSnapshot } from '../../types/simulation';
-
-const TIMELINE_STEPS: readonly { state: OrderState; label: string }[] = [
-  { state: 'KOT_FIRED_PREPARING', label: 'Preparing in Kitchen' },
-  { state: 'RIDER_WAITING_AT_RESTAURANT', label: 'Rider at Restaurant' },
-  { state: 'OUT_FOR_DELIVERY', label: 'Out for Delivery' },
-  { state: 'DELIVERED', label: 'Delivered' },
-];
-
-function stepIndexForState(state: OrderState): number {
-  if (state === 'SCHEDULED_HOLD') {
-    return -1;
-  }
-  return TIMELINE_STEPS.findIndex((s) => s.state === state);
 }
 
 export function LiveTrackingPage({
@@ -130,8 +117,24 @@ export function LiveTrackingPage({
 
   const mapRiders = useMemo(() => (assignedRider ? [assignedRider] : []), [assignedRider]);
 
+  const disruptionNotice = useMemo(() => {
+    if (!resolvedOrder) {
+      return null;
+    }
+    if (resolvedOrder.kpt_remaining_mins > resolvedOrder.kpt_total_mins) {
+      return 'Kitchen preparation is taking longer than expected.';
+    }
+    if (
+      assignedRider &&
+      assignedRider.segment_traffic_multipliers.some((multiplier) => multiplier >= 1.5)
+    ) {
+      return 'Traffic congestion may affect your arrival time.';
+    }
+    return null;
+  }, [resolvedOrder, assignedRider]);
+
   const error = ordersQuery.error ?? detailQuery.error;
-  const activeStepIdx = resolvedOrder ? stepIndexForState(resolvedOrder.state) : -1;
+  const punctuality = resolvedOrder ? evaluatePunctuality(resolvedOrder, snapshot?.sim_time) : null;
 
   return (
     <div className="space-y-5">
@@ -176,7 +179,17 @@ export function LiveTrackingPage({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_340px] items-start">
+      {disruptionNotice && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+          <span>{disruptionNotice}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_360px] items-start">
         <DeliveryMap
           riders={mapRiders}
           orders={mapOrders}
@@ -200,7 +213,7 @@ export function LiveTrackingPage({
             </p>
           ) : (
             <div className="space-y-4">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-mono font-semibold text-neutral-600">
                   {resolvedOrder.order_id}
                 </span>
@@ -214,41 +227,19 @@ export function LiveTrackingPage({
                 <p className="text-xs text-neutral-600">{resolvedOrder.restaurant}</p>
               </div>
 
-              {resolvedOrder.state === 'SCHEDULED_HOLD' ? (
-                <div className="rounded-lg border border-orange-200 bg-[#FFF3E8] p-3 text-xs text-orange-950 space-y-1">
-                  <p className="font-semibold">Scheduled Order Hold</p>
-                  <p>
-                    Kitchen preparation starts at{' '}
-                    <span className="font-mono">
-                      {formatSimClock(resolvedOrder.kot_trigger_time)}
-                    </span>
-                    .
-                  </p>
-                </div>
-              ) : (
-                <ol aria-label="Order progress timeline" className="space-y-2">
-                  {TIMELINE_STEPS.map((step, idx) => {
-                    const completed = idx <= activeStepIdx;
-                    return (
-                      <li key={step.state} className="flex items-center gap-2.5 text-xs">
-                        <CheckCircle2
-                          className={`h-4 w-4 shrink-0 ${
-                            completed ? 'text-[#FC8019]' : 'text-neutral-300'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span
-                          className={
-                            completed ? 'font-semibold text-[#171717]' : 'text-neutral-400'
-                          }
-                        >
-                          {step.label}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ol>
+              {resolvedOrder.target_time && punctuality && (
+                <PunctualityBadge punctuality={punctuality} />
               )}
+
+              <ScheduledDeliveryTimeline
+                state={resolvedOrder.state}
+                createdAt={resolvedOrder.created_at}
+                targetTime={resolvedOrder.target_time}
+                kotTriggerTime={resolvedOrder.kot_trigger_time}
+                kotFired={resolvedOrder.kot_fired}
+                kptRemainingMins={resolvedOrder.kpt_remaining_mins}
+                simTimeIso={snapshot?.sim_time}
+              />
 
               <dl className="space-y-2.5 border-t border-[#F5F5F5] pt-3 text-xs">
                 <div className="flex items-center justify-between">
