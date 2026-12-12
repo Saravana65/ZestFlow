@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import { Activity, Compass, ListTree } from 'lucide-react';
-import { useSnapshotEvents } from '../../hooks/useSnapshotEvents';
+import {
+  mergeBoundedEvents,
+  useSnapshotEvents,
+  type SnapshotEvent,
+} from '../../hooks/useSnapshotEvents';
 import type { SimulationSnapshot } from '../../types/simulation';
 import { formatAlgorithmLabel, formatMinutes, formatSimClock } from '../../utils/formatters';
 
@@ -8,15 +12,18 @@ interface RoutingIntelligencePanelProps {
   snapshot: SimulationSnapshot | null;
   selectedRiderId?: string;
   onSelectRider?: (riderId: string) => void;
+  extraEvents?: SnapshotEvent[];
 }
 
 export function RoutingIntelligencePanel({
   snapshot,
   selectedRiderId: controlledRiderId,
   onSelectRider,
+  extraEvents = [],
 }: RoutingIntelligencePanelProps) {
   const [internalRiderId, setInternalRiderId] = useState<string>('');
-  const events = useSnapshotEvents(snapshot);
+  const snapshotEvents = useSnapshotEvents(snapshot);
+  const events = mergeBoundedEvents(snapshotEvents, extraEvents);
 
   const effectiveRiderId = controlledRiderId ?? internalRiderId;
   const riders = snapshot?.riders ?? [];
@@ -162,9 +169,20 @@ export function RoutingIntelligencePanel({
                 key={event.id}
                 className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-2 text-xs"
               >
-                <span className="font-mono text-[10px] text-neutral-500">
-                  {formatSimClock(event.simTime)}
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] text-neutral-500">
+                    {formatSimClock(event.simTime)}
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                      event.source === 'REQUEST'
+                        ? 'bg-[#FFF3E8] text-[#FC8019]'
+                        : 'bg-white text-neutral-600 border border-[#E5E5E5]'
+                    }`}
+                  >
+                    {event.source === 'REQUEST' ? 'OPERATOR' : 'BACKEND'}
+                  </span>
+                </div>
                 <p className="mt-0.5 text-neutral-800">{event.message}</p>
               </li>
             ))}
