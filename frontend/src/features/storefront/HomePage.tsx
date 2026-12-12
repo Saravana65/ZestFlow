@@ -202,26 +202,44 @@ export function HomePage({ snapshot, onNavigate }: HomePageProps) {
           )}
         </div>
 
-        <div className="flex items-center justify-between rounded-xl border border-[#E5E5E5] bg-white p-5">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FC8019]">
-              <Layers className="h-4 w-4" aria-hidden="true" />
-              <span>Food Pooling</span>
+        <div className="flex flex-col sm:flex-row items-stretch justify-between gap-4 rounded-xl border border-[#E5E5E5] bg-white p-5">
+          <div className="flex flex-1 flex-col justify-between space-y-2">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FC8019]">
+                <Layers className="h-4 w-4" aria-hidden="true" />
+                <span>Food Pooling</span>
+              </div>
+              <h3 className="text-base font-bold text-[#171717]">Better deliveries, together.</h3>
+              <p className="text-xs text-neutral-600">
+                Intelligent campus delivery pooling connects nearby orders while protecting food
+                freshness.
+              </p>
+              <p className="text-[11px] text-neutral-500">
+                Inspect live rider capacity and 10-minute freshness headroom across campus zones.
+              </p>
             </div>
-            <h3 className="text-sm font-bold text-[#171717]">Freshness-safe campus batching</h3>
-            <p className="text-xs text-neutral-500">
-              Inspect live rider capacity and 10-minute freshness headroom across campus zones.
-            </p>
+            <div>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigate('/pooling');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] px-3.5 py-2 text-xs font-semibold text-[#171717] hover:border-[#FC8019] hover:text-[#FC8019]"
+              >
+                <Layers className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
+                Explore Food Pooling
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              onNavigate('/pooling');
-            }}
-            className="shrink-0 rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-xs font-semibold text-[#171717] hover:border-[#FC8019] hover:text-[#FC8019]"
-          >
-            Check Pooling
-          </button>
+          {restaurants[1] && (
+            <div className="hidden sm:block w-32 shrink-0 overflow-hidden rounded-lg bg-[#F5F5F5]">
+              <SafeImage
+                src={restaurants[1].image_url}
+                alt={restaurants[1].name}
+                className="h-full w-full"
+              />
+            </div>
+          )}
         </div>
       </section>
     </div>

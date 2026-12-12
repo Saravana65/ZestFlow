@@ -1,20 +1,35 @@
 import { useState } from 'react';
 import { CheckCircle2, Info, Layers, RefreshCw } from 'lucide-react';
 import { useAsyncData } from '../../hooks/useAsyncData';
-import { fetchPoolingEligible } from '../../services/apiClient';
+import { fetchPoolingEligible, fetchRestaurants } from '../../services/apiClient';
 import { useLocationStore } from '../../store/locationStore';
+import { useSimulationStore } from '../../store/simulationStore';
 import { formatMinutes, formatRiderStateLabel } from '../../utils/formatters';
 
 export function FoodPoolingPage() {
+  const locations = useLocationStore((state) => state.locations);
   const selectedLocationId = useLocationStore((state) => state.selectedLocationId);
+  const setSelectedLocationId = useLocationStore((state) => state.setSelectedLocationId);
+  const isStale = useSimulationStore((state) => state.isStale);
+
+  const [selectedRestaurantId, setSelectedRestaurantId] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
 
+  const restaurantsQuery = useAsyncData('pooling-restaurants', (signal) =>
+    fetchRestaurants({ availableOnly: true }, { signal }),
+  );
+  const restaurants = restaurantsQuery.data?.restaurants ?? [];
+
   const { data, loading, error } = useAsyncData(
-    `pooling:${selectedLocationId}:${String(refreshTick)}`,
+    `pooling:${selectedRestaurantId}:${selectedLocationId}:${String(refreshTick)}`,
     (signal) =>
-      fetchPoolingEligible(selectedLocationId ? { locationId: selectedLocationId } : {}, {
-        signal,
-      }),
+      fetchPoolingEligible(
+        {
+          ...(selectedRestaurantId ? { restaurantId: selectedRestaurantId } : {}),
+          ...(selectedLocationId ? { locationId: selectedLocationId } : {}),
+        },
+        { signal },
+      ),
   );
 
   return (
@@ -37,11 +52,64 @@ export function FoodPoolingPage() {
         </button>
       </div>
 
+      <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#E5E5E5] bg-white p-4 sm:grid-cols-2">
+        <div>
+          <label
+            htmlFor="pooling-restaurant-select"
+            className="block text-xs font-medium text-neutral-600"
+          >
+            Restaurant (optional filter)
+          </label>
+          <select
+            id="pooling-restaurant-select"
+            value={selectedRestaurantId}
+            onChange={(e) => {
+              setSelectedRestaurantId(e.target.value);
+            }}
+            className="mt-1 w-full rounded-lg border border-[#E5E5E5] bg-white px-3 py-1.5 text-xs text-[#171717] focus:border-[#FC8019] focus:outline-none"
+          >
+            <option value="">All campus restaurants</option>
+            {restaurants.map((r) => (
+              <option key={r.restaurant_id} value={r.restaurant_id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="pooling-location-select"
+            className="block text-xs font-medium text-neutral-600"
+          >
+            Campus Delivery Location
+          </label>
+          <select
+            id="pooling-location-select"
+            value={selectedLocationId}
+            onChange={(e) => {
+              setSelectedLocationId(e.target.value);
+            }}
+            className="mt-1 w-full rounded-lg border border-[#E5E5E5] bg-white px-3 py-1.5 text-xs text-[#171717] focus:border-[#FC8019] focus:outline-none"
+          >
+            {locations.length === 0 ? (
+              <option value="">All campus locations</option>
+            ) : (
+              locations.map((loc) => (
+                <option key={loc.location_id} value={loc.location_id}>
+                  {loc.name}
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+      </div>
+
       <div className="rounded-xl border border-[#E5E5E5] bg-white p-4 text-xs text-neutral-600 flex items-start gap-2.5">
         <Info className="h-4 w-4 shrink-0 text-[#FC8019] mt-0.5" aria-hidden="true" />
         <div className="space-y-1">
           <p className="font-semibold text-[#171717]">
-            How Freshness-Constrained Campus Pooling Works
+            Advisory Pooling Eligibility (Backend-Authoritative)
           </p>
           <p>
             The backend evaluates pooling eligibility using active rider carrying capacity (at least
@@ -51,6 +119,15 @@ export function FoodPoolingPage() {
           </p>
         </div>
       </div>
+
+      {isStale && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900"
+        >
+          Live simulation stream is stale; pooling availability may have changed.
+        </div>
+      )}
 
       {loading && (
         <div className="h-40 animate-pulse rounded-xl border border-[#E5E5E5] bg-[#F5F5F5]" />

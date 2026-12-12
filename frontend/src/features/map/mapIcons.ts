@@ -4,14 +4,19 @@ export function createRiderScooterIcon(
   riderId: string,
   bearing: number,
   selected: boolean,
+  pooledCount = 1,
 ): L.DivIcon {
   const ring = selected ? '#171717' : '#FFFFFF';
   const fill = selected ? '#EA580C' : '#FC8019';
+  const poolBadge =
+    pooledCount > 1
+      ? `<span style="margin-left:2px;padding:0 3px;border-radius:4px;background:#FC8019;color:#FFFFFF;font-size:9px;font-weight:700;">x${String(pooledCount)}</span>`
+      : '';
 
   return L.divIcon({
     className: 'zestflow-rider-marker',
-    iconSize: [38, 38],
-    iconAnchor: [19, 19],
+    iconSize: [44, 40],
+    iconAnchor: [22, 20],
     popupAnchor: [0, -18],
     html: `
       <div style="display:flex;flex-direction:column;align-items:center;pointer-events:auto;">
@@ -20,7 +25,10 @@ export function createRiderScooterIcon(
             <path d="M12 2L19 21L12 17L5 21L12 2Z" />
           </svg>
         </div>
-        <span style="margin-top:2px;padding:0 4px;border-radius:4px;background:#171717;color:#FFFFFF;font-size:10px;font-weight:700;line-height:14px;font-family:monospace;">${riderId}</span>
+        <div style="margin-top:2px;display:flex;align-items:center;">
+          <span style="padding:0 4px;border-radius:4px;background:#171717;color:#FFFFFF;font-size:10px;font-weight:700;line-height:14px;font-family:monospace;">${riderId}</span>
+          ${poolBadge}
+        </div>
       </div>
     `,
   });

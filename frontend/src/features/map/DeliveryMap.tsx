@@ -444,7 +444,12 @@ export function DeliveryMap({
               <Marker
                 key={rider.rider_id}
                 position={pos}
-                icon={createRiderScooterIcon(rider.rider_id, bearing, isSelected)}
+                icon={createRiderScooterIcon(
+                  rider.rider_id,
+                  bearing,
+                  isSelected,
+                  rider.pooled_order_ids.length,
+                )}
                 eventHandlers={
                   onSelectRider
                     ? {

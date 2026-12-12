@@ -5,6 +5,8 @@ import { ChaosLabPanel } from '../chaos/ChaosLabPanel';
 import { DeliveryMap, type SelectedSegmentInfo } from '../map/DeliveryMap';
 import { OrderManagementPanel } from '../orders/OrderManagementPanel';
 import { OverviewMetrics } from './OverviewMetrics';
+import { PoolingComparisonPanel } from './PoolingComparisonPanel';
+import { PoolingIntelligencePanel } from './PoolingIntelligencePanel';
 import { RoutingIntelligencePanel } from './RoutingIntelligencePanel';
 import { ScheduledIntelligencePanel } from './ScheduledIntelligencePanel';
 
@@ -79,6 +81,7 @@ export function SimulationLabPage({
               setSelectedSegmentIndex(idx);
             }}
           />
+          <PoolingComparisonPanel snapshot={snapshot} />
         </div>
 
         <div className="flex flex-col gap-4 min-w-0">
@@ -90,6 +93,7 @@ export function SimulationLabPage({
               setSelectedSegmentIndex(0);
             }}
           />
+          <PoolingIntelligencePanel snapshot={snapshot} selectedRiderId={resolvedRiderId} />
           <ScheduledIntelligencePanel snapshot={snapshot} />
         </div>
       </div>

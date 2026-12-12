@@ -118,12 +118,15 @@ export function ChaosLabPanel({
       'pool',
       () =>
         spawnPoolOrder({
-          restaurant: 'Mehfil Biryani',
-          food_item: 'Chicken Dum Biryani',
-          location: 'Hostel Gate 2',
+          restaurant_id: 'REST_MEHFIL',
+          menu_item_id: 'ITEM_MEHFIL_CHICKEN_BIRYANI',
+          location_id: 'LOC_HOSTEL_GATE_2',
           target_time: null,
         }),
-      (res) => `Spawned pool order ${res.order_id ?? ''}`.trim(),
+      (res) => {
+        const typed = res as { order_id?: string; rider_id?: string | null; is_pooled?: boolean };
+        return `Spawned ${typed.order_id ?? 'order'} (pooled: ${String(Boolean(typed.is_pooled))}, rider: ${typed.rider_id ?? 'unassigned'})`;
+      },
     );
   };
 
