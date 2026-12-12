@@ -10,9 +10,19 @@ import type { SimulationSnapshot } from '../../types/simulation';
 
 interface ChaosLabPanelProps {
   snapshot: SimulationSnapshot | null;
+  selectedRiderId?: string;
+  selectedSegmentIndex?: number;
+  onSelectRider?: (riderId: string) => void;
+  onSelectSegmentIndex?: (segmentIndex: number) => void;
 }
 
-export function ChaosLabPanel({ snapshot }: ChaosLabPanelProps) {
+export function ChaosLabPanel({
+  snapshot,
+  selectedRiderId: controlledRiderId,
+  selectedSegmentIndex: controlledSegmentIdx,
+  onSelectRider,
+  onSelectSegmentIndex,
+}: ChaosLabPanelProps) {
   const activeRiders =
     snapshot?.riders.filter(
       (r) => r.state !== 'IDLE' && r.segment_traffic_multipliers.length > 0,
@@ -22,8 +32,8 @@ export function ChaosLabPanel({ snapshot }: ChaosLabPanelProps) {
       (o) => o.state === 'KOT_FIRED_PREPARING' || o.state === 'RIDER_WAITING_AT_RESTAURANT',
     ) ?? [];
 
-  const [selectedRiderId, setSelectedRiderId] = useState('');
-  const [segmentIndex, setSegmentIndex] = useState(0);
+  const [internalRiderId, setInternalRiderId] = useState('');
+  const [internalSegmentIndex, setInternalSegmentIndex] = useState(0);
   const [trafficMultiplier, setTrafficMultiplier] = useState(3.0);
 
   const [selectedOrderId, setSelectedOrderId] = useState('');
@@ -34,11 +44,15 @@ export function ChaosLabPanel({ snapshot }: ChaosLabPanelProps) {
     null,
   );
 
-  const resolvedRider = activeRiders.find((r) => r.rider_id === selectedRiderId) ?? activeRiders[0];
+  const effectiveRiderId = controlledRiderId ?? internalRiderId;
+  const effectiveSegmentIdx = controlledSegmentIdx ?? internalSegmentIndex;
+
+  const resolvedRider =
+    activeRiders.find((r) => r.rider_id === effectiveRiderId) ?? activeRiders[0];
   const maxSegmentIdx = resolvedRider
     ? Math.max(0, resolvedRider.segment_traffic_multipliers.length - 1)
     : 0;
-  const clampedSegmentIdx = Math.min(segmentIndex, maxSegmentIdx);
+  const clampedSegmentIdx = Math.min(effectiveSegmentIdx, maxSegmentIdx);
 
   const resolvedOrder =
     eligibleKitchenOrders.find((o) => o.order_id === selectedOrderId) ?? eligibleKitchenOrders[0];
@@ -151,8 +165,10 @@ export function ChaosLabPanel({ snapshot }: ChaosLabPanelProps) {
                 value={resolvedRider?.rider_id ?? ''}
                 disabled={activeRiders.length === 0}
                 onChange={(e) => {
-                  setSelectedRiderId(e.target.value);
-                  setSegmentIndex(0);
+                  setInternalRiderId(e.target.value);
+                  setInternalSegmentIndex(0);
+                  onSelectRider?.(e.target.value);
+                  onSelectSegmentIndex?.(0);
                 }}
                 className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 disabled:bg-neutral-100 disabled:text-neutral-400"
               >
@@ -177,7 +193,9 @@ export function ChaosLabPanel({ snapshot }: ChaosLabPanelProps) {
                 value={String(clampedSegmentIdx)}
                 disabled={!resolvedRider}
                 onChange={(e) => {
-                  setSegmentIndex(Number(e.target.value));
+                  const next = Number(e.target.value);
+                  setInternalSegmentIndex(next);
+                  onSelectSegmentIndex?.(next);
                 }}
                 className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 disabled:bg-neutral-100 disabled:text-neutral-400"
               >

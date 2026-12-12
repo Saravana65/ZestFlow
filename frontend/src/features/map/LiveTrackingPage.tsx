@@ -1,21 +1,38 @@
 import { useMemo, useState } from 'react';
-import { Bike, MapPin, MapPinned } from 'lucide-react';
+import { Bike, CheckCircle2, Clock, MapPin, MapPinned } from 'lucide-react';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import { fetchOrderDetail, fetchOrders } from '../../services/apiClient';
 import type { ConnectionStatus } from '../../store/simulationStore';
-import type { SimulationSnapshot } from '../../types/simulation';
+import type { OrderSnapshot, OrderState } from '../../types/simulation';
 import {
   formatMinutes,
   formatOrderStateLabel,
   formatRiderStateLabel,
+  formatSimClock,
 } from '../../utils/formatters';
-import { MapViewportPanel } from './MapViewportPanel';
+import { DeliveryMap } from './DeliveryMap';
 
 interface LiveTrackingPageProps {
   initialOrderId?: string;
   snapshot: SimulationSnapshot | null;
   connectionStatus: ConnectionStatus;
   isLiveDataInterrupted: boolean;
+}
+
+import type { SimulationSnapshot } from '../../types/simulation';
+
+const TIMELINE_STEPS: readonly { state: OrderState; label: string }[] = [
+  { state: 'KOT_FIRED_PREPARING', label: 'Preparing in Kitchen' },
+  { state: 'RIDER_WAITING_AT_RESTAURANT', label: 'Rider at Restaurant' },
+  { state: 'OUT_FOR_DELIVERY', label: 'Out for Delivery' },
+  { state: 'DELIVERED', label: 'Delivered' },
+];
+
+function stepIndexForState(state: OrderState): number {
+  if (state === 'SCHEDULED_HOLD') {
+    return -1;
+  }
+  return TIMELINE_STEPS.findIndex((s) => s.state === state);
 }
 
 export function LiveTrackingPage({
@@ -82,7 +99,39 @@ export function LiveTrackingPage({
     return snapshot.riders.find((r) => r.rider_id === resolvedOrder.rider_id) ?? null;
   }, [snapshot, resolvedOrder]);
 
+  const mapOrders: OrderSnapshot[] = useMemo(() => {
+    if (!resolvedOrder) {
+      return [];
+    }
+    return [
+      {
+        order_id: resolvedOrder.order_id,
+        rider_id: resolvedOrder.rider_id,
+        restaurant: resolvedOrder.restaurant,
+        food_item: resolvedOrder.food_item,
+        location: resolvedOrder.location,
+        restaurant_coords: resolvedOrder.restaurant_coords,
+        drop_coords: resolvedOrder.drop_coords,
+        state: resolvedOrder.state,
+        created_at: resolvedOrder.created_at,
+        target_time: resolvedOrder.target_time,
+        kot_trigger_time: resolvedOrder.kot_trigger_time,
+        kot_fired: resolvedOrder.kot_fired,
+        kpt_remaining_mins: resolvedOrder.kpt_remaining_mins,
+        live_eta_mins: resolvedOrder.live_eta_mins,
+        freshness_limit_mins: resolvedOrder.freshness_limit_mins,
+        freshness_remaining_mins: resolvedOrder.freshness_remaining_mins,
+        live_pulse_score: resolvedOrder.live_pulse_score,
+        review_tags: resolvedOrder.review_tags,
+        is_pooled: resolvedOrder.is_pooled,
+      },
+    ];
+  }, [resolvedOrder]);
+
+  const mapRiders = useMemo(() => (assignedRider ? [assignedRider] : []), [assignedRider]);
+
   const error = ordersQuery.error ?? detailQuery.error;
+  const activeStepIdx = resolvedOrder ? stepIndexForState(resolvedOrder.state) : -1;
 
   return (
     <div className="space-y-5">
@@ -128,84 +177,122 @@ export function LiveTrackingPage({
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_340px] items-start">
-        <MapViewportPanel
-          snapshot={snapshot}
-          connectionStatus={connectionStatus}
-          isLiveDataInterrupted={isLiveDataInterrupted}
+        <DeliveryMap
+          riders={mapRiders}
+          orders={mapOrders}
+          isStale={isLiveDataInterrupted}
+          loading={snapshot === null && connectionStatus === 'connecting'}
+          unavailable={
+            snapshot === null && connectionStatus !== 'connecting' && isLiveDataInterrupted
+          }
+          {...(assignedRider ? { selectedRiderId: assignedRider.rider_id } : {})}
+          title="Live Delivery Map"
         />
 
         <aside className="rounded-xl border border-[#E5E5E5] bg-white p-5 space-y-4">
           <h2 className="text-sm font-bold text-[#171717] border-b border-[#F5F5F5] pb-3">
-            Tracking Details
+            Order Status
           </h2>
 
           {!resolvedOrder ? (
             <p className="text-xs text-neutral-500">
-              Select an order to view live pickup, drop-off, and rider telemetry.
+              Select an order to track its live delivery progress.
             </p>
           ) : (
-            <dl className="space-y-3 text-xs">
-              <div>
-                <dt className="text-neutral-500">Order &amp; Status</dt>
-                <dd className="mt-0.5 flex items-center justify-between font-semibold text-[#171717]">
-                  <span>{resolvedOrder.order_id}</span>
-                  <span className="rounded-full bg-[#FFF3E8] px-2.5 py-0.5 text-[#FC8019]">
-                    {formatOrderStateLabel(resolvedOrder.state)}
-                  </span>
-                </dd>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-mono font-semibold text-neutral-600">
+                  {resolvedOrder.order_id}
+                </span>
+                <span className="rounded-full bg-[#FFF3E8] px-2.5 py-0.5 font-semibold text-[#FC8019]">
+                  {formatOrderStateLabel(resolvedOrder.state)}
+                </span>
               </div>
 
               <div>
-                <dt className="text-neutral-500">Item</dt>
-                <dd className="mt-0.5 font-medium text-[#171717]">
-                  {resolvedOrder.food_item} · {resolvedOrder.restaurant}
-                </dd>
+                <p className="text-sm font-bold text-[#171717]">{resolvedOrder.food_item}</p>
+                <p className="text-xs text-neutral-600">{resolvedOrder.restaurant}</p>
               </div>
 
-              <div className="rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] p-3 space-y-1.5">
-                <div className="flex items-center gap-1.5 font-medium text-[#171717]">
-                  <MapPin className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
-                  <span>Pickup &rarr; Destination</span>
+              {resolvedOrder.state === 'SCHEDULED_HOLD' ? (
+                <div className="rounded-lg border border-orange-200 bg-[#FFF3E8] p-3 text-xs text-orange-950 space-y-1">
+                  <p className="font-semibold">Scheduled Order Hold</p>
+                  <p>
+                    Kitchen preparation starts at{' '}
+                    <span className="font-mono">
+                      {formatSimClock(resolvedOrder.kot_trigger_time)}
+                    </span>
+                    .
+                  </p>
                 </div>
-                <p className="font-mono text-[11px] text-neutral-600">
-                  Pickup: [{resolvedOrder.restaurant_coords[0].toFixed(4)},{' '}
-                  {resolvedOrder.restaurant_coords[1].toFixed(4)}]
-                </p>
-                <p className="font-mono text-[11px] text-neutral-600">
-                  Drop ({resolvedOrder.location}): [{resolvedOrder.drop_coords[0].toFixed(4)},{' '}
-                  {resolvedOrder.drop_coords[1].toFixed(4)}]
-                </p>
-              </div>
+              ) : (
+                <ol aria-label="Order progress timeline" className="space-y-2">
+                  {TIMELINE_STEPS.map((step, idx) => {
+                    const completed = idx <= activeStepIdx;
+                    return (
+                      <li key={step.state} className="flex items-center gap-2.5 text-xs">
+                        <CheckCircle2
+                          className={`h-4 w-4 shrink-0 ${
+                            completed ? 'text-[#FC8019]' : 'text-neutral-300'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span
+                          className={
+                            completed ? 'font-semibold text-[#171717]' : 'text-neutral-400'
+                          }
+                        >
+                          {step.label}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] p-2.5">
-                  <dt className="text-neutral-500">Live ETA</dt>
-                  <dd className="mt-0.5 font-mono font-semibold text-[#171717]">
+              <dl className="space-y-2.5 border-t border-[#F5F5F5] pt-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <dt className="inline-flex items-center gap-1.5 text-neutral-500">
+                    <MapPin className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
+                    Delivery Location
+                  </dt>
+                  <dd className="font-medium text-[#171717]">{resolvedOrder.location}</dd>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <dt className="inline-flex items-center gap-1.5 text-neutral-500">
+                    <Clock className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
+                    Live ETA
+                  </dt>
+                  <dd className="font-mono font-semibold text-[#171717]">
                     {resolvedOrder.state === 'DELIVERED'
                       ? 'Delivered'
                       : formatMinutes(resolvedOrder.live_eta_mins)}
                   </dd>
                 </div>
 
-                <div className="rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] p-2.5">
-                  <dt className="text-neutral-500">Assigned Rider</dt>
-                  <dd className="mt-0.5 inline-flex items-center gap-1 font-mono font-semibold text-[#171717]">
+                {resolvedOrder.target_time && (
+                  <div className="flex items-center justify-between">
+                    <dt className="text-neutral-500">Requested Delivery</dt>
+                    <dd className="font-mono text-[#171717]">
+                      {formatSimClock(resolvedOrder.target_time)}
+                    </dd>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between">
+                  <dt className="inline-flex items-center gap-1.5 text-neutral-500">
                     <Bike className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
+                    Assigned Rider
+                  </dt>
+                  <dd className="font-medium text-[#171717]">
                     {assignedRider
                       ? `${assignedRider.rider_id} (${formatRiderStateLabel(assignedRider.state)})`
-                      : (resolvedOrder.rider_id ?? 'Unassigned')}
+                      : (resolvedOrder.rider_id ?? 'Awaiting assignment')}
                   </dd>
                 </div>
-              </div>
-
-              {assignedRider && assignedRider.route_coords.length >= 2 && (
-                <p className="text-[11px] text-neutral-500">
-                  Live route active ({String(assignedRider.route_coords.length)} waypoints, segment{' '}
-                  {String(assignedRider.current_segment_idx + 1)} of{' '}
-                  {String(assignedRider.segment_traffic_multipliers.length)}).
-                </p>
-              )}
-            </dl>
+              </dl>
+            </div>
           )}
         </aside>
       </div>

@@ -6,14 +6,21 @@ import { formatAlgorithmLabel, formatMinutes, formatSimClock } from '../../utils
 
 interface RoutingIntelligencePanelProps {
   snapshot: SimulationSnapshot | null;
+  selectedRiderId?: string;
+  onSelectRider?: (riderId: string) => void;
 }
 
-export function RoutingIntelligencePanel({ snapshot }: RoutingIntelligencePanelProps) {
-  const [selectedRiderId, setSelectedRiderId] = useState<string>('');
+export function RoutingIntelligencePanel({
+  snapshot,
+  selectedRiderId: controlledRiderId,
+  onSelectRider,
+}: RoutingIntelligencePanelProps) {
+  const [internalRiderId, setInternalRiderId] = useState<string>('');
   const events = useSnapshotEvents(snapshot);
 
+  const effectiveRiderId = controlledRiderId ?? internalRiderId;
   const riders = snapshot?.riders ?? [];
-  const selectedRider = riders.find((r) => r.rider_id === selectedRiderId) ?? riders[0];
+  const selectedRider = riders.find((r) => r.rider_id === effectiveRiderId) ?? riders[0];
 
   const assignedOrders =
     snapshot && selectedRider
@@ -64,7 +71,8 @@ export function RoutingIntelligencePanel({ snapshot }: RoutingIntelligencePanelP
             value={selectedRider?.rider_id ?? ''}
             disabled={riders.length === 0}
             onChange={(e) => {
-              setSelectedRiderId(e.target.value);
+              setInternalRiderId(e.target.value);
+              onSelectRider?.(e.target.value);
             }}
             className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-900 focus:border-[#FC8019] focus:outline-none disabled:bg-neutral-100 disabled:text-neutral-400"
           >
