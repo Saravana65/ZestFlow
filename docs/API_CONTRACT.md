@@ -299,12 +299,22 @@ Authoritative REST and WebSocket specification shared between Backend (Person 1)
 
 ## Customer Storefront & Catalogue Extensions (Non-Breaking)
 
-> **Backward Compatibility**: All frozen Phase 1–4 endpoints and `WS /ws/simulation` (`contracts/simulation.schema.json`) remain **100% unchanged**. The extensions below support the DoorDash-inspired customer storefront while executing all routing, ETA, pooling, and reverse KOT scheduling through the live `SimulationEngine`. Formal JSON Schemas are published in [`contracts/catalogue.schema.json`](../contracts/catalogue.schema.json).
+> **Backward Compatibility**: All frozen Phase 1–4 endpoints and `WS /ws/simulation` (`contracts/simulation.schema.json`) remain **100% unchanged**. The extensions below support the DoorDash-inspired customer storefront while executing all routing, ETA, pooling, and reverse KOT scheduling through the live `SimulationEngine`. Formal JSON Schemas are published in [`contracts/catalogue.schema.json`](../contracts/catalogue.schema.json) and served live in FastAPI's `/openapi.json`.
+>
+> **Data & Media Conventions**:
+> - **Images**: Restaurant and food images are served via external HTTPS URLs (`https://images.unsplash.com/...`), not local static assets.
+> - **Demo Catalogue**: Restaurants and menu items represent a documented hackathon campus demo catalogue (`is_demo_catalogue: true`, `is_catalogue_estimate: true`), not live Swiggy merchant feeds.
+> - **Currency & Units**: All menu/order prices (`price_inr`) are in Indian Rupees (`INR`, `float > 0`); all durations (`estimated_kpt_mins`, `freshness_limit_mins`, `live_eta_mins`) are in minutes; all coordinates are `[latitude, longitude]`.
+> - **Enums**: `dietary_type` ∈ `{"VEG", "NON_VEG"}`; `location_type` ∈ `{"HOSTEL", "ACADEMIC", "GATE"}`; `state` ∈ `{"SCHEDULED_HOLD", "KOT_FIRED_PREPARING", "RIDER_WAITING_AT_RESTAURANT", "OUT_FOR_DELIVERY", "DELIVERED"}`; `active_algorithm` / `executed_algorithm` ∈ `{"A_STAR", "GREEDY_BEST_FIRST"}`; `confidence` ∈ `{"INSUFFICIENT_DATA", "LOW", "MEDIUM", "HIGH"}`.
+> - **Standard Error Formats**:
+>   - Domain/business errors (`404 Not Found`, `409 Conflict`, custom `422 Unprocessable Entity`): `{ "detail": "Unknown restaurant_id: REST_BAD" }`
+>   - Pydantic request/query validation errors (`422 Unprocessable Entity`): `{ "detail": [{ "type": "...", "loc": ["body" | "query", "..."], "msg": "...", "input": ... }] }`
 
 ### Backward-Compatible `POST /orders/create` & `POST /chaos/spawn-pool-order`
 
 Existing string-based requests (`restaurant`, `food_item`, `location`, `target_time`) continue to work identically. Storefront clients may optionally pass catalogue IDs (`restaurant_id`, `menu_item_id`, `location_id`) alongside or instead of raw strings:
 
+**Request (`application/json`)**:
 ```json
 {
   "restaurant_id": "REST_MEHFIL",
@@ -314,12 +324,22 @@ Existing string-based requests (`restaurant`, `food_item`, `location`, `target_t
 }
 ```
 
+**Response (`201 Created`)**:
+```json
+{
+  "success": true,
+  "order_id": "ORD_101",
+  "state": "KOT_FIRED_PREPARING"
+}
+```
+*(Returns `"state": "SCHEDULED_HOLD"` when `target_time` triggers reverse KOT scheduling in the future.)*
+
 **Validation & Error Rules**:
-- At least one of `restaurant` or `restaurant_id`, `food_item` or `menu_item_id`, and `location` or `location_id` must be provided (`HTTP 422`).
-- Unknown `restaurant_id`, `menu_item_id`, or `location_id` returns `HTTP 404`.
-- `menu_item_id` not belonging to `restaurant_id` returns `HTTP 422`.
-- Unavailable restaurant or menu item (`available: false`) returns `HTTP 409`.
-- Response remains frozen `HTTP 201`: `{ "success": true, "order_id": "ORD_101", "state": "KOT_FIRED_PREPARING" }` (or `"SCHEDULED_HOLD"` when `target_time` is scheduled).
+- Request body forbids extra unknown fields (`extra="forbid"`, `422`).
+- At least one of `restaurant` or `restaurant_id`, `food_item` or `menu_item_id`, and `location` or `location_id` must be provided (`422`).
+- Unknown `restaurant_id`, `menu_item_id`, or `location_id` → `404 Not Found`: `{ "detail": "Unknown restaurant_id: REST_BAD" }`.
+- `menu_item_id` not belonging to `restaurant_id` → `422 Unprocessable Entity`: `{ "detail": "menu_item_id 'ITEM_CREAM_BELGIAN_CHOC' does not belong to restaurant_id 'REST_MEHFIL'" }`.
+- Unavailable restaurant or menu item (`available: false`) → `409 Conflict`: `{ "detail": "Restaurant 'REST_MEHFIL' is currently unavailable" }`.
 
 ---
 
@@ -328,7 +348,7 @@ Existing string-based requests (`restaurant`, `food_item`, `location`, `target_t
 List campus-area demo restaurants with coordinates, availability, estimated KPT, and Live-Pulse summary.
 
 **Query Parameters**:
-- `cuisine` (`string`, optional): Case-insensitive cuisine category filter (e.g., `Biryani`, `Desserts`).
+- `cuisine` (`string`, optional, max length `64`): Case-insensitive substring filter across `cuisine_categories`.
 - `available_only` (`boolean`, default `true`): Filter to currently available restaurants.
 - `include_demo_pulse` (`boolean`, default `false`): Include demo review fixtures in `live_pulse_score`; defaults to `false` so unreviewed restaurants return `null`.
 
@@ -339,13 +359,13 @@ List campus-area demo restaurants with coordinates, availability, estimated KPT,
     {
       "restaurant_id": "REST_MEHFIL",
       "name": "Mehfil Biryani",
-      "cuisine_categories": ["Biryani", "Mughlai", "North Indian"],
-      "image_url": "https://images.unsplash.com/...",
-      "coords": [17.5190, 78.6300],
+      "cuisine_categories": ["Biryani", "Hyderabadi", "North Indian"],
+      "image_url": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=800&q=80",
+      "coords": [17.5165, 78.6272],
       "available": true,
       "estimated_kpt_mins": 14.0,
-      "campus_zone_id": "ZONE_KEESARA_EAST",
-      "address": "Keesara Main Road, Hyderabad, Telangana",
+      "campus_zone_id": "ZONE_KEESARA_HUB",
+      "address": "Mehfil Biryani, Keesara Main Road, Hyderabad, Telangana",
       "live_pulse_score": null,
       "review_tags": [],
       "is_demo_catalogue": true
@@ -361,14 +381,62 @@ List campus-area demo restaurants with coordinates, availability, estimated KPT,
 
 Fetch full restaurant details, menu items, and Live-Pulse kitchen summary.
 
-**Query Parameters**:
-- `include_demo_pulse` (`boolean`, default `false`)
+**Path / Query Parameters**:
+- `restaurant_id` (`string`, required): e.g. `REST_MEHFIL`.
+- `include_demo_pulse` (`boolean`, default `false`).
 
 **Response (`200 OK` — `RestaurantDetailResponse`)**:
-`{ "restaurant": RestaurantSummary, "menu": MenuItem[], "pulse": RestaurantPulseResponse }`
+```json
+{
+  "restaurant": {
+    "restaurant_id": "REST_MEHFIL",
+    "name": "Mehfil Biryani",
+    "cuisine_categories": ["Biryani", "Hyderabadi", "North Indian"],
+    "image_url": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=800&q=80",
+    "coords": [17.5165, 78.6272],
+    "available": true,
+    "estimated_kpt_mins": 14.0,
+    "campus_zone_id": "ZONE_KEESARA_HUB",
+    "address": "Mehfil Biryani, Keesara Main Road, Hyderabad, Telangana",
+    "live_pulse_score": null,
+    "review_tags": [],
+    "is_demo_catalogue": true
+  },
+  "menu": [
+    {
+      "item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
+      "restaurant_id": "REST_MEHFIL",
+      "name": "Chicken Dum Biryani",
+      "description": "Slow-cooked Hyderabadi basmati rice with spiced chicken, mirchi ka salan, and raita.",
+      "category": "Biryani",
+      "price_inr": 249.0,
+      "image_url": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=600&q=80",
+      "estimated_kpt_mins": 14.0,
+      "freshness_limit_mins": 30.0,
+      "available": true,
+      "dietary_type": "NON_VEG",
+      "is_catalogue_estimate": true
+    }
+  ],
+  "pulse": {
+    "restaurant_id": "REST_MEHFIL",
+    "restaurant_name": "Mehfil Biryani",
+    "live_pulse_score": null,
+    "lifetime_avg_rating": null,
+    "review_tags": [],
+    "eligible_count": 0,
+    "confidence": "INSUFFICIENT_DATA",
+    "preparation_performance": {
+      "avg_kpt_mins": null,
+      "sample_size": 0
+    },
+    "contains_demo_data": false
+  }
+}
+```
 
 **Errors**:
-- `404 Not Found` if `restaurant_id` does not exist.
+- `404 Not Found`: `{ "detail": "Unknown restaurant_id: REST_UNKNOWN" }`
 
 ---
 
@@ -377,7 +445,7 @@ Fetch full restaurant details, menu items, and Live-Pulse kitchen summary.
 Fetch menu items for a restaurant.
 
 **Query Parameters**:
-- `category` (`string`, optional): Filter by food category.
+- `category` (`string`, optional, max length `64`): Case-insensitive category filter.
 - `dietary_type` (`"VEG" | "NON_VEG"`, optional): Filter by dietary classification (`422` for other values).
 - `available_only` (`boolean`, default `true`).
 
@@ -391,10 +459,10 @@ Fetch menu items for a restaurant.
       "item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
       "restaurant_id": "REST_MEHFIL",
       "name": "Chicken Dum Biryani",
-      "description": "Slow-cooked saffron basmati rice with spiced chicken.",
+      "description": "Slow-cooked Hyderabadi basmati rice with spiced chicken, mirchi ka salan, and raita.",
       "category": "Biryani",
       "price_inr": 249.0,
-      "image_url": "https://images.unsplash.com/...",
+      "image_url": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=600&q=80",
       "estimated_kpt_mins": 14.0,
       "freshness_limit_mins": 30.0,
       "available": true,
@@ -407,7 +475,8 @@ Fetch menu items for a restaurant.
 ```
 
 **Errors**:
-- `404 Not Found` if `restaurant_id` does not exist.
+- `404 Not Found`: `{ "detail": "Unknown restaurant_id: REST_UNKNOWN" }`
+- `422 Unprocessable Entity`: Invalid `dietary_type` query value.
 
 ---
 
@@ -419,7 +488,20 @@ List aggregated food categories across the catalogue.
 - `available_only` (`boolean`, default `true`)
 
 **Response (`200 OK` — `CategoriesListResponse`)**:
-`{ "categories": [{ "category_id": "CAT_BIRYANI", "name": "Biryani", "item_count": 3, "restaurant_count": 2, "image_url": "..." }], "total": 9 }`
+```json
+{
+  "categories": [
+    {
+      "category_id": "CAT_BIRYANI",
+      "name": "Biryani",
+      "item_count": 3,
+      "restaurant_count": 1,
+      "image_url": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=600&q=80"
+    }
+  ],
+  "total": 9
+}
+```
 
 ---
 
@@ -428,13 +510,51 @@ List aggregated food categories across the catalogue.
 Search restaurants and food items by keyword, cuisine, or category.
 
 **Query Parameters**:
-- `q` (`string`, default `""`, max 100 chars): Case-insensitive substring query across restaurant names, cuisines, dish names, descriptions, and categories.
-- `cuisine` (`string`, optional)
-- `category` (`string`, optional)
+- `q` (`string`, default `""`, max length `120`): Case-insensitive substring query across restaurant names, cuisines, dish names, descriptions, and categories.
+- `cuisine` (`string`, optional, max length `64`)
+- `category` (`string`, optional, max length `64`)
 - `available_only` (`boolean`, default `true`)
 
 **Response (`200 OK` — `SearchResponse`)**:
-`{ "query": "biryani", "restaurants": RestaurantSummary[], "items": MenuItem[], "total_restaurants": 2, "total_items": 3 }`
+```json
+{
+  "query": "biryani",
+  "restaurants": [
+    {
+      "restaurant_id": "REST_MEHFIL",
+      "name": "Mehfil Biryani",
+      "cuisine_categories": ["Biryani", "Hyderabadi", "North Indian"],
+      "image_url": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=800&q=80",
+      "coords": [17.5165, 78.6272],
+      "available": true,
+      "estimated_kpt_mins": 14.0,
+      "campus_zone_id": "ZONE_KEESARA_HUB",
+      "address": "Mehfil Biryani, Keesara Main Road, Hyderabad, Telangana",
+      "live_pulse_score": null,
+      "review_tags": [],
+      "is_demo_catalogue": true
+    }
+  ],
+  "items": [
+    {
+      "item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
+      "restaurant_id": "REST_MEHFIL",
+      "name": "Chicken Dum Biryani",
+      "description": "Slow-cooked Hyderabadi basmati rice with spiced chicken, mirchi ka salan, and raita.",
+      "category": "Biryani",
+      "price_inr": 249.0,
+      "image_url": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=600&q=80",
+      "estimated_kpt_mins": 14.0,
+      "freshness_limit_mins": 30.0,
+      "available": true,
+      "dietary_type": "NON_VEG",
+      "is_catalogue_estimate": true
+    }
+  ],
+  "total_restaurants": 1,
+  "total_items": 3
+}
+```
 
 ---
 
@@ -443,32 +563,95 @@ Search restaurants and food items by keyword, cuisine, or category.
 List campus hostel and gate drop-off locations with coordinates and pooling zones.
 
 **Query Parameters**:
-- `zone_id` (`string`, optional): Filter by `campus_zone_id`.
+- `zone_id` (`string`, optional, max length `64`): Filter by `campus_zone_id`.
 
 **Response (`200 OK` — `CampusLocationsResponse`)**:
-`{ "locations": [{ "location_id": "LOC_HOSTEL_GATE_2", "name": "Boys Hostel Gate 2", "gate_name": "Hostel Gate 2", "location_type": "HOSTEL", "display_address": "...", "coords": [17.5230, 78.6338], "campus_zone_id": "ZONE_NORTH_HOSTELS", "aliases": ["Hostel Gate 2"] }], "total": 5 }`
+```json
+{
+  "locations": [
+    {
+      "location_id": "LOC_HOSTEL_GATE_2",
+      "name": "Boys Hostel Gate 2",
+      "gate_name": "Hostel Gate 2",
+      "location_type": "HOSTEL",
+      "display_address": "Hostel Gate 2, Campus Zone, Cheeryal, Keesara, Telangana, India",
+      "coords": [17.5230, 78.6338],
+      "campus_zone_id": "ZONE_NORTH_HOSTELS",
+      "aliases": ["hostel gate 2", "boys hostel gate 2", "bh2 gate", "bh2"]
+    }
+  ],
+  "total": 5
+}
+```
 
 ---
 
 ### `GET /orders`
 
-List customer orders from the live `SimulationEngine` with full tracking, scheduling, and pooling metadata.
+List customer orders from the live in-memory `SimulationEngine` with full tracking, scheduling, and pooling metadata. Completed (`DELIVERED`) orders are retained in memory during the active simulation session, and are cleared upon `POST /simulation/reset` or server restart.
 
 **Query Parameters**:
 - `status_group` (`"all" | "active" | "scheduled" | "completed"`, default `"all"`).
 - `state` (`string`, optional): Exact state filter (`SCHEDULED_HOLD`, `KOT_FIRED_PREPARING`, `RIDER_WAITING_AT_RESTAURANT`, `OUT_FOR_DELIVERY`, `DELIVERED`). Invalid values return `422`.
 
 **Response (`200 OK` — `OrderListResponse`)**:
-`{ "orders": OrderDetailView[], "total": 1, "counts": { "all": 1, "active": 1, "scheduled": 0, "completed": 0 } }`
+```json
+{
+  "orders": [
+    {
+      "order_id": "ORD_101",
+      "rider_id": "R1",
+      "restaurant": "Mehfil Biryani",
+      "food_item": "Chicken Dum Biryani",
+      "location": "Hostel Gate 2",
+      "restaurant_coords": [17.5165, 78.6272],
+      "drop_coords": [17.5230, 78.6338],
+      "state": "OUT_FOR_DELIVERY",
+      "created_at": "2026-12-12T16:00:00+05:30",
+      "target_time": null,
+      "kot_trigger_time": "2026-12-12T16:00:00+05:30",
+      "kot_fired": true,
+      "kpt_remaining_mins": 0.0,
+      "kpt_total_mins": 14.0,
+      "live_eta_mins": 6.4,
+      "freshness_limit_mins": 30.0,
+      "freshness_remaining_mins": 26.2,
+      "freshness_violated": false,
+      "live_pulse_score": null,
+      "review_tags": [],
+      "is_pooled": false,
+      "pool_id": null,
+      "executed_algorithm": "A_STAR",
+      "rider_coords": [17.5204, 78.6311],
+      "route_coords": [[17.5165, 78.6272], [17.5230, 78.6338]],
+      "restaurant_id": "REST_MEHFIL",
+      "menu_item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
+      "location_id": "LOC_HOSTEL_GATE_2",
+      "campus_zone_id": "ZONE_NORTH_HOSTELS",
+      "price_inr": 249.0,
+      "dietary_type": "NON_VEG"
+    }
+  ],
+  "total": 1,
+  "counts": {
+    "total": 1,
+    "active": 1,
+    "scheduled": 0,
+    "completed": 0
+  }
+}
+```
 
 ---
 
 ### `GET /orders/{order_id}`
 
-Fetch live tracking details for a single order (`OrderDetailView`), including `rider_coords`, `route_coords`, `pool_id`, `executed_algorithm`, `kot_trigger_time`, `kpt_remaining_mins`, `live_eta_mins`, `freshness_remaining_mins`, and optional catalogue fields (`restaurant_id`, `menu_item_id`, `location_id`, `campus_zone_id`, `price_inr`, `dietary_type`).
+Fetch live tracking details for a single order (`OrderDetailView`), matching each item in `GET /orders`.
+
+**Response (`200 OK` — `OrderDetailView`)**: Same object schema as an element of `GET /orders -> orders[]` (nullable fields: `rider_id`, `target_time`, `live_pulse_score`, `pool_id`, `rider_coords`, `restaurant_id`, `menu_item_id`, `location_id`, `campus_zone_id`, `price_inr`, `dietary_type`).
 
 **Errors**:
-- `404 Not Found` if `order_id` does not exist.
+- `404 Not Found`: `{ "detail": "Unknown order_id: ORD_DOES_NOT_EXIST" }`
 
 ---
 
@@ -490,17 +673,15 @@ Fetch rolling 48-hour exponential time-decayed Live-Pulse scores and preparation
   "eligible_count": 0,
   "confidence": "INSUFFICIENT_DATA",
   "preparation_performance": {
-    "estimated_kpt_mins": 14.0,
-    "active_kitchen_orders": 1,
-    "kitchen_delayed": false,
-    "delay_extra_mins": 0.0
+    "avg_kpt_mins": null,
+    "sample_size": 0
   },
   "contains_demo_data": false
 }
 ```
 
 **Errors**:
-- `404 Not Found` if `restaurant_id` does not exist.
+- `404 Not Found`: `{ "detail": "Unknown restaurant_id: REST_UNKNOWN" }`
 
 ---
 
@@ -508,9 +689,11 @@ Fetch rolling 48-hour exponential time-decayed Live-Pulse scores and preparation
 
 Expose backend-authoritative active pooling opportunities across riders, respecting carrying capacity, freshness deadlines, and campus zone clustering.
 
+> **Frontend Interpretation**: When `eligible_for_pooling` is `true`, a live rider already has an active batch with remaining carrying capacity (`>= 1`), at least `10.0` minutes of minimum freshness headroom across its batch, and (when `restaurant_id` + `location_id` are supplied) satisfies campus geographic clustering constraints (`find_geographic_pool_candidates`). This is a real-time advisory signal for UI badges/tooltips — final multi-order pooling assignment remains backend-authoritative inside `SimulationEngine` when `POST /orders/create` executes.
+
 **Query Parameters**:
-- `restaurant_id` (`string`, optional): Validate against catalogue (`404` if unknown) and evaluate compatibility with that restaurant.
-- `location_id` (`string`, optional): Validate against catalogue (`404` if unknown) and evaluate compatibility with that drop-off zone.
+- `restaurant_id` (`string`, optional, max length `64`): Validate against catalogue (`404` if unknown) and evaluate compatibility with that restaurant.
+- `location_id` (`string`, optional, max length `64`): Validate against catalogue (`404` if unknown) and evaluate compatibility with that drop-off zone.
 
 **Response (`200 OK` — `EligiblePoolingResponse`)**:
 ```json
@@ -528,10 +711,13 @@ Expose backend-authoritative active pooling opportunities across riders, respect
       "remaining_capacity": 2,
       "min_freshness_remaining_mins": 28.5,
       "eligible_for_pooling": true,
-      "reason": "Compatible capacity and freshness headroom"
+      "reason": "2 slot(s) open with min freshness 28.5m"
     }
   ],
   "total_eligible_riders": 1
 }
 ```
+
+**Errors**:
+- `404 Not Found`: `{ "detail": "Unknown restaurant_id: REST_BAD" }` or `{ "detail": "Unknown location_id: LOC_BAD" }`
 
