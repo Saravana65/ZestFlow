@@ -17,6 +17,7 @@ from core.geography import haversine_km  # noqa: E402
 from core.reviews import LivePulseConfig  # noqa: E402
 from database.cache import SQLiteCacheManager  # noqa: E402
 from database.review_repository import ReviewRepository  # noqa: E402
+from database.scheduled_order_repository import ScheduledOrderRepository  # noqa: E402
 
 
 def _mock_external_transport(request: httpx.Request) -> httpx.Response:
@@ -130,8 +131,10 @@ def _mock_external_transport(request: httpx.Request) -> httpx.Response:
 def client(tmp_path):
     db_file = tmp_path / "test_cache.db"
     reviews_db_file = tmp_path / "test_reviews.db"
+    schedules_db_file = tmp_path / "test_schedules.db"
     test_cache = SQLiteCacheManager(db_path=db_file)
     test_reviews = ReviewRepository(db_path=reviews_db_file)
+    test_schedules = ScheduledOrderRepository(db_path=schedules_db_file)
     mock_http = httpx.AsyncClient(transport=httpx.MockTransport(_mock_external_transport))
 
     orig_cache = main_module.cache_manager
@@ -143,6 +146,8 @@ def client(tmp_path):
     orig_rev_repo = main_module.review_repository
     orig_eng_rev_repo = main_module.review_engine.repository
     orig_sim_rev_repo = main_module.engine.review_repository
+    orig_sched_repo = main_module.schedule_repository
+    orig_sim_sched_repo = main_module.engine.schedule_repository
     orig_rev_cfg = main_module.review_engine.config
     orig_budget_cfg = main_module.ai_budget_guard.config
     orig_geo_client = main_module.geocoder._client
@@ -159,6 +164,8 @@ def client(tmp_path):
     main_module.review_repository = test_reviews
     main_module.review_engine.repository = test_reviews
     main_module.engine.review_repository = test_reviews
+    main_module.schedule_repository = test_schedules
+    main_module.engine.schedule_repository = test_schedules
     main_module.review_engine.config = LivePulseConfig(
         enabled=True,
         demo_mode=False,
@@ -193,6 +200,8 @@ def client(tmp_path):
         main_module.review_repository = orig_rev_repo
         main_module.review_engine.repository = orig_eng_rev_repo
         main_module.engine.review_repository = orig_sim_rev_repo
+        main_module.schedule_repository = orig_sched_repo
+        main_module.engine.schedule_repository = orig_sim_sched_repo
         main_module.review_engine.config = orig_rev_cfg
         main_module.ai_budget_guard.config = orig_budget_cfg
         main_module.geocoder._client = orig_geo_client

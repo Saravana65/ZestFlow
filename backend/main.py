@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime
 from typing import Any, Optional
 
 from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
@@ -28,6 +29,7 @@ from agents.routing_provider import (
 from agents.web_grounding import WebGroundingAgent
 from config import settings
 from core.ai_budget import AIBudgetConfig, AIBudgetGuard
+from core.food_profile import build_rule_based_food_intelligence
 from core.prep_time import PrepTimeEstimator
 from core.review_integrity import (
     ReviewAuthorizationError,
@@ -42,18 +44,30 @@ from core.reviews import (
     normalize_restaurant_slug,
 )
 from core.sentiment import AspectSentimentAnalyzer
+from core.timely_ordering import TimelyOrderingConfig
 from database.cache import SQLiteCacheManager
 from database.review_repository import (
     DuplicateExternalReviewError,
     DuplicateOrderReviewError,
     ReviewRepository,
 )
+from database.scheduled_order_repository import ScheduledOrderRepository
 from models.responses import OrderState
 from models.reviews import (
     PulseEndpointResponse,
     RestaurantReviewsResponse,
     SubmitReviewRequest,
     SubmitReviewResponse,
+)
+from models.scheduling import (
+    CancelScheduledOrderRequest,
+    KitchenCapacityResponse,
+    RescheduleOrderRequest,
+    ScheduleActionResponse,
+    ScheduledOrderDetailResponse,
+    ScheduleEstimateRequest,
+    ScheduleEstimateResponse,
+    SlotsResponse,
 )
 from models.requests import (
     CreateOrderRequest,
@@ -70,6 +84,7 @@ from models.responses import (
     SpawnPoolOrderResponse,
 )
 from sim.state_machine import (
+    CapacityConflictError,
     ConflictError,
     NotFoundError,
     SimulationEngine,
@@ -115,6 +130,9 @@ cache_manager = SQLiteCacheManager(
 )
 review_repository = ReviewRepository(
     db_path=settings.database_path.with_name("zestflow_reviews.db")
+)
+schedule_repository = ScheduledOrderRepository(
+    db_path=settings.database_path.with_name("zestflow_schedules.db")
 )
 review_integrity = ReviewIntegrityGuard(
     max_text_length=settings.review_max_text_length,
@@ -204,6 +222,22 @@ engine = SimulationEngine(
     routing_provider=routing_provider,
     review_repository=review_repository,
     review_integrity=review_integrity,
+    schedule_repository=schedule_repository,
+    timely_config=TimelyOrderingConfig(
+        enabled=settings.timely_ordering_enabled,
+        delivery_slot_minutes=settings.delivery_slot_minutes,
+        max_advance_order_hours=settings.max_advance_order_hours,
+        default_kitchen_capacity=settings.default_kitchen_capacity,
+        default_kitchen_slot_minutes=settings.default_kitchen_slot_minutes,
+        operational_buffer_mins=settings.default_operational_buffer_mins,
+        handover_buffer_mins=settings.default_gate_handover_mins,
+        scheduled_pool_window_mins=settings.scheduled_pool_window_mins,
+        max_early_delivery_mins=settings.max_early_delivery_mins,
+        max_late_delivery_mins=settings.max_late_delivery_mins,
+        kot_reschedule_threshold_mins=settings.kot_reschedule_threshold_mins,
+        persistence_enabled=settings.schedule_persistence_enabled,
+        restore_on_startup=settings.schedule_restore_on_startup,
+    ),
 )
 manager = ConnectionManager()
 _simulation_task: Optional[asyncio.Task[None]] = None
@@ -229,6 +263,7 @@ def _ensure_single_simulation_task() -> asyncio.Task[None]:
 async def lifespan(_: FastAPI):
     await cache_manager.initialize()
     await review_repository.initialize()
+    await schedule_repository.initialize()
     task = _ensure_single_simulation_task()
     try:
         yield
@@ -240,6 +275,7 @@ async def lifespan(_: FastAPI):
         await gemini_client.aclose()
         await geocoder.aclose()
         await routing_provider.aclose()
+        await schedule_repository.close()
         await review_repository.close()
         await cache_manager.close()
 
@@ -313,13 +349,24 @@ async def _ground_and_create_order(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"message": str(exc), "candidates": exc.candidates},
         ) from exc
+    except CapacityConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(exc), "alternative_slots": exc.alternative_slots},
+        ) from exc
     except (
         InvalidLocationInputError,
         InvalidRouteCoordinatesError,
         ValidationDomainError,
     ) as exc:
+        alt_slots = getattr(exc, "alternative_slots", [])
+        detail: Any = (
+            {"message": str(exc), "alternative_slots": alt_slots}
+            if alt_slots
+            else str(exc)
+        )
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail
         ) from exc
     except (LocationNotFoundError, UnreachableRouteError) as exc:
         raise HTTPException(
@@ -602,6 +649,122 @@ async def submit_verified_review(
         aspect_tags=record.aspect_tags,
         updated_live_pulse_score=pulse.live_pulse_score,
         updated_review_tags=pulse.review_tags,
+    )
+
+
+@app.get("/scheduling/slots", response_model=SlotsResponse)
+async def get_scheduling_slots(
+    restaurant: str = Query(..., min_length=1, max_length=120),
+    horizon_hours: int = Query(default=4, ge=1, le=24),
+    estimated_lead_mins: float = Query(default=15.0, ge=0.0, le=120.0),
+) -> SlotsResponse:
+    slots = engine.timely_ordering.delivery_slots.get_available_slots(
+        restaurant=restaurant,
+        start_dt=engine.sim_clock,
+        horizon_hours=horizon_hours,
+        estimated_lead_mins=estimated_lead_mins,
+    )
+    return SlotsResponse(
+        restaurant=restaurant,
+        slot_minutes=engine.timely_ordering.delivery_slots.slot_minutes,
+        sim_time=engine.sim_clock.isoformat(),
+        slots=slots,
+    )
+
+
+@app.get("/scheduling/kitchen-capacity", response_model=KitchenCapacityResponse)
+async def get_kitchen_capacity(
+    restaurant: str = Query(..., min_length=1, max_length=120),
+    slot_time: Optional[datetime] = Query(default=None),
+) -> KitchenCapacityResponse:
+    target_dt = slot_time.astimezone(settings.timezone) if slot_time else engine.sim_clock
+    return engine.timely_ordering.kitchen_capacity.get_status(restaurant, target_dt)
+
+
+@app.get("/scheduling/orders/{order_id}", response_model=ScheduledOrderDetailResponse)
+async def get_scheduled_order(order_id: str) -> ScheduledOrderDetailResponse:
+    try:
+        plan, meta = engine.get_scheduled_order_detail(order_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return ScheduledOrderDetailResponse(
+        plan=plan,
+        eta=meta["eta"],
+        prediction=meta["prediction"],
+    )
+
+
+@app.post("/scheduling/estimate", response_model=ScheduleEstimateResponse)
+async def estimate_schedule(payload: ScheduleEstimateRequest) -> ScheduleEstimateResponse:
+    intel = build_rule_based_food_intelligence(
+        restaurant=payload.restaurant,
+        food_item=payload.food_item,
+        campus_location=payload.location,
+    )
+    kpt = payload.kpt_mins if payload.kpt_mins is not None else intel.estimated_kpt_mins
+    transit = payload.transit_mins if payload.transit_mins is not None else 5.0
+    target_dt = payload.target_time.astimezone(settings.timezone) if payload.target_time else None
+    est = engine.timely_ordering.estimate_schedule(
+        restaurant=payload.restaurant,
+        food_item=payload.food_item,
+        sim_now=engine.sim_clock,
+        target_dt=target_dt,
+        kpt_mins=kpt,
+        min_kpt_mins=intel.minimum_kpt_mins,
+        max_kpt_mins=intel.maximum_kpt_mins,
+        transit_mins=transit,
+    )
+    return est.model_copy(update={"freshness_limit_mins": intel.freshness_limit_mins})
+
+
+@app.post("/scheduling/reschedule", response_model=ScheduleActionResponse)
+async def reschedule_order(payload: RescheduleOrderRequest) -> ScheduleActionResponse:
+    try:
+        plan = await engine.reschedule_scheduled_order(
+            order_id=payload.order_id,
+            new_target_time=payload.new_target_time,
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CapacityConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(exc), "alternative_slots": exc.alternative_slots},
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValidationDomainError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"message": str(exc), "alternative_slots": exc.alternative_slots},
+        ) from exc
+
+    await manager.broadcast(engine.get_snapshot())
+    return ScheduleActionResponse(
+        success=True,
+        order_id=plan.order_id,
+        schedule_status=plan.schedule_status,
+        message=f"Rescheduled {plan.order_id} to target {plan.target_time}",
+        plan=plan,
+    )
+
+
+@app.post("/scheduling/cancel", response_model=ScheduleActionResponse)
+async def cancel_scheduled_order(payload: CancelScheduledOrderRequest) -> ScheduleActionResponse:
+    try:
+        plan = await engine.cancel_scheduled_order(payload.order_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    await manager.broadcast(engine.get_snapshot())
+    return ScheduleActionResponse(
+        success=True,
+        order_id=plan.order_id,
+        schedule_status=plan.schedule_status,
+        message=f"Cancelled scheduled order {plan.order_id} and released slot reservations",
+        plan=plan,
     )
 
 

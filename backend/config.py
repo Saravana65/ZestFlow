@@ -88,6 +88,20 @@ class Settings:
     review_max_text_length: int = 2000
     review_max_tags: int = 3
     review_min_confidence_sample_size: int = 3
+    timely_ordering_enabled: bool = True
+    delivery_slot_minutes: int = 15
+    max_advance_order_hours: int = 168
+    default_kitchen_capacity: int = 12
+    default_kitchen_slot_minutes: int = 15
+    default_operational_buffer_mins: float = 5.0
+    default_gate_handover_mins: float = 1.5
+    scheduled_pool_window_mins: float = 10.0
+    schedule_reoptimization_interval_seconds: float = 30.0
+    max_early_delivery_mins: float = 5.0
+    max_late_delivery_mins: float = 5.0
+    kot_reschedule_threshold_mins: float = 2.0
+    schedule_persistence_enabled: bool = True
+    schedule_restore_on_startup: bool = False
     timezone: tzinfo = IST_TZ
 
     @property
@@ -156,6 +170,34 @@ def load_settings() -> Settings:
         review_max_tags=max(1, int(os.getenv("REVIEW_MAX_TAGS", "3"))),
         review_min_confidence_sample_size=max(
             1, int(os.getenv("REVIEW_MIN_CONFIDENCE_SAMPLE_SIZE", "3"))
+        ),
+        timely_ordering_enabled=_parse_bool(os.getenv("TIMELY_ORDERING_ENABLED"), True),
+        delivery_slot_minutes=max(5, int(os.getenv("DELIVERY_SLOT_MINUTES", "15"))),
+        max_advance_order_hours=max(1, int(os.getenv("MAX_ADVANCE_ORDER_HOURS", "168"))),
+        default_kitchen_capacity=max(1, int(os.getenv("DEFAULT_KITCHEN_CAPACITY", "12"))),
+        default_kitchen_slot_minutes=max(5, int(os.getenv("DEFAULT_KITCHEN_SLOT_MINUTES", "15"))),
+        default_operational_buffer_mins=max(
+            0.0, float(os.getenv("DEFAULT_OPERATIONAL_BUFFER_MINS", "5"))
+        ),
+        default_gate_handover_mins=max(
+            0.0, float(os.getenv("DEFAULT_GATE_HANDOVER_MINS", "1.5"))
+        ),
+        scheduled_pool_window_mins=max(
+            1.0, float(os.getenv("SCHEDULED_POOL_WINDOW_MINS", "10"))
+        ),
+        schedule_reoptimization_interval_seconds=max(
+            5.0, float(os.getenv("SCHEDULE_REOPTIMIZATION_INTERVAL_SECONDS", "30"))
+        ),
+        max_early_delivery_mins=max(0.0, float(os.getenv("MAX_EARLY_DELIVERY_MINS", "5"))),
+        max_late_delivery_mins=max(0.0, float(os.getenv("MAX_LATE_DELIVERY_MINS", "5"))),
+        kot_reschedule_threshold_mins=max(
+            0.0, float(os.getenv("KOT_RESCHEDULE_THRESHOLD_MINS", "2"))
+        ),
+        schedule_persistence_enabled=_parse_bool(
+            os.getenv("SCHEDULE_PERSISTENCE_ENABLED"), True
+        ),
+        schedule_restore_on_startup=_parse_bool(
+            os.getenv("SCHEDULE_RESTORE_ON_STARTUP"), False
         ),
     )
 

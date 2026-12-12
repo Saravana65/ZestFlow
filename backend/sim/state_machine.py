@@ -9,7 +9,10 @@ from agents.routing_provider import OSRMRoutingProvider
 from config import IST_TZ
 from core.clustering import ClusteringConfig
 from core.cost_model import CostModelConfig
+from core.delivery_slots import DeliverySlotConflictError
 from core.dispatcher import AlgorithmDispatcher, DispatchOutcome
+from core.dispatch_scheduler import RiderDispatchSnapshot
+from core.dynamic_eta import DynamicETAConfig, DynamicETAEngine
 from core.geography import compute_bearing, haversine_km
 from core.graph import DirectedWeightedGraph
 from core.graph_builder import GraphBuilder
@@ -18,6 +21,7 @@ from core.heuristics import (
     classify_simulation_dish_defaults,
     evaluate_order_freshness,
 )
+from core.kitchen_capacity import KitchenCapacityError
 from core.pool_manager import PoolManager, PoolStatus
 from core.pooling import PoolingEngine, RiderCandidateState
 from core.prep_time import PrepTimeEstimator
@@ -29,10 +33,18 @@ from core.route_optimizer import (
     StopOrderSpec,
     reconstruct_multi_stop_geometry,
 )
+from core.timely_ordering import (
+    ImpossibleScheduleError,
+    SchedulingConflictError,
+    TimelyOrderingConfig,
+    TimelyOrderingEngine,
+)
 from database.review_repository import ReviewRepository
+from database.scheduled_order_repository import ScheduledOrderRepository
 from models.intelligence import FoodIntelligenceResult, PrepTimeEstimate
 from models.responses import AlgorithmMode, OrderState, RiderState
 from models.reviews import OrderTelemetryRecord
+from models.scheduling import DeliveryPrediction, ScheduledOrderPlan
 from sim.fixtures import build_interpolated_route, resolve_demo_fixture_route
 
 DEFAULT_BASE_SPEED_KMH = 24.0
@@ -51,6 +63,18 @@ class ConflictError(Exception):
 
 class ValidationDomainError(Exception):
     """Raised when domain-level input constraints fail."""
+
+    def __init__(self, message: str, alternative_slots: Optional[list[str]] = None) -> None:
+        super().__init__(message)
+        self.alternative_slots = alternative_slots or []
+
+
+class CapacityConflictError(ConflictError):
+    """Raised when a kitchen or delivery slot is exhausted, carrying alternatives."""
+
+    def __init__(self, message: str, alternative_slots: Optional[list[str]] = None) -> None:
+        super().__init__(message)
+        self.alternative_slots = alternative_slots or []
 
 
 def _compute_segment_metrics(
@@ -123,6 +147,8 @@ class OrderRecord:
     initial_live_eta_mins: float = 0.0
     pooling_delay_mins: float = 0.0
     review_token: Optional[str] = None
+    schedule_plan: Optional[ScheduledOrderPlan] = None
+    delivery_prediction: Optional[DeliveryPrediction] = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -224,6 +250,9 @@ class SimulationEngine:
         max_rider_capacity: int = MAX_POOL_SIZE,
         review_repository: Optional[ReviewRepository] = None,
         review_integrity: Optional[ReviewIntegrityGuard] = None,
+        timely_ordering: Optional[TimelyOrderingEngine] = None,
+        schedule_repository: Optional[ScheduledOrderRepository] = None,
+        timely_config: Optional[TimelyOrderingConfig] = None,
     ) -> None:
         self.time_scale = time_scale
         self.demo_mode = demo_mode
@@ -233,7 +262,22 @@ class SimulationEngine:
         self.routing_provider = routing_provider
         self.review_repository = review_repository
         self.review_integrity = review_integrity
+        self.schedule_repository = schedule_repository
         self._pending_telemetry: list[OrderTelemetryRecord] = []
+        self._pending_schedule_upserts: list[tuple[ScheduledOrderPlan, str]] = []
+        self._pending_kot_events: list[tuple[str, str, str]] = []
+        self._pending_slot_releases: list[str] = []
+
+        t_cfg = timely_config or TimelyOrderingConfig()
+        self.timely_ordering = timely_ordering or TimelyOrderingEngine(
+            config=t_cfg,
+            eta_engine=DynamicETAEngine(
+                DynamicETAConfig(
+                    handover_buffer_mins=t_cfg.handover_buffer_mins,
+                    upper_bound_speed_kmh=upper_bound_speed_kmh,
+                )
+            ),
+        )
         self.dispatcher = AlgorithmDispatcher(
             gbfs_order_threshold=gbfs_order_threshold,
             upper_bound_speed_kmh=upper_bound_speed_kmh,
@@ -295,11 +339,64 @@ class SimulationEngine:
         target_dt: datetime,
         kpt_mins: float,
         transit_mins: float,
-        buffer_mins: float = DEFAULT_BUFFER_MINS,
+        buffer_mins: Optional[float] = None,
+        approach_mins: float = 1.0,
     ) -> datetime:
-        """Reverse-schedule KOT trigger: T_target - (KPT + Transit + Buffer)."""
-        lead_mins = max(0.0, kpt_mins + transit_mins + buffer_mins)
-        return target_dt - timedelta(minutes=lead_mins)
+        """Reverse-schedule KOT trigger via Timely Ordering KOTScheduler."""
+        calc = self.timely_ordering.kot_scheduler.calculate_schedule(
+            target_time=target_dt,
+            kpt_mins=kpt_mins,
+            transit_mins=transit_mins,
+            approach_mins=approach_mins,
+            operational_buffer_mins=buffer_mins,
+        )
+        return calc.kot_trigger_time
+
+    def _build_dispatch_snapshots(self) -> list[RiderDispatchSnapshot]:
+        snapshots: list[RiderDispatchSnapshot] = []
+        for r in self.riders.values():
+            free_dt = self.sim_clock + timedelta(minutes=max(0.0, r.live_eta_mins))
+            snapshots.append(
+                RiderDispatchSnapshot(
+                    rider_id=r.rider_id,
+                    lat=r.lat,
+                    lon=r.lon,
+                    is_idle=(r.state == RiderState.IDLE),
+                    current_free_time=(self.sim_clock if r.state == RiderState.IDLE else free_dt),
+                    active_orders_count=len(r.pooled_order_ids),
+                    carrying_capacity=r.carrying_capacity,
+                )
+            )
+        return snapshots
+
+    async def _flush_schedule_persistence(self) -> None:
+        for rel_oid in list(self._pending_slot_releases):
+            try:
+                await self.timely_ordering.delivery_slots.release_order(rel_oid)
+            except Exception:
+                pass
+        self._pending_slot_releases.clear()
+
+        if self.schedule_repository is None or not self.timely_ordering.config.persistence_enabled:
+            self._pending_schedule_upserts.clear()
+            self._pending_kot_events.clear()
+            return
+
+        upserts = list(self._pending_schedule_upserts)
+        kots = list(self._pending_kot_events)
+        self._pending_schedule_upserts.clear()
+        self._pending_kot_events.clear()
+
+        for plan, reason in upserts:
+            try:
+                await self.schedule_repository.upsert_plan(plan, reason=reason)
+            except Exception:
+                pass
+        for oid, fired_at, slot_key in kots:
+            try:
+                await self.schedule_repository.record_kot_fired_once(oid, fired_at, slot_key)
+            except Exception:
+                pass
 
     def _find_nearest_graph_node(
         self, graph: DirectedWeightedGraph, lat: float, lon: float, max_km: float = 1.0
@@ -695,46 +792,6 @@ class SimulationEngine:
     def _calculate_piecewise_eta(
         self, order: OrderRecord, rider: Optional[RiderRecord]
     ) -> tuple[float, float, float]:
-        total_base_mins = sum(order.segment_durations_s) / 60.0
-        if order.state == OrderState.DELIVERED:
-            return 0.0, order.g_cost if order.g_cost > 0 else total_base_mins, 0.0
-
-        start_idx = 0
-        prog = 0.0
-        elapsed_travel_mins = 0.0
-        current_lat, current_lon = order.route_coords[0][0], order.route_coords[0][1]
-
-        seg_durs = rider.segment_durations_s if rider is not None and rider.segment_durations_s else order.segment_durations_s
-        seg_mults = rider.segment_traffic_multipliers if rider is not None else [1.0] * len(seg_durs)
-        end_seg_idx = self._order_drop_seg_idx(order, rider)
-
-        if rider is not None and rider.state == RiderState.OUT_FOR_DELIVERY:
-            start_idx = min(rider.current_segment_idx, max(0, len(seg_durs)))
-            prog = max(0.0, min(1.0, rider.segment_progress))
-            current_lat, current_lon = rider.lat, rider.lon
-
-            if order.picked_up:
-                pickup_seg = 0
-                for stop in rider.stop_schedule:
-                    if stop["order_id"] == order.order_id and stop["action"] == "PICKUP":
-                        pickup_seg = int(stop["end_seg_idx"])
-                        break
-                for idx in range(pickup_seg, min(start_idx, end_seg_idx)):
-                    mult = max(1.0, seg_mults[idx]) if idx < len(seg_mults) else 1.0
-                    elapsed_travel_mins += (seg_durs[idx] * mult) / 60.0
-                if pickup_seg <= start_idx < end_seg_idx and start_idx < len(seg_durs):
-                    mult = max(1.0, seg_mults[start_idx]) if start_idx < len(seg_mults) else 1.0
-                    elapsed_travel_mins += (seg_durs[start_idx] * mult * prog) / 60.0
-
-        remaining_transit_mins = 0.0
-        for idx in range(start_idx, min(end_seg_idx, len(seg_durs))):
-            seg_base_mins = seg_durs[idx] / 60.0
-            if rider is not None and rider.state == RiderState.OUT_FOR_DELIVERY and idx == start_idx:
-                seg_base_mins *= 1.0 - prog
-            mult = max(1.0, seg_mults[idx]) if idx < len(seg_mults) else 1.0
-            remaining_transit_mins += seg_base_mins * mult
-
-        # Include KPT wait at unvisited pickup stops ahead of this order's drop
         extra_pickup_wait_mins = 0.0
         if rider is not None and rider.stop_schedule:
             for stop in rider.stop_schedule[rider.next_stop_idx :]:
@@ -745,31 +802,32 @@ class SimulationEngine:
                     if p_order and p_order.kpt_remaining_mins > extra_pickup_wait_mins:
                         extra_pickup_wait_mins = p_order.kpt_remaining_mins
 
-        if order.state == OrderState.SCHEDULED_HOLD:
-            hold_mins = max(
-                0.0, (order.kot_trigger_dt - self.sim_clock).total_seconds() / 60.0
-            )
-            live_eta_mins = hold_mins + order.kpt_remaining_mins + remaining_transit_mins
-        elif order.state == OrderState.KOT_FIRED_PREPARING:
-            approach_mins = (
-                rider.pickup_approach_mins if rider is not None else DEFAULT_APPROACH_MINS
-            )
-            live_eta_mins = (
-                max(order.kpt_remaining_mins, extra_pickup_wait_mins, approach_mins)
-                + remaining_transit_mins
-            )
-        elif order.state == OrderState.RIDER_WAITING_AT_RESTAURANT:
-            live_eta_mins = (
-                max(order.kpt_remaining_mins, extra_pickup_wait_mins) + remaining_transit_mins
-            )
-        else:  # OUT_FOR_DELIVERY
-            live_eta_mins = extra_pickup_wait_mins + remaining_transit_mins
-
-        drop_lat, drop_lon = order.route_coords[-1][0], order.route_coords[-1][1]
-        direct_rem_km = haversine_km(current_lat, current_lon, drop_lat, drop_lon)
-        h_cost_mins = (direct_rem_km / self.upper_bound_speed_kmh) * 60.0
-
-        return live_eta_mins, elapsed_travel_mins, h_cost_mins
+        breakdown = self.timely_ordering.eta_engine.compute_order_eta(
+            order_id=order.order_id,
+            order_state=order.state,
+            order_route_coords=order.route_coords,
+            order_seg_durations_s=order.segment_durations_s,
+            kpt_remaining_mins=order.kpt_remaining_mins,
+            kot_trigger_dt=order.kot_trigger_dt,
+            sim_clock=self.sim_clock,
+            rider_state=rider.state if rider is not None else None,
+            rider_lat=rider.lat if rider is not None else None,
+            rider_lon=rider.lon if rider is not None else None,
+            rider_route_coords=rider.route_coords if rider is not None else None,
+            rider_seg_durations_s=rider.segment_durations_s if rider is not None else None,
+            rider_seg_multipliers=rider.segment_traffic_multipliers if rider is not None else None,
+            rider_current_seg_idx=rider.current_segment_idx if rider is not None else 0,
+            rider_segment_progress=rider.segment_progress if rider is not None else 0.0,
+            rider_pickup_approach_mins=(
+                rider.pickup_approach_mins
+                if rider is not None
+                else self.timely_ordering.eta_engine.config.default_approach_mins
+            ),
+            rider_stop_schedule=rider.stop_schedule if rider is not None else None,
+            rider_next_stop_idx=rider.next_stop_idx if rider is not None else 0,
+            extra_pickup_wait_mins=extra_pickup_wait_mins,
+        )
+        return breakdown.live_eta_mins, breakdown.g_cost_mins, breakdown.h_cost_mins
 
     def _refresh_all_metrics(self) -> None:
         for order in self.orders.values():
@@ -778,6 +836,35 @@ class SimulationEngine:
             order.live_eta_mins = live_eta
             order.g_cost = g_cost
             order.h_cost = h_cost
+
+            min_kpt = (
+                order.prep_time_estimate.minimum_kpt_mins
+                if order.prep_time_estimate is not None
+                else (order.schedule_plan.min_kpt_mins if order.schedule_plan else max(1.0, order.kpt_total_mins - 2.0))
+            )
+            max_kpt = (
+                order.prep_time_estimate.maximum_kpt_mins
+                if order.prep_time_estimate is not None
+                else (order.schedule_plan.max_kpt_mins if order.schedule_plan else order.kpt_total_mins + 4.0)
+            )
+            transit_mins = sum(order.segment_durations_s) / 60.0
+            traffic_mult = (
+                max(rider.segment_traffic_multipliers)
+                if rider is not None and rider.segment_traffic_multipliers
+                else 1.0
+            )
+            order.delivery_prediction = self.timely_ordering.predictor.predict(
+                order_id=order.order_id,
+                state=order.state,
+                sim_clock=self.sim_clock,
+                live_eta_mins=live_eta,
+                target_time=order.target_time,
+                min_kpt_mins=min_kpt,
+                max_kpt_mins=max_kpt,
+                transit_mins=transit_mins,
+                traffic_factor=traffic_mult,
+                delivered_dt=order.delivered_dt,
+            )
 
         for rider in self.riders.values():
             if rider.state == RiderState.IDLE or not rider.pooled_order_ids:
@@ -843,7 +930,7 @@ class SimulationEngine:
         segment_durations_s: Optional[list[float]] = None,
         kpt_mins: Optional[float] = None,
         freshness_limit_mins: Optional[float] = None,
-        buffer_mins: float = DEFAULT_BUFFER_MINS,
+        buffer_mins: Optional[float] = None,
         food_intelligence: Optional[FoodIntelligenceResult] = None,
         prep_time_estimate: Optional[PrepTimeEstimate] = None,
         restaurant_branch_id: Optional[str] = None,
@@ -870,23 +957,64 @@ class SimulationEngine:
             target_dt: Optional[datetime] = None
             if target_time is not None:
                 target_dt = target_time.astimezone(self.timezone)
-                if target_dt <= self.sim_clock:
-                    raise ValidationDomainError(
-                        "target_time must be strictly in the future relative to sim_time"
-                    )
 
             self._order_seq += 1
             order_id = f"ORD_{self._order_seq}"
 
             transit_mins = sum(seg_durs_s) / 60.0
-            if target_dt is not None:
-                kot_trigger_dt = self._compute_kot_trigger(
-                    target_dt, resolved_kpt, transit_mins, buffer_mins
-                )
-            else:
-                kot_trigger_dt = self.sim_clock
+            branch_id = restaurant_branch_id or build_restaurant_branch_id(
+                restaurant_name=restaurant,
+                coords=list(resolved_route[0]),
+            )
+            min_kpt = (
+                prep_time_estimate.minimum_kpt_mins
+                if prep_time_estimate is not None
+                else max(1.0, resolved_kpt - 2.0)
+            )
+            max_kpt = (
+                prep_time_estimate.maximum_kpt_mins
+                if prep_time_estimate is not None
+                else max(resolved_kpt, resolved_kpt + 4.0)
+            )
+            provenance = (
+                food_intelligence.data_source
+                if food_intelligence is not None
+                else "RULE_BASED_ESTIMATE"
+            )
 
-            should_hold = target_dt is not None and kot_trigger_dt > self.sim_clock
+            try:
+                plan = await self.timely_ordering.register_order_schedule(
+                    order_id=order_id,
+                    restaurant=restaurant,
+                    restaurant_branch_id=branch_id,
+                    food_item=food_item,
+                    location=location,
+                    sim_now=self.sim_clock,
+                    target_dt=target_dt,
+                    kpt_mins=max(0.0, resolved_kpt),
+                    min_kpt_mins=min_kpt,
+                    max_kpt_mins=max_kpt,
+                    prep_provenance=provenance,
+                    transit_mins=transit_mins,
+                    freshness_limit_mins=resolved_freshness,
+                    restaurant_coords=list(resolved_route[0]),
+                    drop_coords=list(resolved_route[-1]),
+                    riders=self._build_dispatch_snapshots(),
+                    buffer_mins=buffer_mins,
+                )
+            except ImpossibleScheduleError as exc:
+                self._order_seq -= 1
+                raise ValidationDomainError(
+                    str(exc), alternative_slots=exc.alternative_slots
+                ) from exc
+            except (KitchenCapacityError, DeliverySlotConflictError) as exc:
+                self._order_seq -= 1
+                raise CapacityConflictError(
+                    str(exc), alternative_slots=exc.alternative_slots
+                ) from exc
+
+            kot_trigger_dt = datetime.fromisoformat(plan.kot_trigger_time)
+            should_hold = not plan.kot_fired
             initial_state = (
                 OrderState.SCHEDULED_HOLD if should_hold else OrderState.KOT_FIRED_PREPARING
             )
@@ -920,25 +1048,36 @@ class SimulationEngine:
                     if prep_time_estimate is not None
                     else None
                 ),
-                restaurant_branch_id=(
-                    restaurant_branch_id
-                    or build_restaurant_branch_id(
-                        restaurant_name=restaurant,
-                        coords=list(resolved_route[0]),
-                    )
-                ),
+                restaurant_branch_id=branch_id,
                 live_pulse_score=live_pulse_score,
                 review_tags=list(review_tags or []),
-                initial_live_eta_mins=round(max(0.0, resolved_kpt + transit_mins), 2),
+                initial_live_eta_mins=round(
+                    max(0.0, resolved_kpt + transit_mins + plan.handover_buffer_mins), 2
+                ),
+                schedule_plan=plan,
             )
             self.orders[order_id] = order
 
             if initial_state == OrderState.KOT_FIRED_PREPARING:
                 await self._assign_or_pool_order(order)
+                if order.rider_id and order.schedule_plan is not None:
+                    order.schedule_plan = order.schedule_plan.model_copy(
+                        update={"assigned_rider_id": order.rider_id}
+                    )
+                    self.timely_ordering.plans[order_id] = order.schedule_plan
+                self._pending_kot_events.append(
+                    (order_id, self.sim_clock.isoformat(), plan.kitchen_slot_key)
+                )
+
+            if order.schedule_plan is not None:
+                self._pending_schedule_upserts.append((order.schedule_plan, "created"))
 
             self._update_active_algorithm()
             self._refresh_all_metrics()
-            return order.to_dict()
+            result = order.to_dict()
+
+        await self._flush_schedule_persistence()
+        return result
 
     def _complete_stop_and_check_idle(self, rider: RiderRecord) -> None:
         while rider.next_stop_idx < len(rider.stop_schedule):
@@ -1039,6 +1178,20 @@ class SimulationEngine:
                 completed_at=delivered_dt.isoformat(),
             )
         )
+        self.timely_ordering.kitchen_capacity.mark_order_completed(
+            order.restaurant, order.order_id, actual_kpt_mins=actual_kpt
+        )
+        self._pending_slot_releases.append(order.order_id)
+        if order.schedule_plan is not None:
+            completed_plan = order.schedule_plan.model_copy(
+                update={
+                    "schedule_status": "COMPLETED",
+                    "predicted_delivery_time": delivered_dt.isoformat(),
+                }
+            )
+            order.schedule_plan = completed_plan
+            self.timely_ordering.plans[order.order_id] = completed_plan
+            self._pending_schedule_upserts.append((completed_plan, "completed"))
 
     def get_order_review_token(self, order_id: str) -> Optional[str]:
         order = self.orders.get(order_id)
@@ -1071,16 +1224,50 @@ class SimulationEngine:
             sim_dt_mins = sim_dt_seconds / 60.0
             self.sim_clock += timedelta(seconds=sim_dt_seconds)
 
-            # 1. Release pre-scheduled orders whose KOT trigger time has arrived (compatible ones pool)
-            due_scheduled = [
-                o
-                for o in self.orders.values()
-                if o.state == OrderState.SCHEDULED_HOLD and self.sim_clock >= o.kot_trigger_dt
-            ]
-            for order in due_scheduled:
+            # 1. Release pre-scheduled orders whose KOT trigger time has arrived (single-fire priority queue)
+            due_events = self.timely_ordering.kot_scheduler.pop_due_events(self.sim_clock)
+            due_kot_ids: set[str] = set()
+            for ev in due_events:
+                order = self.orders.get(ev.order_id)
+                if order is None:
+                    continue
+                if ev.event_type == "KOT_TRIGGER" and order.state == OrderState.SCHEDULED_HOLD:
+                    due_kot_ids.add(order.order_id)
+                elif ev.event_type == "RIDER_DISPATCH" and order.schedule_plan is not None:
+                    updated_p = order.schedule_plan.model_copy(update={"rider_dispatched": True})
+                    order.schedule_plan = updated_p
+                    self.timely_ordering.plans[order.order_id] = updated_p
+
+            # Compatibility check for any un-queued hold orders whose trigger passed
+            for o in self.orders.values():
+                if (
+                    o.state == OrderState.SCHEDULED_HOLD
+                    and self.sim_clock >= o.kot_trigger_dt
+                    and o.order_id not in due_kot_ids
+                ):
+                    if self.timely_ordering.kot_scheduler.mark_kot_fired_manually(o.order_id):
+                        due_kot_ids.add(o.order_id)
+
+            for oid in sorted(due_kot_ids):
+                order = self.orders[oid]
                 order.state = OrderState.KOT_FIRED_PREPARING
                 order.kot_fired = True
+                self.timely_ordering.kitchen_capacity.mark_kot_fired(order.restaurant, order.order_id)
                 await self._assign_or_pool_order(order)
+                if order.schedule_plan is not None:
+                    updated_plan = order.schedule_plan.model_copy(
+                        update={
+                            "kot_fired": True,
+                            "schedule_status": "KOT_FIRED",
+                            "assigned_rider_id": order.rider_id,
+                        }
+                    )
+                    order.schedule_plan = updated_plan
+                    self.timely_ordering.plans[order.order_id] = updated_plan
+                    self._pending_schedule_upserts.append((updated_plan, "kot_fired"))
+                    self._pending_kot_events.append(
+                        (order.order_id, self.sim_clock.isoformat(), updated_plan.kitchen_slot_key)
+                    )
 
             # 2. Advance KPT countdowns and freshness timers (freshness starts at food_ready_dt)
             for order in self.orders.values():
@@ -1230,6 +1417,8 @@ class SimulationEngine:
                 except Exception:
                     pass
 
+        await self._flush_schedule_persistence()
+
     def _attempt_traffic_reroute(self, rider: RiderRecord, congested_segment_idx: int) -> bool:
         graph = rider.active_graph
         node_path = rider.graph_node_path
@@ -1374,6 +1563,15 @@ class SimulationEngine:
                             o.freshness_violated = True
 
             self._refresh_all_metrics()
+            rescheduled_plans = await self.timely_ordering.recalculate_on_traffic(
+                self.sim_clock, traffic_factor=traffic_multiplier
+            )
+            for updated_plan in rescheduled_plans:
+                o = self.orders.get(updated_plan.order_id)
+                if o is not None and o.state == OrderState.SCHEDULED_HOLD:
+                    o.kot_trigger_dt = datetime.fromisoformat(updated_plan.kot_trigger_time)
+                    o.schedule_plan = updated_plan
+                    self._pending_schedule_upserts.append((updated_plan, "traffic_recalculation"))
 
             violated_ids = [
                 oid
@@ -1392,13 +1590,15 @@ class SimulationEngine:
                 if rerouted
                 else f"no alternative path available, retained route_version {rider.route_version}"
             )
-            return {
+            response = {
                 "success": True,
                 "message": (
                     f"Applied {traffic_multiplier}x traffic multiplier to "
                     f"{rider_id} segment {segment_index}; {suffix}{violation_note}"
                 ),
             }
+        await self._flush_schedule_persistence()
+        return response
 
     async def inject_kitchen_delay(
         self,
@@ -1425,6 +1625,9 @@ class SimulationEngine:
                 order.kpt_remaining_mins, delay_minutes
             )
             order.food_ready_dt = None
+            self.timely_ordering.kitchen_capacity.record_kitchen_delay(
+                order.restaurant, delay_minutes
+            )
 
             reassigned_note = ""
             if order.rider_id and order.rider_id in self.riders:
@@ -1508,13 +1711,27 @@ class SimulationEngine:
                         reassigned_note = f"; split delayed order to {new_rider.rider_id}"
 
             self._refresh_all_metrics()
-            return {
+            if order.schedule_plan is not None and order.delivery_prediction is not None:
+                updated_p = order.schedule_plan.model_copy(
+                    update={
+                        "estimated_kpt_mins": round(order.kpt_total_mins, 2),
+                        "predicted_delivery_time": order.delivery_prediction.predicted_arrival,
+                        "revision": order.schedule_plan.revision + 1,
+                    }
+                )
+                order.schedule_plan = updated_p
+                self.timely_ordering.plans[order.order_id] = updated_p
+                self._pending_schedule_upserts.append((updated_p, f"kitchen_delay_{delay_minutes}m"))
+
+            response = {
                 "success": True,
                 "message": (
                     f"Added {delay_minutes}m kitchen delay to {order_id} "
                     f"(kpt_remaining={round(order.kpt_remaining_mins, 2)}m){reassigned_note}"
                 ),
             }
+        await self._flush_schedule_persistence()
+        return response
 
     async def start(self) -> dict[str, Any]:
         async with self.lock:
@@ -1534,6 +1751,101 @@ class SimulationEngine:
                 "sim_time": self.sim_clock.isoformat(),
             }
 
+    async def reschedule_scheduled_order(
+        self, order_id: str, new_target_time: datetime
+    ) -> ScheduledOrderPlan:
+        async with self.lock:
+            order = self.orders.get(order_id)
+            if order is None:
+                raise NotFoundError(f"Unknown order_id: {order_id}")
+            if order.state != OrderState.SCHEDULED_HOLD:
+                raise ConflictError(
+                    f"Order {order_id} is in state {order.state.value}; cannot reschedule after KOT firing"
+                )
+            new_target_dt = new_target_time.astimezone(self.timezone)
+            try:
+                updated_plan = await self.timely_ordering.reschedule_order(
+                    order_id=order_id,
+                    new_target_dt=new_target_dt,
+                    sim_now=self.sim_clock,
+                )
+            except ImpossibleScheduleError as exc:
+                raise ValidationDomainError(
+                    str(exc), alternative_slots=exc.alternative_slots
+                ) from exc
+            except (SchedulingConflictError, DeliverySlotConflictError, KitchenCapacityError) as exc:
+                raise CapacityConflictError(
+                    str(exc), alternative_slots=getattr(exc, "alternative_slots", [])
+                ) from exc
+
+            order.target_time = new_target_dt
+            order.kot_trigger_dt = datetime.fromisoformat(updated_plan.kot_trigger_time)
+            order.schedule_plan = updated_plan
+            self._pending_schedule_upserts.append((updated_plan, "rescheduled"))
+            self._refresh_all_metrics()
+        await self._flush_schedule_persistence()
+        return updated_plan
+
+    async def cancel_scheduled_order(self, order_id: str) -> ScheduledOrderPlan:
+        async with self.lock:
+            order = self.orders.get(order_id)
+            if order is None:
+                raise NotFoundError(f"Unknown order_id: {order_id}")
+            if order.state == OrderState.DELIVERED:
+                raise ConflictError(f"Order {order_id} has already been delivered")
+            if order.rider_id and order.rider_id in self.riders and order.state == OrderState.SCHEDULED_HOLD:
+                order.rider_id = None
+            try:
+                cancelled_plan = await self.timely_ordering.cancel_order(order_id)
+            except SchedulingConflictError as exc:
+                raise ConflictError(str(exc)) from exc
+            order.schedule_plan = cancelled_plan
+            if order.state == OrderState.SCHEDULED_HOLD:
+                self.orders.pop(order_id, None)
+            self._pending_schedule_upserts.append((cancelled_plan, "cancelled"))
+            self._refresh_all_metrics()
+        await self._flush_schedule_persistence()
+        return cancelled_plan
+
+    def get_scheduled_order_detail(self, order_id: str) -> tuple[ScheduledOrderPlan, dict[str, Any]]:
+        order = self.orders.get(order_id)
+        if order is None:
+            raise NotFoundError(f"Unknown order_id: {order_id}")
+        plan = order.schedule_plan or self.timely_ordering.plans.get(order_id)
+        if plan is None:
+            raise NotFoundError(f"No schedule plan recorded for {order_id}")
+        rider = self.riders.get(order.rider_id) if order.rider_id else None
+        eta = self.timely_ordering.eta_engine.compute_order_eta(
+            order_id=order.order_id,
+            order_state=order.state,
+            order_route_coords=order.route_coords,
+            order_seg_durations_s=order.segment_durations_s,
+            kpt_remaining_mins=order.kpt_remaining_mins,
+            kot_trigger_dt=order.kot_trigger_dt,
+            sim_clock=self.sim_clock,
+            rider_state=rider.state if rider is not None else None,
+            rider_lat=rider.lat if rider is not None else None,
+            rider_lon=rider.lon if rider is not None else None,
+            rider_seg_durations_s=rider.segment_durations_s if rider is not None else None,
+            rider_seg_multipliers=rider.segment_traffic_multipliers if rider is not None else None,
+            rider_current_seg_idx=rider.current_segment_idx if rider is not None else 0,
+            rider_segment_progress=rider.segment_progress if rider is not None else 0.0,
+            rider_stop_schedule=rider.stop_schedule if rider is not None else None,
+            rider_next_stop_idx=rider.next_stop_idx if rider is not None else 0,
+        )
+        pred = order.delivery_prediction or self.timely_ordering.predictor.predict(
+            order_id=order.order_id,
+            state=order.state,
+            sim_clock=self.sim_clock,
+            live_eta_mins=eta.live_eta_mins,
+            target_time=order.target_time,
+            min_kpt_mins=plan.min_kpt_mins,
+            max_kpt_mins=plan.max_kpt_mins,
+            transit_mins=sum(order.segment_durations_s) / 60.0,
+            delivered_dt=order.delivered_dt,
+        )
+        return plan, {"eta": eta, "prediction": pred}
+
     async def reset(self) -> dict[str, Any]:
         async with self.lock:
             self.sim_clock = datetime.now(self.timezone)
@@ -1541,15 +1853,25 @@ class SimulationEngine:
             self.orders.clear()
             self.riders.clear()
             self._pending_telemetry.clear()
+            self._pending_schedule_upserts.clear()
+            self._pending_kot_events.clear()
+            self._pending_slot_releases.clear()
             self.pool_manager.reset()
+            self.timely_ordering.reset()
             self._order_seq = 100
             self._rider_seq = 0
             self._seed_initial_riders()
-            return {
+            res = {
                 "success": True,
                 "running": self.running,
                 "sim_time": self.sim_clock.isoformat(),
             }
+        if self.schedule_repository is not None and self.timely_ordering.config.persistence_enabled:
+            try:
+                await self.schedule_repository.clear_session()
+            except Exception:
+                pass
+        return res
 
     def get_snapshot(self) -> dict[str, Any]:
         return {

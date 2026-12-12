@@ -1,6 +1,6 @@
-# ZestFlow — Architecture Overview (Phase 6)
+# ZestFlow — Architecture Overview (Phase 7)
 
-## End-to-End Live-Pulse, AI, Pooling & Simulation Flow
+## End-to-End Timely Ordering, Live-Pulse, AI, Pooling & Dynamic ETA Flow
 
 ```text
 Client / React-Leaflet (:5173)
@@ -8,35 +8,33 @@ Client / React-Leaflet (:5173)
    ├── POST /orders/create or /chaos/spawn-pool-order
    │      │
    │      ▼
-   │   AutonomousGroundingAgent (backend/agents/grounding.py)
-   │      ├── NominatimGeocoder + OSRMRoutingProvider (cached in SQLite)
-   │      ├── FoodIntelligenceAgent ──▶ food_intelligence_cache
-   │      ├── LivePulseReviewEngine ──▶ review_pulse_cache + ReviewRepository
-   │      │      ├── Rolling 48h Exponential Decay (half-life = 6h, lambda = ln(2)/6)
-   │      │      ├── Branch & Dish Isolation (SIM_CLOCK vs WALL_CLOCK)
-   │      │      ├── AspectSentimentAnalyzer (10 aspects + negation + optional Gemini)
-   │      │      └── Preserves live_pulse_score=null, review_tags=[] when empty
-   │      └── PrepTimeEstimator (queue depth, quantity, peak hours, chaos delays)
+   │   AutonomousGroundingAgent (Nominatim + OSRM + FoodIntelligence + LivePulse + PrepTime)
    │      │
    │      ▼
-   │   RiderAssignmentEngine ──▶ PoolingEngine ──▶ SimulationEngine
-   │      ├── Multi-pickup / multi-drop stop execution & reverse-scheduled KOT
-   │      ├── Issues HMAC X-Review-Token & records order_telemetry on DELIVERED
+   │   TimelyOrderingEngine (backend/core/timely_ordering.py)
+   │      ├── Validates target_time & physical minimum lead deadlines
+   │      ├── KitchenCapacityManager & DeliverySlotManager (atomic lock reservation)
+   │      ├── KOTScheduler priority queue (single-fire T_KOT & T_dispatch with overlap)
+   │      ├── Pre-KOT Scheduled Pooling + RiderDispatchScheduler
+   │      └── ScheduledOrderRepository (zestflow_schedules.db revisions & KOT audit)
+   │      │
+   │      ▼
+   │   SimulationEngine (backend/sim/state_machine.py)
+   │      ├── Releases SCHEDULED_HOLD orders at sim_clock >= kot_trigger_dt
+   │      ├── Routes & pools via A* / GBFS + MultiStopRouteOptimizer
+   │      ├── DynamicETAEngine (5-state piecewise ETA recalculation on every tick & chaos)
+   │      ├── OnTimeDeliveryPredictor (slack, uncertainty, risk categories)
    │      └── Broadcasts snapshot to WS /ws/simulation (1000ms loop)
    │
-   ├── POST /reviews/submit (HMAC token + DELIVERED check) ──▶ ReviewRepository & Cache Invalidation
-   └── GET /reviews/pulse & /reviews/restaurant ──▶ LivePulseAggregation + operational_reliability
+   ├── Proposed /scheduling/* endpoints (slots, capacity, estimate, reschedule, cancel)
+   └── Proposed /reviews/* endpoints (submit, pulse, restaurant)
 ```
 
 ## Documentation Index
-- [API Contract](API_CONTRACT.md)
-- [Live-Pulse Review Engine](LIVE_PULSE_ENGINE.md)
-- [Review Data Sources](REVIEW_DATA_SOURCES.md)
-- [Sentiment Analysis](SENTIMENT_ANALYSIS.md)
-- [AI Integration](AI_INTEGRATION.md)
-- [Food Intelligence](FOOD_INTELLIGENCE.md)
-- [AI Configuration & Budget](AI_CONFIGURATION.md)
-- [Pooling Engine](POOLING_ENGINE.md)
-- [Routing Optimization](ROUTING_OPTIMIZATION.md)
-- [Benchmark Results](BENCHMARK_RESULTS.md)
+- [API Contract](API_CONTRACT.md) & [Timely Ordering API](TIMELY_ORDERING_API.md)
+- [Timely Ordering](TIMELY_ORDERING.md), [KOT Scheduler](KOT_SCHEDULER.md), [Kitchen Capacity](KITCHEN_CAPACITY.md)
+- [Dynamic ETA](DYNAMIC_ETA.md) & [Scheduling Benchmarks](SCHEDULING_BENCHMARKS.md)
+- [Live-Pulse Review Engine](LIVE_PULSE_ENGINE.md) & [Sentiment Analysis](SENTIMENT_ANALYSIS.md)
+- [AI Integration](AI_INTEGRATION.md) & [Food Intelligence](FOOD_INTELLIGENCE.md)
+- [Pooling Engine](POOLING_ENGINE.md) & [Routing Optimization](ROUTING_OPTIMIZATION.md)
 - [Development Phases](DEVELOPMENT_PHASES.md)

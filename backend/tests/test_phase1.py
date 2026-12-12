@@ -530,8 +530,8 @@ async def test_scheduled_order_transitions_at_kot_trigger_and_demo_mode_off():
     assert engine.orders[oid].state.value == "SCHEDULED_HOLD"
     assert engine.orders[oid].kot_fired is False
 
-    # Step 7 simulated minutes -> should release KOT
-    for _ in range(7):
+    # Step 3 simulated minutes -> should release KOT cleanly into preparing/dispatch
+    for _ in range(3):
         await engine.step(real_dt_seconds=1.0)
     assert engine.orders[oid].kot_fired is True
     assert engine.orders[oid].state.value in (
