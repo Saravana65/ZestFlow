@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ScheduleStatus = Literal[
     "SCHEDULED_HOLD",
@@ -181,9 +181,12 @@ class KitchenCapacityResponse(BaseModel):
 class ScheduleEstimateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    restaurant: str = Field(..., min_length=1, max_length=120)
-    food_item: str = Field(..., min_length=1, max_length=120)
-    location: str = Field(..., min_length=1, max_length=120)
+    restaurant: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    food_item: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    location: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    restaurant_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    menu_item_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    location_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
     target_time: Optional[datetime] = None
     kpt_mins: Optional[float] = Field(default=None, ge=0.0, le=180.0)
     transit_mins: Optional[float] = Field(default=None, ge=0.0, le=180.0)
@@ -194,6 +197,16 @@ class ScheduleEstimateRequest(BaseModel):
         if v is not None and (v.tzinfo is None or v.utcoffset() is None):
             raise ValueError("target_time must be timezone-aware ISO 8601")
         return v
+
+    @model_validator(mode="after")
+    def _validate_identifiers_or_names(self) -> "ScheduleEstimateRequest":
+        if not (self.restaurant or self.restaurant_id):
+            raise ValueError("Provide either restaurant or restaurant_id")
+        if not (self.food_item or self.menu_item_id):
+            raise ValueError("Provide either food_item or menu_item_id")
+        if not (self.location or self.location_id):
+            raise ValueError("Provide either location or location_id")
+        return self
 
 
 class ScheduleEstimateResponse(BaseModel):

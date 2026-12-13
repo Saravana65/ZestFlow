@@ -137,6 +137,10 @@ class OrderDetailView(BaseModel):
     campus_zone_id: Optional[str] = None
     price_inr: Optional[float] = None
     dietary_type: Optional[DietaryType] = None
+    cancelled_at: Optional[str] = None
+    can_cancel: Optional[bool] = None
+    cancellation_deadline: Optional[str] = None
+    cancellation_block_reason: Optional[str] = None
 
 
 class OrderListResponse(BaseModel):

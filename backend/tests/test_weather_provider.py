@@ -86,6 +86,7 @@ async def test_open_meteo_current_and_future_forecast_and_caching(tmp_path):
         assert calls["n"] == 2
     finally:
         await client.aclose()
+        await cache.close()
 
 
 @pytest.mark.asyncio

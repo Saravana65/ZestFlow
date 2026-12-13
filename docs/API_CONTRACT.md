@@ -591,8 +591,8 @@ List campus hostel and gate drop-off locations with coordinates and pooling zone
 List customer orders from the live in-memory `SimulationEngine` with full tracking, scheduling, and pooling metadata. Completed (`DELIVERED`) orders are retained in memory during the active simulation session, and are cleared upon `POST /simulation/reset` or server restart.
 
 **Query Parameters**:
-- `status_group` (`"all" | "active" | "scheduled" | "completed"`, default `"all"`).
-- `state` (`string`, optional): Exact state filter (`SCHEDULED_HOLD`, `KOT_FIRED_PREPARING`, `RIDER_WAITING_AT_RESTAURANT`, `OUT_FOR_DELIVERY`, `DELIVERED`). Invalid values return `422`.
+- `status_group` (`"all" | "active" | "scheduled" | "completed" | "cancelled"`, default `"all"`).
+- `state` (`string`, optional): Exact state filter (`SCHEDULED_HOLD`, `KOT_FIRED_PREPARING`, `RIDER_WAITING_AT_RESTAURANT`, `OUT_FOR_DELIVERY`, `DELIVERED`, `CANCELLED`). Invalid values return `422`.
 
 **Response (`200 OK` — `OrderListResponse`)**:
 ```json
@@ -637,7 +637,8 @@ List customer orders from the live in-memory `SimulationEngine` with full tracki
     "total": 1,
     "active": 1,
     "scheduled": 0,
-    "completed": 0
+    "completed": 0,
+    "cancelled": 0
   }
 }
 ```
@@ -720,4 +721,54 @@ Expose backend-authoritative active pooling opportunities across riders, respect
 
 **Errors**:
 - `404 Not Found`: `{ "detail": "Unknown restaurant_id: REST_BAD" }` or `{ "detail": "Unknown location_id: LOC_BAD" }`
+
+---
+
+## 9. Phase 8 Additions — Scheduled Cancellation & Scheduling Estimate IDs
+
+### `POST /orders/{order_id}/cancel` (Canonical)
+
+Cancel an eligible scheduled order prior to KOT dispatch (`state == "SCHEDULED_HOLD"`, `kot_fired == false`, and `sim_time < kot_trigger_time`). Repeated cancellation of an already `CANCELLED` order is idempotent and returns the original `cancelled_at` timestamp.
+
+**Request**: No request body required.
+
+**Response (`200 OK` — `CancelOrderResponse`)**:
+```json
+{
+  "success": true,
+  "order_id": "ORD_111",
+  "state": "CANCELLED",
+  "cancelled_at": "2026-12-13T10:30:00+05:30",
+  "message": "Cancelled scheduled order ORD_111 and released slot reservations"
+}
+```
+
+**Errors**:
+- `404 Not Found`: `{ "detail": "Unknown order_id: ORD_UNKNOWN" }`
+- `409 Conflict`: `{ "detail": "Immediate order ORD_101 cannot be cancelled" }` or `{ "detail": "Order ORD_102 can no longer be cancelled because kitchen preparation or KOT deadline has passed" }`
+
+### `POST /scheduling/cancel` (Backward-Compatible Alias)
+
+Invokes the same atomic `SimulationEngine.cancel_order(order_id)` service as `POST /orders/{order_id}/cancel`.
+
+**Request (`CancelScheduledOrderRequest`)**:
+```json
+{
+  "order_id": "ORD_111",
+  "reason": "Optional note"
+}
+```
+
+### Cancellation Metadata on `OrderSnapshot` & `OrderDetailView`
+
+- `state`: Includes `"CANCELLED"` (terminal; excluded from `active`, `scheduled`, `completed`, surge demand, pooling, and KOT dispatch).
+- `cancelled_at` (`string | null`): ISO 8601 timestamp when cancelled, or `null`.
+- `can_cancel` (`boolean`): `true` only when `target_time != null`, `state == "SCHEDULED_HOLD"`, `kot_fired == false`, and `sim_time < kot_trigger_time`.
+- `cancellation_deadline` (`string | null`): Authoritative `kot_trigger_time` for scheduled orders, or `null` for immediate orders.
+- `cancellation_block_reason` (`string | null`): Human-readable reason when `can_cancel` is `false`.
+
+### `POST /scheduling/estimate` (Name & Catalogue-ID Support)
+
+Accepts either name-based fields (`restaurant`, `food_item`, `location`) or catalogue identifiers (`restaurant_id`, `menu_item_id`, `location_id`), or both (validating consistency with `404`/`422`). Uses `T_KOT = T_target - (KPT + Transit + OperationalBuffer + HandoverBuffer)`.
+
 

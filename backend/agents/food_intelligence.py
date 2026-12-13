@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from agents.gemini_client import GeminiClientWrapper
 from agents.web_grounding import WebGroundingAgent
 from config import IST_TZ
-from core.food_profile import build_rule_based_food_intelligence
+from core.food_profile import build_rule_based_food_intelligence, normalize_location_label
 from database.cache import SQLiteCacheManager
 from models.intelligence import (
     AI_PROMPT_VERSION,
@@ -50,8 +50,8 @@ class FoodIntelligenceAgent:
         restaurant_location: Optional[str] = None,
         target_time: Optional[str] = None,
     ) -> FoodIntelligenceResult:
-        branch = (resolved_branch or restaurant).strip()
-        rest_loc = (restaurant_location or branch).strip()
+        branch = normalize_location_label(resolved_branch, restaurant, 200)
+        rest_loc = normalize_location_label(restaurant_location, branch, 200)
         model_id = self.gemini_client.model_id
 
         cache_key = SQLiteCacheManager.build_food_intelligence_key(
@@ -151,11 +151,15 @@ class FoodIntelligenceAgent:
 
             try:
                 result = FoodIntelligenceResult(
-                    restaurant=restaurant,
-                    resolved_branch=grounded.resolved_branch if (grounded and grounded.branch_consistent) else branch,
+                    restaurant=normalize_location_label(restaurant, "Restaurant", 120),
+                    resolved_branch=normalize_location_label(
+                        grounded.resolved_branch if (grounded and grounded.branch_consistent) else branch,
+                        branch,
+                        200,
+                    ),
                     restaurant_location=rest_loc,
-                    food_item=food_item,
-                    campus_location=campus_location,
+                    food_item=normalize_location_label(food_item, "Food Item", 160),
+                    campus_location=normalize_location_label(campus_location, "Campus", 160),
                     food_category=parsed.food_category,
                     dish_complexity=parsed.dish_complexity,
                     estimated_kpt_mins=round(float(parsed.estimated_kpt_mins), 2),

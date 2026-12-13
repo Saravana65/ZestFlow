@@ -200,6 +200,21 @@ def get_food_profile(food_item: str) -> FoodCategoryProfile:
     return FOOD_CATEGORY_PROFILES[classify_food_category(food_item)]
 
 
+def normalize_location_label(value: Optional[str], fallback: str, max_length: int = 200) -> str:
+    """Normalize long external geocoding display_name strings while preserving key address parts."""
+    cleaned = " ".join((value or "").split()).strip()
+    if not cleaned:
+        cleaned = " ".join((fallback or "").split()).strip() or "Unknown"
+    if len(cleaned) <= max_length:
+        return cleaned
+    parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+    if len(parts) > 2:
+        selected = f"{parts[0]}, {parts[-2]}, {parts[-1]}"
+        if len(selected) <= max_length:
+            return selected
+    return cleaned[: max(1, max_length - 3)].rstrip(" ,") + "..."
+
+
 def build_rule_based_food_intelligence(
     restaurant: str,
     food_item: str,
@@ -219,13 +234,14 @@ def build_rule_based_food_intelligence(
     min_kpt = min(profile.minimum_kpt_mins, heuristic_kpt)
     max_kpt = max(profile.maximum_kpt_mins, heuristic_kpt)
     confidence: ConfidenceLevel = "MEDIUM" if profile.category != "OTHER" else "LOW"
+    safe_restaurant = normalize_location_label(restaurant, "Restaurant", 120)
 
     return FoodIntelligenceResult(
-        restaurant=restaurant,
-        resolved_branch=resolved_branch or restaurant,
-        restaurant_location=restaurant_location or restaurant,
-        food_item=food_item,
-        campus_location=campus_location,
+        restaurant=safe_restaurant,
+        resolved_branch=normalize_location_label(resolved_branch, safe_restaurant, 200),
+        restaurant_location=normalize_location_label(restaurant_location, safe_restaurant, 200),
+        food_item=normalize_location_label(food_item, "Food Item", 160),
+        campus_location=normalize_location_label(campus_location, "Campus", 160),
         food_category=profile.category,
         dish_complexity=profile.dish_complexity,  # type: ignore[arg-type]
         estimated_kpt_mins=round(float(heuristic_kpt), 2),

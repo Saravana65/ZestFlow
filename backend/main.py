@@ -82,7 +82,7 @@ from models.environment import (
     TrafficEndpointResponse,
     WeatherEndpointResponse,
 )
-from models.responses import OrderState, RiderState
+from models.responses import CancelOrderResponse, OrderState, RiderState
 from models.reviews import (
     PulseEndpointResponse,
     RestaurantReviewsResponse,
@@ -706,7 +706,9 @@ async def health() -> dict[str, Any]:
         "sim_time": snapshot["sim_time"],
         "active_algorithm": snapshot["active_algorithm"],
         "active_orders": sum(
-            1 for order in snapshot["orders"] if order["state"] != "DELIVERED"
+            1
+            for order in snapshot["orders"]
+            if order["state"] not in ("DELIVERED", "CANCELLED")
         ),
         "riders": len(snapshot["riders"]),
     }
@@ -1049,17 +1051,74 @@ async def get_scheduled_order(order_id: str) -> ScheduledOrderDetailResponse:
 
 @app.post("/scheduling/estimate", response_model=ScheduleEstimateResponse)
 async def estimate_schedule(payload: ScheduleEstimateRequest) -> ScheduleEstimateResponse:
+    restaurant_name = payload.restaurant
+    food_name = payload.food_item
+    location_name = payload.location
+    kpt_override = payload.kpt_mins
+
+    if payload.restaurant_id:
+        rest_item = catalogue_service.get_restaurant(payload.restaurant_id)
+        if rest_item is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown restaurant_id: {payload.restaurant_id}",
+            )
+        if restaurant_name and restaurant_name.strip().lower() != rest_item.name.strip().lower():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"restaurant '{restaurant_name}' does not match restaurant_id '{payload.restaurant_id}'",
+            )
+        restaurant_name = rest_item.name
+        if kpt_override is None and not payload.menu_item_id:
+            kpt_override = rest_item.estimated_kpt_mins
+
+    if payload.menu_item_id:
+        menu_item = catalogue_service.get_menu_item(payload.menu_item_id)
+        if menu_item is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown menu_item_id: {payload.menu_item_id}",
+            )
+        if payload.restaurant_id and menu_item.restaurant_id != payload.restaurant_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"menu_item_id '{payload.menu_item_id}' does not belong to restaurant_id '{payload.restaurant_id}'",
+            )
+        if food_name and food_name.strip().lower() != menu_item.name.strip().lower():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"food_item '{food_name}' does not match menu_item_id '{payload.menu_item_id}'",
+            )
+        food_name = menu_item.name
+        if kpt_override is None:
+            kpt_override = menu_item.estimated_kpt_mins
+
+    if payload.location_id:
+        loc_item = catalogue_service.get_location(payload.location_id)
+        if loc_item is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown location_id: {payload.location_id}",
+            )
+        if location_name and location_name.strip().lower() != loc_item.gate_name.strip().lower():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"location '{location_name}' does not match location_id '{payload.location_id}'",
+            )
+        location_name = loc_item.gate_name
+
+    assert restaurant_name is not None and food_name is not None and location_name is not None
     intel = build_rule_based_food_intelligence(
-        restaurant=payload.restaurant,
-        food_item=payload.food_item,
-        campus_location=payload.location,
+        restaurant=restaurant_name,
+        food_item=food_name,
+        campus_location=location_name,
     )
-    kpt = payload.kpt_mins if payload.kpt_mins is not None else intel.estimated_kpt_mins
+    kpt = kpt_override if kpt_override is not None else intel.estimated_kpt_mins
     transit = payload.transit_mins if payload.transit_mins is not None else 5.0
     target_dt = payload.target_time.astimezone(settings.timezone) if payload.target_time else None
     est = engine.timely_ordering.estimate_schedule(
-        restaurant=payload.restaurant,
-        food_item=payload.food_item,
+        restaurant=restaurant_name,
+        food_item=food_name,
         sim_now=engine.sim_clock,
         target_dt=target_dt,
         kpt_mins=kpt,
@@ -1186,7 +1245,7 @@ async def _compute_restaurant_pulse_payload(
 
 
 def _to_order_detail_view(rec: Any) -> OrderDetailView:
-    base = rec.to_dict()
+    base = rec.to_dict(engine.sim_clock)
     rider = engine.riders.get(rec.rider_id) if rec.rider_id else None
     return OrderDetailView(
         **base,
@@ -1327,9 +1386,30 @@ async def list_locations(
     return CampusLocationsResponse(locations=locs, total=len(locs))
 
 
+@app.post("/orders/{order_id}/cancel", response_model=CancelOrderResponse)
+async def cancel_order(order_id: str) -> CancelOrderResponse:
+    try:
+        order, _ = await engine.cancel_order(order_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    await manager.broadcast(engine.get_snapshot())
+    return CancelOrderResponse(
+        success=True,
+        order_id=order.order_id,
+        state=order.state,
+        cancelled_at=order.cancelled_dt.isoformat() if order.cancelled_dt else None,
+        message=f"Cancelled scheduled order {order.order_id} and released slot reservations",
+    )
+
+
 @app.get("/orders", response_model=OrderListResponse)
 async def list_orders(
-    status_group: Optional[str] = Query(default="all", pattern="^(all|active|scheduled|completed)$"),
+    status_group: Optional[str] = Query(
+        default="all", pattern="^(all|active|scheduled|completed|cancelled)$"
+    ),
     state: Optional[OrderState] = Query(default=None),
 ) -> OrderListResponse:
     all_orders = list(engine.orders.values())
@@ -1347,6 +1427,7 @@ async def list_orders(
         ),
         "scheduled": sum(1 for o in all_orders if o.state == OrderState.SCHEDULED_HOLD),
         "completed": sum(1 for o in all_orders if o.state == OrderState.DELIVERED),
+        "cancelled": sum(1 for o in all_orders if o.state == OrderState.CANCELLED),
     }
 
     filtered = all_orders
@@ -1367,6 +1448,8 @@ async def list_orders(
         filtered = [o for o in filtered if o.state == OrderState.SCHEDULED_HOLD]
     elif status_group == "completed":
         filtered = [o for o in filtered if o.state == OrderState.DELIVERED]
+    elif status_group == "cancelled":
+        filtered = [o for o in filtered if o.state == OrderState.CANCELLED]
 
     views = [_to_order_detail_view(o) for o in reversed(filtered)]
     return OrderListResponse(orders=views, total=len(views), counts=counts)

@@ -206,7 +206,8 @@
             "KOT_FIRED_PREPARING",
             "RIDER_WAITING_AT_RESTAURANT",
             "OUT_FOR_DELIVERY",
-            "DELIVERED"
+            "DELIVERED",
+            "CANCELLED"
           ]
         },
         "created_at": {
@@ -253,6 +254,20 @@
         },
         "is_pooled": {
           "type": "boolean"
+        },
+        "cancelled_at": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "can_cancel": {
+          "type": "boolean"
+        },
+        "cancellation_deadline": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "cancellation_block_reason": {
+          "type": ["string", "null"]
         }
       }
     }

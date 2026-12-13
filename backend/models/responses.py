@@ -12,6 +12,7 @@ class OrderState(str, Enum):
     RIDER_WAITING_AT_RESTAURANT = "RIDER_WAITING_AT_RESTAURANT"
     OUT_FOR_DELIVERY = "OUT_FOR_DELIVERY"
     DELIVERED = "DELIVERED"
+    CANCELLED = "CANCELLED"
 
 
 class RiderState(str, Enum):
@@ -64,6 +65,10 @@ class OrderSnapshot(BaseModel):
     live_pulse_score: Optional[float] = None
     review_tags: list[str] = Field(default_factory=list)
     is_pooled: bool
+    cancelled_at: Optional[str] = None
+    can_cancel: Optional[bool] = None
+    cancellation_deadline: Optional[str] = None
+    cancellation_block_reason: Optional[str] = None
 
 
 class SimulationSnapshot(BaseModel):
@@ -77,6 +82,14 @@ class CreateOrderResponse(BaseModel):
     success: bool = True
     order_id: str
     state: OrderState
+
+
+class CancelOrderResponse(BaseModel):
+    success: bool = True
+    order_id: str
+    state: OrderState
+    cancelled_at: Optional[str] = None
+    message: Optional[str] = None
 
 
 class ChaosSuccessResponse(BaseModel):

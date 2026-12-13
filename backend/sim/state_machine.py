@@ -138,6 +138,7 @@ class OrderRecord:
     food_ready_dt: Optional[datetime] = None
     picked_up_dt: Optional[datetime] = None
     delivered_dt: Optional[datetime] = None
+    cancelled_dt: Optional[datetime] = None
     pool_id: Optional[str] = None
     freshness_violated: bool = False
     food_intelligence: Optional[FoodIntelligenceResult] = None
@@ -160,7 +161,45 @@ class OrderRecord:
     price_inr: Optional[float] = None
     dietary_type: Optional[str] = None
 
-    def to_dict(self) -> dict[str, Any]:
+    def cancellation_metadata(self, sim_clock: Optional[datetime] = None) -> dict[str, Any]:
+        deadline_iso = self.kot_trigger_dt.isoformat() if self.target_time is not None else None
+        if self.state == OrderState.CANCELLED:
+            return {
+                "cancelled_at": self.cancelled_dt.isoformat() if self.cancelled_dt else None,
+                "can_cancel": False,
+                "cancellation_deadline": deadline_iso,
+                "cancellation_block_reason": "Order already cancelled",
+            }
+        if self.target_time is None:
+            return {
+                "cancelled_at": None,
+                "can_cancel": False,
+                "cancellation_deadline": None,
+                "cancellation_block_reason": "Immediate orders cannot be cancelled",
+            }
+        if self.state != OrderState.SCHEDULED_HOLD or self.kot_fired:
+            return {
+                "cancelled_at": None,
+                "can_cancel": False,
+                "cancellation_deadline": deadline_iso,
+                "cancellation_block_reason": "Kitchen preparation already started",
+            }
+        if sim_clock is not None and sim_clock >= self.kot_trigger_dt:
+            return {
+                "cancelled_at": None,
+                "can_cancel": False,
+                "cancellation_deadline": deadline_iso,
+                "cancellation_block_reason": "Cancellation deadline passed",
+            }
+        return {
+            "cancelled_at": None,
+            "can_cancel": True,
+            "cancellation_deadline": deadline_iso,
+            "cancellation_block_reason": None,
+        }
+
+    def to_dict(self, sim_clock: Optional[datetime] = None) -> dict[str, Any]:
+        cancel_meta = self.cancellation_metadata(sim_clock)
         return {
             "order_id": self.order_id,
             "rider_id": self.rider_id,
@@ -185,6 +224,7 @@ class OrderRecord:
             ),
             "review_tags": list(self.review_tags),
             "is_pooled": self.is_pooled,
+            **cancel_meta,
         }
 
 
@@ -345,7 +385,11 @@ class SimulationEngine:
         return rider
 
     def _active_order_count(self) -> int:
-        return sum(1 for order in self.orders.values() if order.state != OrderState.DELIVERED)
+        return sum(
+            1
+            for order in self.orders.values()
+            if order.state not in (OrderState.DELIVERED, OrderState.CANCELLED)
+        )
 
     def _update_active_algorithm(self) -> AlgorithmMode:
         self.active_algorithm = self.dispatcher.select_algorithm(self._active_order_count())
@@ -830,6 +874,8 @@ class SimulationEngine:
                     if p_order and p_order.kpt_remaining_mins > extra_pickup_wait_mins:
                         extra_pickup_wait_mins = p_order.kpt_remaining_mins
 
+        if order.state == OrderState.CANCELLED:
+            return 0.0, 0.0, 0.0
         transit_base = sum(order.segment_durations_s) / 60.0
         weather_unc_mins = round(transit_base * order.weather_uncertainty_factor, 2)
         breakdown = self.timely_ordering.eta_engine.compute_order_eta(
@@ -906,7 +952,8 @@ class SimulationEngine:
             active_batch = [
                 self.orders[oid]
                 for oid in rider.pooled_order_ids
-                if oid in self.orders and self.orders[oid].state != OrderState.DELIVERED
+                if oid in self.orders
+                and self.orders[oid].state not in (OrderState.DELIVERED, OrderState.CANCELLED)
             ]
             if active_batch:
                 rider.live_eta_mins = max(o.live_eta_mins for o in active_batch)
@@ -1314,7 +1361,11 @@ class SimulationEngine:
 
             # 2. Advance KPT countdowns and freshness timers (freshness starts at food_ready_dt)
             for order in self.orders.values():
-                if order.state in (OrderState.SCHEDULED_HOLD, OrderState.DELIVERED):
+                if order.state in (
+                    OrderState.SCHEDULED_HOLD,
+                    OrderState.DELIVERED,
+                    OrderState.CANCELLED,
+                ):
                     continue
                 if order.kpt_remaining_mins > 0.0:
                     order.kpt_remaining_mins = max(0.0, order.kpt_remaining_mins - sim_dt_mins)
@@ -1826,25 +1877,46 @@ class SimulationEngine:
         await self._flush_schedule_persistence()
         return updated_plan
 
-    async def cancel_scheduled_order(self, order_id: str) -> ScheduledOrderPlan:
+    async def cancel_order(self, order_id: str) -> tuple[OrderRecord, Optional[ScheduledOrderPlan]]:
         async with self.lock:
             order = self.orders.get(order_id)
             if order is None:
                 raise NotFoundError(f"Unknown order_id: {order_id}")
-            if order.state == OrderState.DELIVERED:
-                raise ConflictError(f"Order {order_id} has already been delivered")
-            if order.rider_id and order.rider_id in self.riders and order.state == OrderState.SCHEDULED_HOLD:
+            if order.state == OrderState.CANCELLED:
+                return order, order.schedule_plan
+            if order.target_time is None:
+                raise ConflictError(f"Immediate order {order_id} cannot be cancelled")
+            if (
+                order.state != OrderState.SCHEDULED_HOLD
+                or order.kot_fired
+                or self.sim_clock >= order.kot_trigger_dt
+            ):
+                raise ConflictError(
+                    f"Order {order_id} can no longer be cancelled because kitchen preparation or KOT deadline has passed"
+                )
+            if order.rider_id and order.rider_id in self.riders:
                 order.rider_id = None
             try:
                 cancelled_plan = await self.timely_ordering.cancel_order(order_id)
             except SchedulingConflictError as exc:
                 raise ConflictError(str(exc)) from exc
+            order.state = OrderState.CANCELLED
+            order.cancelled_dt = self.sim_clock
+            order.kpt_remaining_mins = 0.0
+            order.live_eta_mins = 0.0
+            order.rider_id = None
+            order.is_pooled = False
             order.schedule_plan = cancelled_plan
-            if order.state == OrderState.SCHEDULED_HOLD:
-                self.orders.pop(order_id, None)
             self._pending_schedule_upserts.append((cancelled_plan, "cancelled"))
+            self._update_active_algorithm()
             self._refresh_all_metrics()
         await self._flush_schedule_persistence()
+        return order, cancelled_plan
+
+    async def cancel_scheduled_order(self, order_id: str) -> ScheduledOrderPlan:
+        _, cancelled_plan = await self.cancel_order(order_id)
+        if cancelled_plan is None:
+            raise NotFoundError(f"No schedule plan recorded for {order_id}")
         return cancelled_plan
 
     def get_scheduled_order_detail(self, order_id: str) -> tuple[ScheduledOrderPlan, dict[str, Any]]:
@@ -1977,5 +2049,5 @@ class SimulationEngine:
             "sim_time": self.sim_clock.isoformat(),
             "active_algorithm": self.active_algorithm.value,
             "riders": [rider.to_dict() for rider in self.riders.values()],
-            "orders": [order.to_dict() for order in self.orders.values()],
+            "orders": [order.to_dict(self.sim_clock) for order in self.orders.values()],
         }
