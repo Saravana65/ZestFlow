@@ -137,9 +137,12 @@ export function RestaurantDetailPage({
     (signal) =>
       estimateSchedule(
         {
-          restaurant: detail?.restaurant.name ?? '',
-          food_item: selectedItem?.name ?? '',
-          location: selectedLocationObj?.gate_name ?? '',
+          restaurant_id: detail?.restaurant.restaurant_id,
+          menu_item_id: selectedItem?.item_id,
+          location_id: selectedLocationObj?.location_id,
+          restaurant: detail?.restaurant.name,
+          food_item: selectedItem?.name,
+          location: selectedLocationObj?.gate_name,
           target_time: scheduleTarget.iso,
           kpt_mins: selectedItem?.estimated_kpt_mins,
         },
