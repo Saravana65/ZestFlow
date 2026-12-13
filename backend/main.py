@@ -1086,7 +1086,9 @@ async def get_order_review_eligibility(
         body_token=None,
         x_customer_session=x_customer_session,
     )
-    existing = await review_repository.get_order_reviews_by_scope(order_id)
+    existing = await review_repository.get_order_reviews_by_scope(
+        order_id, order_uid=order.order_uid
+    )
     rest_rev = existing.get("RESTAURANT")
     food_rev = existing.get("FOOD_ITEM")
 
@@ -1157,6 +1159,8 @@ async def create_order_review(
 
     rest_id = order.restaurant_id or normalize_restaurant_slug(order.restaurant)
     menu_id = order.menu_item_id if payload.review_scope == "FOOD_ITEM" else None
+    wall_now = datetime.now(settings.timezone)
+    eval_now = max(engine.sim_clock, wall_now)
 
     try:
         record = await review_engine.submit_verified_order_review(
@@ -1167,9 +1171,9 @@ async def create_order_review(
             rating=float(payload.rating),
             review_text=payload.review_text,
             provided_token=provided_token,
-            sim_now=engine.sim_clock,
-            created_at=payload.created_at,
-            actor_key=f"order:{order.order_id}:{payload.review_scope}",
+            sim_now=eval_now,
+            created_at=payload.created_at or wall_now,
+            actor_key=f"order:{order.order_uid}:{payload.review_scope}",
             restaurant_id=rest_id,
             menu_item_id=menu_id,
             review_scope=payload.review_scope,
@@ -1177,6 +1181,7 @@ async def create_order_review(
             structured_ratings=payload.structured_ratings,
             reviewer_display_name=payload.reviewer_display_name,
             customer_session_id=order.customer_session_id,
+            order_uid=order.order_uid,
             skip_token_check=verified_by_session,
         )
     except ReviewAuthorizationError as exc:
@@ -1245,7 +1250,8 @@ async def list_restaurant_reviews(
     branch_id = build_restaurant_branch_id(
         restaurant_name=r.name, branch_hint=r.address, coords=r.coords
     )
-    eval_ts = engine.sim_clock.timestamp()
+    eval_dt = max(engine.sim_clock, datetime.now(settings.timezone))
+    eval_ts = eval_dt.timestamp()
     start_ts = eval_ts - (window_hours * 3600.0) if window_hours is not None else None
 
     all_rows = await review_repository.list_all_reviews_for_summary(
@@ -1253,13 +1259,12 @@ async def list_restaurant_reviews(
         restaurant_branch_id=branch_id,
         verified_only=verified_only,
         include_demo=include_demo,
-        end_ts=eval_ts + 2.0,
     )
     summary = build_review_summary_from_records(
         all_rows,
         restaurant_id=r.restaurant_id,
         menu_item_id=None,
-        eval_time=engine.sim_clock,
+        eval_time=eval_dt,
     )
     rows, total = await review_repository.query_customer_reviews(
         restaurant_id=r.restaurant_id,
@@ -1269,7 +1274,6 @@ async def list_restaurant_reviews(
         rating=rating,
         sentiment=sentiment,
         start_ts=start_ts,
-        end_ts=eval_ts + 2.0,
         verified_only=verified_only,
         include_demo=include_demo,
         limit=limit,
@@ -1321,13 +1325,12 @@ async def get_restaurant_review_summary(
         restaurant_branch_id=branch_id,
         verified_only=verified_only,
         include_demo=include_demo,
-        end_ts=engine.sim_clock.timestamp() + 2.0,
     )
     return build_review_summary_from_records(
         all_rows,
         restaurant_id=r.restaurant_id,
         menu_item_id=None,
-        eval_time=engine.sim_clock,
+        eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
     )
 
 
@@ -1362,7 +1365,8 @@ async def list_menu_item_reviews(
     branch_id = build_restaurant_branch_id(
         restaurant_name=r.name, branch_hint=r.address, coords=r.coords
     )
-    eval_ts = engine.sim_clock.timestamp()
+    eval_dt = max(engine.sim_clock, datetime.now(settings.timezone))
+    eval_ts = eval_dt.timestamp()
     start_ts = eval_ts - (window_hours * 3600.0) if window_hours is not None else None
 
     all_rows = await review_repository.list_all_reviews_for_summary(
@@ -1371,13 +1375,12 @@ async def list_menu_item_reviews(
         menu_item_id=item.item_id,
         verified_only=verified_only,
         include_demo=include_demo,
-        end_ts=eval_ts + 2.0,
     )
     summary = build_review_summary_from_records(
         all_rows,
         restaurant_id=r.restaurant_id,
         menu_item_id=item.item_id,
-        eval_time=engine.sim_clock,
+        eval_time=eval_dt,
     )
     rows, total = await review_repository.query_customer_reviews(
         restaurant_id=r.restaurant_id,
@@ -1388,7 +1391,6 @@ async def list_menu_item_reviews(
         rating=rating,
         sentiment=sentiment,
         start_ts=start_ts,
-        end_ts=eval_ts + 2.0,
         verified_only=verified_only,
         include_demo=include_demo,
         limit=limit,
@@ -1448,13 +1450,12 @@ async def get_menu_item_review_summary(
         menu_item_id=item.item_id,
         verified_only=verified_only,
         include_demo=include_demo,
-        end_ts=engine.sim_clock.timestamp() + 2.0,
     )
     return build_review_summary_from_records(
         all_rows,
         restaurant_id=r.restaurant_id,
         menu_item_id=item.item_id,
-        eval_time=engine.sim_clock,
+        eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
     )
 
 
@@ -1671,7 +1672,7 @@ async def _compute_restaurant_pulse_payload(
     pulse_agg, _ = await review_engine.get_pulse(
         restaurant_name=restaurant_name,
         restaurant_branch_id=branch_id,
-        sim_eval_time=engine.sim_clock,
+        sim_eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
         food_item=None,
         include_demo=include_demo,
     )
@@ -1729,7 +1730,6 @@ async def list_restaurants(
     all_reviews = await review_repository.list_all_reviews_for_summary(
         verified_only=True,
         include_demo=include_demo_pulse,
-        end_ts=engine.sim_clock.timestamp() + 2.0,
     )
     by_rest: dict[str, list[Any]] = {}
     for rev in all_reviews:
@@ -1758,7 +1758,7 @@ async def list_restaurants(
             rest_rows,
             restaurant_id=r.restaurant_id,
             menu_item_id=None,
-            eval_time=engine.sim_clock,
+            eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
         )
         enriched.append(
             r.model_copy(
@@ -1792,13 +1792,12 @@ async def get_restaurant_detail(
         restaurant_branch_id=branch_id,
         verified_only=True,
         include_demo=include_demo_pulse,
-        end_ts=engine.sim_clock.timestamp() + 2.0,
     )
     rest_summary = build_review_summary_from_records(
         all_rows,
         restaurant_id=r.restaurant_id,
         menu_item_id=None,
-        eval_time=engine.sim_clock,
+        eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
     )
     by_item: dict[str, list[Any]] = {}
     for row in all_rows:
@@ -1811,7 +1810,7 @@ async def get_restaurant_detail(
                     by_item.get(item.item_id, []),
                     restaurant_id=r.restaurant_id,
                     menu_item_id=item.item_id,
-                    eval_time=engine.sim_clock,
+                    eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
                 )
             }
         )
@@ -1861,7 +1860,6 @@ async def get_restaurant_menu(
         restaurant_branch_id=branch_id,
         verified_only=True,
         include_demo=False,
-        end_ts=engine.sim_clock.timestamp() + 2.0,
     )
     by_item: dict[str, list[Any]] = {}
     for row in all_rows:
@@ -1874,7 +1872,7 @@ async def get_restaurant_menu(
                     by_item.get(item.item_id, []),
                     restaurant_id=r.restaurant_id,
                     menu_item_id=item.item_id,
-                    eval_time=engine.sim_clock,
+                    eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
                 )
             }
         )

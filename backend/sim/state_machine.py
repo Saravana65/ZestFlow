@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, tzinfo
 from typing import Any, Optional
+import uuid
 
 from agents.routing_provider import OSRMRoutingProvider
 from config import IST_TZ
@@ -151,6 +152,7 @@ class OrderRecord:
     pooling_delay_mins: float = 0.0
     review_token: Optional[str] = None
     customer_session_id: Optional[str] = None
+    order_uid: str = field(default_factory=lambda: uuid.uuid4().hex)
     schedule_plan: Optional[ScheduledOrderPlan] = None
     delivery_prediction: Optional[DeliveryPrediction] = None
     initial_traffic_multipliers: list[float] = field(default_factory=list)

@@ -116,16 +116,18 @@ class ReviewRepository:
                 ("quality_tags_json", "TEXT NOT NULL DEFAULT '[]'"),
                 ("updated_at", "TEXT"),
                 ("structured_ratings_json", "TEXT"),
+                ("order_uid", "TEXT"),
             ]
             for col_name, col_def in migrations:
                 if col_name not in existing_cols:
                     await self._conn.execute(f"ALTER TABLE reviews ADD COLUMN {col_name} {col_def}")
 
             await self._conn.execute("DROP INDEX IF EXISTS idx_reviews_unique_verified_order")
+            await self._conn.execute("DROP INDEX IF EXISTS idx_reviews_unique_verified_order_scope")
             await self._conn.execute(
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_reviews_unique_verified_order_scope
-                ON reviews(order_id, review_scope)
+                ON reviews(COALESCE(order_uid, order_id), review_scope)
                 WHERE order_id IS NOT NULL AND source_type = 'VERIFIED_SIM_ORDER'
                 """
             )
@@ -198,6 +200,10 @@ class ReviewRepository:
     async def close(self) -> None:
         async with self._lock:
             if self._conn is not None:
+                try:
+                    await self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                except Exception:
+                    pass
                 await self._conn.close()
                 self._conn = None
 
@@ -260,6 +266,7 @@ class ReviewRepository:
         self,
         record: StoredReviewRecord,
         customer_session_id: Optional[str] = None,
+        order_uid: Optional[str] = None,
     ) -> StoredReviewRecord:
         conn = await self._ensure()
         created_ts = _parse_iso_ts(record.created_at)
@@ -304,8 +311,9 @@ class ReviewRepository:
                         source_type, source_url, verified_order, verification_status,
                         is_demo, sentiment_score, aspect_tags_json,
                         menu_item_id, review_scope, customer_session_id,
-                        reviewer_display_name, quality_tags_json, updated_at, structured_ratings_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        reviewer_display_name, quality_tags_json, updated_at, structured_ratings_json,
+                        order_uid
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         record.review_id,
@@ -335,6 +343,7 @@ class ReviewRepository:
                         quality_tags_json,
                         record.updated_at or record.created_at,
                         structured_json,
+                        order_uid,
                     ),
                 )
                 await conn.commit()
@@ -361,17 +370,31 @@ class ReviewRepository:
             await cur.close()
             return self._row_to_record(row) if row else None
 
-    async def get_order_reviews_by_scope(self, order_id: str) -> dict[str, StoredReviewRecord]:
+    async def get_order_reviews_by_scope(
+        self,
+        order_id: str,
+        order_uid: Optional[str] = None,
+    ) -> dict[str, StoredReviewRecord]:
         conn = await self._ensure()
         async with self._lock:
-            cur = await conn.execute(
-                f"""
-                SELECT {self._REVIEW_SELECT_COLS}
-                FROM reviews
-                WHERE order_id = ? AND source_type = 'VERIFIED_SIM_ORDER'
-                """,
-                (order_id,),
-            )
+            if order_uid:
+                cur = await conn.execute(
+                    f"""
+                    SELECT {self._REVIEW_SELECT_COLS}
+                    FROM reviews
+                    WHERE order_uid = ? AND source_type = 'VERIFIED_SIM_ORDER'
+                    """,
+                    (order_uid,),
+                )
+            else:
+                cur = await conn.execute(
+                    f"""
+                    SELECT {self._REVIEW_SELECT_COLS}
+                    FROM reviews
+                    WHERE order_id = ? AND source_type = 'VERIFIED_SIM_ORDER'
+                    """,
+                    (order_id,),
+                )
             rows = await cur.fetchall()
             await cur.close()
         result: dict[str, StoredReviewRecord] = {}

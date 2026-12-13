@@ -425,6 +425,7 @@ class LivePulseReviewEngine:
         structured_ratings: Optional[StructuredRatings] = None,
         reviewer_display_name: Optional[str] = None,
         customer_session_id: Optional[str] = None,
+        order_uid: Optional[str] = None,
         skip_token_check: bool = False,
     ) -> StoredReviewRecord:
         if not skip_token_check and not self.integrity_guard.verify_order_review_token(
@@ -486,7 +487,9 @@ class LivePulseReviewEngine:
             sentiment_score=sentiment.sentiment_score,
             aspect_tags=sentiment.aspects,
         )
-        await self.repository.insert_review(record, customer_session_id=customer_session_id)
+        await self.repository.insert_review(
+            record, customer_session_id=customer_session_id, order_uid=order_uid
+        )
         if self.cache is not None:
             await self.cache.invalidate_review_pulse(restaurant_branch_id)
         return record
