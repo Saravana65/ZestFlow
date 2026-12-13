@@ -146,8 +146,8 @@ export function AppHeader({
                   setDropdownOpen(true);
                 }
               }}
-              placeholder="Search restaurants or food..."
-              className="w-full rounded-full border border-[#E5E5E5] bg-[#F5F5F5] py-2 pl-10 pr-9 text-sm text-[#171717] placeholder:text-neutral-500 focus:border-[#FC8019] focus:bg-white focus:outline-none"
+              placeholder="Search restaurants & food"
+              className="w-full rounded-full border border-[#E5E5E5] bg-[#F5F5F5] py-2 pl-9 pr-8 text-xs sm:text-sm text-[#171717] placeholder:text-neutral-500 focus:border-[#FC8019] focus:bg-white focus:outline-none"
             />
             {searching ? (
               <Loader2

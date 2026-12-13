@@ -44,7 +44,7 @@ describe('Phase 3C catalogue, ordering, pooling, pulse, and search', () => {
       />,
     );
 
-    const input = screen.getByPlaceholderText(/Search restaurants or food/i);
+    const input = screen.getByRole('searchbox');
     fireEvent.change(input, { target: { value: 'b' } });
     fireEvent.change(input, { target: { value: 'biryani' } });
 
