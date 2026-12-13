@@ -47,8 +47,10 @@ def test_scheduling_endpoints_pause_resume_reset_and_ws_compatibility(client):
     assert imp_resp.status_code == 422
 
     # 4. Create valid scheduled order via agreed endpoint
+    sched_headers = {"X-Customer-Session": "sess-sched-integration"}
     cr = client.post(
         "/orders/create",
+        headers=sched_headers,
         json={
             "restaurant": "Mehfil Biryani",
             "food_item": "Chicken Dum Biryani",
@@ -92,7 +94,11 @@ def test_scheduling_endpoints_pause_resume_reset_and_ws_compatibility(client):
         ws_snap = ws.receive_json()
         assert_snapshot_valid(ws_snap, allow_live_pulse=True)
 
-    cancel_resp = client.post("/scheduling/cancel", json={"order_id": oid, "reason": "Student changed plan"})
+    cancel_resp = client.post(
+        "/scheduling/cancel",
+        headers=sched_headers,
+        json={"order_id": oid, "reason": "Student changed plan"},
+    )
     assert cancel_resp.status_code == 200
     assert cancel_resp.json()["schedule_status"] == "CANCELLED"
 

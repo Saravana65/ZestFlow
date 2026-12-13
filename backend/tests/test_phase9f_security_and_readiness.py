@@ -121,33 +121,159 @@ def test_oversized_payload_rejected_with_413(isolated_review_db: None) -> None:
             assert resp.status_code == 413
 
 
-def test_customer_session_mismatch_blocked_on_cancel(isolated_review_db: None) -> None:
+def _create_scheduled_order(client: TestClient, session_id: str | None) -> str:
+    target = (main_module.engine.sim_clock + timedelta(hours=3)).isoformat()
+    headers = {"X-Customer-Session": session_id} if session_id is not None else {}
+    created = client.post(
+        "/orders/create",
+        headers=headers,
+        json={
+            "restaurant": "Mehfil Biryani",
+            "food_item": "Chicken Dum Biryani",
+            "location": "Hostel Gate A",
+            "route_coords": [[17.519, 78.630], [17.521, 78.632]],
+            "target_time": target,
+        },
+    )
+    assert created.status_code == 201
+    return created.json()["order_id"]
+
+
+def test_cancellation_authorization_matrix_and_no_state_mutation(isolated_review_db: None) -> None:
     with TestClient(main_module.app) as client:
         client.post("/simulation/reset")
-        target = (main_module.engine.sim_clock + timedelta(hours=3)).isoformat()
-        created = client.post(
-            "/orders/create",
-            headers={"X-Customer-Session": "session-alpha"},
-            json={
-                "restaurant": "Mehfil Biryani",
-                "food_item": "Chicken Dum Biryani",
-                "location": "Hostel Gate A",
-                "route_coords": [[17.519, 78.630], [17.521, 78.632]],
-                "target_time": target,
-            },
-        )
-        assert created.status_code == 201
-        order_id = created.json()["order_id"]
+        order_id = _create_scheduled_order(client, "session-alpha")
 
-        denied = client.post(
-            f"/orders/{order_id}/cancel",
-            headers={"X-Customer-Session": "session-beta"},
+        # Unknown order -> 404 (with or without headers)
+        assert client.post("/orders/ORD_DOES_NOT_EXIST/cancel").status_code == 404
+        assert (
+            client.post("/scheduling/cancel", json={"order_id": "ORD_DOES_NOT_EXIST"}).status_code
+            == 404
         )
-        assert denied.status_code == 403
 
+        # Missing, empty, and whitespace-only X-Customer-Session -> 401
+        for bad_headers in ({}, {"X-Customer-Session": ""}, {"X-Customer-Session": "   \t  "}):
+            assert client.post(f"/orders/{order_id}/cancel", headers=bad_headers).status_code == 401
+            assert (
+                client.post(
+                    "/scheduling/cancel",
+                    headers=bad_headers,
+                    json={"order_id": order_id},
+                ).status_code
+                == 401
+            )
+
+        # Cross-customer / incorrect session -> 403
+        assert (
+            client.post(
+                f"/orders/{order_id}/cancel",
+                headers={"X-Customer-Session": "session-beta"},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/scheduling/cancel",
+                headers={"X-Customer-Session": "session-beta"},
+                json={"order_id": order_id},
+            ).status_code
+            == 403
+        )
+
+        # No order state mutation after rejected requests
+        detail = client.get(f"/orders/{order_id}")
+        assert detail.status_code == 200
+        detail_json = detail.json()
+        assert detail_json["state"] == "SCHEDULED_HOLD"
+        assert detail_json["cancelled_at"] is None
+        assert detail_json["can_cancel"] is True
+        assert "customer_session_id" not in detail_json
+
+        # WebSocket snapshot must not leak customer_session_id
+        with client.websocket_connect(
+            "/ws/simulation",
+            headers={"origin": "http://localhost:5173"},
+        ) as ws:
+            snap = ws.receive_json()
+            assert all("customer_session_id" not in o for o in snap["orders"])
+
+        # Correct owner session -> 200
         allowed = client.post(
             f"/orders/{order_id}/cancel",
             headers={"X-Customer-Session": "session-alpha"},
         )
         assert allowed.status_code == 200
+        first_cancelled_at = allowed.json()["cancelled_at"]
         assert allowed.json()["state"] == "CANCELLED"
+        assert first_cancelled_at is not None
+
+        # Authorized repeated cancellation -> idempotent 200 with original timestamp
+        repeat_ok = client.post(
+            "/scheduling/cancel",
+            headers={"X-Customer-Session": "session-alpha"},
+            json={"order_id": order_id},
+        )
+        assert repeat_ok.status_code == 200
+        assert repeat_ok.json()["schedule_status"] == "CANCELLED"
+
+        repeat_canonical = client.post(
+            f"/orders/{order_id}/cancel",
+            headers={"X-Customer-Session": "session-alpha"},
+        )
+        assert repeat_canonical.status_code == 200
+        assert repeat_canonical.json()["cancelled_at"] == first_cancelled_at
+
+        # Unauthorized repeated cancellation -> still rejected (401 missing, 403 wrong)
+        assert client.post(f"/orders/{order_id}/cancel").status_code == 401
+        assert (
+            client.post(
+                f"/orders/{order_id}/cancel",
+                headers={"X-Customer-Session": "session-beta"},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/scheduling/cancel",
+                headers={"X-Customer-Session": "session-beta"},
+                json={"order_id": order_id},
+            ).status_code
+            == 403
+        )
+
+
+def test_legacy_order_without_session_blocked_on_public_cancel_and_allowed_for_admin(
+    isolated_review_db: None,
+) -> None:
+    patched_settings = replace(main_module.settings, admin_api_key="super-secret-admin-key")
+    with patch.object(main_module, "settings", patched_settings):
+        with TestClient(main_module.app) as client:
+            client.post("/simulation/reset", headers={"X-Admin-Key": "super-secret-admin-key"})
+            legacy_oid = _create_scheduled_order(client, None)
+
+            # Public endpoints cannot cancel unowned legacy orders
+            assert client.post(f"/orders/{legacy_oid}/cancel").status_code == 401
+            assert (
+                client.post(
+                    f"/orders/{legacy_oid}/cancel",
+                    headers={"X-Customer-Session": "attacker-session"},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/scheduling/cancel",
+                    headers={"X-Customer-Session": "attacker-session"},
+                    json={"order_id": legacy_oid},
+                ).status_code
+                == 403
+            )
+            assert client.get(f"/orders/{legacy_oid}").json()["state"] == "SCHEDULED_HOLD"
+
+            # Valid admin key can cancel legacy order
+            admin_cancel = client.post(
+                f"/orders/{legacy_oid}/cancel",
+                headers={"X-Admin-Key": "super-secret-admin-key"},
+            )
+            assert admin_cancel.status_code == 200
+            assert admin_cancel.json()["state"] == "CANCELLED"
