@@ -287,4 +287,23 @@ describe('Scheduled Order Cancellation (Phase 8E.1)', () => {
     expect(screen.getByText('Cancelled At')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Track Order/i })).toBeNull();
   });
+
+  it('attaches the same X-Customer-Session header to cancelOrder as createOrder', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          success: true,
+          order_id: 'ORD_SCHED_1',
+          state: 'CANCELLED',
+          cancelled_at: '2026-12-13T01:05:00+05:30',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await apiClient.cancelOrder('ORD_SCHED_1', { headers: { 'X-Customer-Session': 'spoofed' } });
+    const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers['X-Customer-Session']).toMatch(/^sess_/);
+    expect(headers['X-Customer-Session']).not.toBe('spoofed');
+  });
 });

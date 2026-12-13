@@ -416,7 +416,13 @@ export function cancelOrder(
     `/orders/${encodeURIComponent(orderId)}/cancel`,
     CancelOrderResponseSchema,
     undefined,
-    options,
+    {
+      ...options,
+      headers: {
+        ...(options?.headers ?? {}),
+        [CUSTOMER_SESSION_HEADER]: getCustomerSessionId(),
+      },
+    },
   );
 }
 
