@@ -3,7 +3,14 @@ import { CalendarClock, Clock, MapPinned, ReceiptText, RefreshCw } from 'lucide-
 import { PunctualityBadge } from '../../components/PunctualityBadge';
 import { ScheduledDeliveryTimeline } from '../../components/ScheduledDeliveryTimeline';
 import { useAsyncData } from '../../hooks/useAsyncData';
-import { ApiError, cancelOrder, fetchOrders } from '../../services/apiClient';
+import {
+  ApiError,
+  cancelOrder,
+  fetchOrderReviewEligibility,
+  fetchOrders,
+} from '../../services/apiClient';
+import type { ReviewScope } from '../../schemas/reviews';
+import { WriteReviewDialog } from '../reviews/WriteReviewDialog';
 import type { SimulationSnapshot } from '../../types/simulation';
 import {
   formatInr,
@@ -36,6 +43,12 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+  const [reviewDialog, setReviewDialog] = useState<{
+    orderId: string;
+    scope: ReviewScope;
+    targetLabel: string;
+  } | null>(null);
+  const [checkingReviewId, setCheckingReviewId] = useState<string | null>(null);
   const orderCountKey = snapshot ? String(snapshot.orders.length) : 'none';
 
   const { data, loading, error } = useAsyncData(
@@ -287,6 +300,54 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
                         Cancel Order
                       </button>
                     )}
+                    {order.state === 'DELIVERED' && (
+                      <button
+                        type="button"
+                        disabled={checkingReviewId === order.order_id}
+                        onClick={() => {
+                          setCheckingReviewId(order.order_id);
+                          setCancelFeedback(null);
+                          void fetchOrderReviewEligibility(order.order_id)
+                            .then((elig) => {
+                              if (elig.can_review_food_item) {
+                                setReviewDialog({
+                                  orderId: order.order_id,
+                                  scope: 'FOOD_ITEM',
+                                  targetLabel: order.food_item,
+                                });
+                              } else if (elig.can_review_restaurant) {
+                                setReviewDialog({
+                                  orderId: order.order_id,
+                                  scope: 'RESTAURANT',
+                                  targetLabel: order.restaurant,
+                                });
+                              } else {
+                                setCancelFeedback({
+                                  type: 'error',
+                                  message:
+                                    elig.eligibility_block_reason ??
+                                    'This order has already been reviewed or is not eligible.',
+                                });
+                              }
+                            })
+                            .catch((err: unknown) => {
+                              setCancelFeedback({
+                                type: 'error',
+                                message:
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Unable to check review eligibility.',
+                              });
+                            })
+                            .finally(() => {
+                              setCheckingReviewId(null);
+                            });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#FC8019] bg-white px-3 py-1.5 text-xs font-semibold text-[#FC8019] hover:bg-[#FFF3E8] disabled:opacity-50"
+                      >
+                        {checkingReviewId === order.order_id ? 'Checking…' : 'Write a Review'}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -425,6 +486,22 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
           </div>
         </div>
       )}
+      <WriteReviewDialog
+        open={reviewDialog !== null}
+        orderId={reviewDialog?.orderId ?? ''}
+        scope={reviewDialog?.scope ?? 'FOOD_ITEM'}
+        targetLabel={reviewDialog?.targetLabel ?? ''}
+        onClose={() => {
+          setReviewDialog(null);
+        }}
+        onSubmitted={() => {
+          setCancelFeedback({
+            type: 'success',
+            message: 'Thank you! Your review has been submitted.',
+          });
+          setRefreshTick((t) => t + 1);
+        }}
+      />
     </div>
   );
 }

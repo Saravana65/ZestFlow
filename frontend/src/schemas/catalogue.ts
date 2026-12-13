@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ReviewSummaryResponseSchema } from './reviews';
 import {
   AlgorithmModeSchema,
   CoordinateSchema,
@@ -39,6 +40,7 @@ export const MenuItemSchema = z.strictObject({
   available: z.boolean(),
   dietary_type: DietaryTypeSchema,
   is_catalogue_estimate: z.boolean(),
+  review_summary: ReviewSummaryResponseSchema.nullable().optional(),
 });
 
 export const RestaurantSummarySchema = z.strictObject({
@@ -54,6 +56,7 @@ export const RestaurantSummarySchema = z.strictObject({
   live_pulse_score: z.number().min(1).max(5).nullable(),
   review_tags: z.array(z.string()),
   is_demo_catalogue: z.boolean(),
+  review_summary: ReviewSummaryResponseSchema.nullable().optional(),
 });
 
 export const RestaurantsListResponseSchema = z.strictObject({

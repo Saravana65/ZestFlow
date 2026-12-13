@@ -2,6 +2,7 @@ import { Clock } from 'lucide-react';
 import { SafeImage } from '../../components/SafeImage';
 import type { RestaurantSummary } from '../../types/catalogue';
 import { formatMinutes } from '../../utils/formatters';
+import { StarRating } from '../reviews/StarRating';
 
 interface RestaurantCardProps {
   restaurant: RestaurantSummary;
@@ -43,6 +44,22 @@ export function RestaurantCard({ restaurant, onSelect }: RestaurantCardProps) {
           <p className="mt-1 text-xs text-neutral-500 line-clamp-1">
             {restaurant.cuisine_categories.join(' · ')}
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-neutral-600">
+            {restaurant.review_summary &&
+            restaurant.review_summary.average_rating !== null &&
+            restaurant.review_summary.average_rating !== undefined &&
+            restaurant.review_summary.total_review_count > 0 ? (
+              <span className="inline-flex items-center gap-1">
+                <StarRating rating={restaurant.review_summary.average_rating} showValue />
+                <span>({String(restaurant.review_summary.total_review_count)})</span>
+              </span>
+            ) : (
+              <span>No reviews yet</span>
+            )}
+            {restaurant.review_summary && restaurant.review_summary.recent_review_count === 0 && (
+              <span className="text-neutral-400">· Not enough recent feedback</span>
+            )}
+          </div>
         </div>
 
         <div className="mt-3 flex items-center justify-between border-t border-[#F5F5F5] pt-2.5 text-xs text-neutral-600">

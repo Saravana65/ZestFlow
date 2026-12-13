@@ -11,6 +11,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { SafeImage } from '../../components/SafeImage';
+import { FoodItemReviewsDialog } from '../reviews/FoodItemReviewsDialog';
+import { RestaurantReviewsSection } from '../reviews/RestaurantReviewsSection';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import {
   ApiError,
@@ -69,6 +71,10 @@ export function RestaurantDetailPage({
   const [prevRestId, setPrevRestId] = useState(restaurantId);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [dietaryFilter, setDietaryFilter] = useState<'ALL' | DietaryType>('ALL');
+  const [activeSection, setActiveSection] = useState<'menu' | 'reviews'>('menu');
+  const [reviewItemModal, setReviewItemModal] = useState<{ itemId: string; name: string } | null>(
+    null,
+  );
   const [selectedItemId, setSelectedItemId] = useState<string>('');
   const [deliveryMode, setDeliveryMode] = useState<'immediate' | 'scheduled'>('immediate');
   const [dayMode, setDayMode] = useState<ScheduleDayMode>('today');
@@ -312,128 +318,176 @@ export function RestaurantDetailPage({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_360px] items-start">
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-bold text-[#171717]">Menu</h2>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {(['ALL', 'VEG', 'NON_VEG'] as const).map((diet) => (
-                <button
-                  key={diet}
-                  type="button"
-                  onClick={() => {
-                    setDietaryFilter(diet);
-                  }}
-                  aria-pressed={dietaryFilter === diet}
-                  className={`rounded-full border px-3 py-1 text-xs font-medium ${
-                    dietaryFilter === diet
-                      ? 'border-[#FC8019] bg-[#FFF3E8] text-[#FC8019]'
-                      : 'border-[#E5E5E5] bg-white text-neutral-700 hover:bg-[#F5F5F5]'
-                  }`}
-                >
-                  {diet === 'ALL' ? 'All' : diet === 'VEG' ? 'Veg' : 'Non-Veg'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {categories.length > 1 && (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
+                aria-pressed={activeSection === 'menu'}
                 onClick={() => {
-                  setCategoryFilter('');
+                  setActiveSection('menu');
                 }}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                  categoryFilter === ''
-                    ? 'border-[#FC8019] bg-[#FFF3E8] text-[#FC8019]'
-                    : 'border-[#E5E5E5] bg-white text-neutral-600'
+                className={`rounded-lg px-3 py-1.5 text-sm font-bold ${
+                  activeSection === 'menu'
+                    ? 'bg-[#FFF3E8] text-[#FC8019]'
+                    : 'text-[#171717] hover:bg-[#F5F5F5]'
                 }`}
               >
-                All Items
+                Menu
               </button>
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => {
-                    setCategoryFilter(cat === categoryFilter ? '' : cat);
-                  }}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                    categoryFilter === cat
-                      ? 'border-[#FC8019] bg-[#FFF3E8] text-[#FC8019]'
-                      : 'border-[#E5E5E5] bg-white text-neutral-600'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
+              <button
+                type="button"
+                aria-pressed={activeSection === 'reviews'}
+                onClick={() => {
+                  setActiveSection('reviews');
+                }}
+                className={`rounded-lg px-3 py-1.5 text-sm font-bold ${
+                  activeSection === 'reviews'
+                    ? 'bg-[#FFF3E8] text-[#FC8019]'
+                    : 'text-[#171717] hover:bg-[#F5F5F5]'
+                }`}
+              >
+                Reviews
+              </button>
             </div>
-          )}
 
-          {filteredMenu.length === 0 ? (
-            <div className="rounded-xl border border-[#E5E5E5] bg-white p-6 text-center text-sm text-neutral-500">
-              No menu items match the selected filters.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredMenu.map((item) => {
-                const isSelected = selectedItem?.item_id === item.item_id;
-                return (
-                  <div
-                    key={item.item_id}
-                    className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-xl border p-4 bg-white ${
-                      isSelected ? 'border-[#FC8019]' : 'border-[#E5E5E5]'
+            {activeSection === 'menu' && (
+              <div className="flex flex-wrap items-center gap-2">
+                {(['ALL', 'VEG', 'NON_VEG'] as const).map((diet) => (
+                  <button
+                    key={diet}
+                    type="button"
+                    onClick={() => {
+                      setDietaryFilter(diet);
+                    }}
+                    aria-pressed={dietaryFilter === diet}
+                    className={`rounded-full border px-3 py-1 text-xs font-medium ${
+                      dietaryFilter === diet
+                        ? 'border-[#FC8019] bg-[#FFF3E8] text-[#FC8019]'
+                        : 'border-[#E5E5E5] bg-white text-neutral-700 hover:bg-[#F5F5F5]'
                     }`}
                   >
-                    <div className="flex items-start gap-3.5 min-w-0">
-                      <SafeImage
-                        src={item.image_url}
-                        alt={item.name}
-                        className="h-20 w-24 shrink-0 rounded-lg"
-                      />
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`inline-block h-2.5 w-2.5 rounded-full ${
-                              item.dietary_type === 'VEG' ? 'bg-emerald-600' : 'bg-red-600'
-                            }`}
-                            title={item.dietary_type}
-                          />
-                          <h3 className="text-sm font-semibold text-[#171717]">{item.name}</h3>
-                        </div>
-                        <p className="text-xs text-neutral-500 line-clamp-2">{item.description}</p>
-                        <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-neutral-700">
-                          <span className="font-mono font-semibold text-[#171717]">
-                            {formatInr(item.price_inr)}
-                          </span>
-                          <span>Prep: {formatMinutes(item.estimated_kpt_mins)}</span>
-                          <span>Freshness: {formatMinutes(item.freshness_limit_mins)}</span>
-                        </div>
-                      </div>
-                    </div>
+                    {diet === 'ALL' ? 'All' : diet === 'VEG' ? 'Veg' : 'Non-Veg'}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
+          {activeSection === 'reviews' ? (
+            <RestaurantReviewsSection restaurantId={restaurantId} />
+          ) : (
+            <>
+              {categories.length > 1 && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoryFilter('');
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                      categoryFilter === ''
+                        ? 'border-[#FC8019] bg-[#FFF3E8] text-[#FC8019]'
+                        : 'border-[#E5E5E5] bg-white text-neutral-600'
+                    }`}
+                  >
+                    All Items
+                  </button>
+                  {categories.map((cat) => (
                     <button
+                      key={cat}
                       type="button"
-                      disabled={!item.available || !restaurant.available}
                       onClick={() => {
-                        setSelectedItemId(item.item_id);
-                        setCreatedOrder(null);
-                        setConfirmedDetail(null);
-                        setOrderError(null);
+                        setCategoryFilter(cat === categoryFilter ? '' : cat);
                       }}
-                      className={`shrink-0 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
-                        !item.available || !restaurant.available
-                          ? 'bg-neutral-100 text-neutral-400 cursor-not-allowed'
-                          : isSelected
-                            ? 'bg-[#FFF3E8] text-[#FC8019] border border-[#FC8019]'
-                            : 'bg-[#FC8019] text-white hover:bg-[#e57112]'
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                        categoryFilter === cat
+                          ? 'border-[#FC8019] bg-[#FFF3E8] text-[#FC8019]'
+                          : 'border-[#E5E5E5] bg-white text-neutral-600'
                       }`}
                     >
-                      {!item.available ? 'Unavailable' : isSelected ? 'Selected' : 'Select'}
+                      {cat}
                     </button>
-                  </div>
-                );
-              })}
-            </div>
+                  ))}
+                </div>
+              )}
+
+              {filteredMenu.length === 0 ? (
+                <div className="rounded-xl border border-[#E5E5E5] bg-white p-6 text-center text-sm text-neutral-500">
+                  No menu items match the selected filters.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredMenu.map((item) => {
+                    const isSelected = selectedItem?.item_id === item.item_id;
+                    return (
+                      <div
+                        key={item.item_id}
+                        className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-xl border p-4 bg-white ${
+                          isSelected ? 'border-[#FC8019]' : 'border-[#E5E5E5]'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3.5 min-w-0">
+                          <SafeImage
+                            src={item.image_url}
+                            alt={item.name}
+                            className="h-20 w-24 shrink-0 rounded-lg"
+                          />
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`inline-block h-2.5 w-2.5 rounded-full ${
+                                  item.dietary_type === 'VEG' ? 'bg-emerald-600' : 'bg-red-600'
+                                }`}
+                                title={item.dietary_type}
+                              />
+                              <h3 className="text-sm font-semibold text-[#171717]">{item.name}</h3>
+                            </div>
+                            <p className="text-xs text-neutral-500 line-clamp-2">
+                              {item.description}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-neutral-700">
+                              <span className="font-mono font-semibold text-[#171717]">
+                                {formatInr(item.price_inr)}
+                              </span>
+                              <span>Prep: {formatMinutes(item.estimated_kpt_mins)}</span>
+                              <span>Freshness: {formatMinutes(item.freshness_limit_mins)}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReviewItemModal({ itemId: item.item_id, name: item.name });
+                                }}
+                                className="font-medium text-[#FC8019] hover:underline"
+                              >
+                                View Reviews
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!item.available || !restaurant.available}
+                          onClick={() => {
+                            setSelectedItemId(item.item_id);
+                            setCreatedOrder(null);
+                            setConfirmedDetail(null);
+                            setOrderError(null);
+                          }}
+                          className={`shrink-0 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                            !item.available || !restaurant.available
+                              ? 'bg-neutral-100 text-neutral-400 cursor-not-allowed'
+                              : isSelected
+                                ? 'bg-[#FFF3E8] text-[#FC8019] border border-[#FC8019]'
+                                : 'bg-[#FC8019] text-white hover:bg-[#e57112]'
+                          }`}
+                        >
+                          {!item.available ? 'Unavailable' : isSelected ? 'Selected' : 'Select'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </section>
 
@@ -804,6 +858,15 @@ export function RestaurantDetailPage({
           )}
         </aside>
       </div>
+      <FoodItemReviewsDialog
+        open={reviewItemModal !== null}
+        restaurantId={restaurantId}
+        menuItemId={reviewItemModal?.itemId ?? ''}
+        foodItemName={reviewItemModal?.name ?? ''}
+        onClose={() => {
+          setReviewItemModal(null);
+        }}
+      />
     </div>
   );
 }

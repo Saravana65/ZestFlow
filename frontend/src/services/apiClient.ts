@@ -1,5 +1,19 @@
 import type { z } from 'zod';
 import {
+  CreateReviewResponseSchema,
+  OrderReviewEligibilitySchema,
+  ReviewListResponseSchema,
+  ReviewSummaryResponseSchema,
+  type CreateReviewRequest,
+  type CreateReviewResponse,
+  type OrderReviewEligibility,
+  type ReviewListResponse,
+  type ReviewSentimentFilter,
+  type ReviewSort,
+  type ReviewSummaryResponse,
+} from '../schemas/reviews';
+import { CUSTOMER_SESSION_HEADER, getCustomerSessionId } from '../utils/customerSession';
+import {
   CampusLocationsResponseSchema,
   CategoriesListResponseSchema,
   EligiblePoolingResponseSchema,
@@ -82,6 +96,7 @@ export interface RequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   baseUrl?: string;
+  headers?: Record<string, string>;
 }
 
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -145,7 +160,10 @@ async function requestJson<TResponse>(
   try {
     response = await fetch(`${baseUrl}${path}`, {
       method,
-      headers: method === 'POST' ? { 'Content-Type': 'application/json' } : {},
+      headers: {
+        ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers ?? {}),
+      },
       ...(method === 'POST' ? { body: JSON.stringify(payload) } : {}),
       signal: controller.signal,
     });
@@ -209,7 +227,13 @@ export function createOrder(
   payload: CreateOrderRequest,
   options?: RequestOptions,
 ): Promise<CreateOrderResponse> {
-  return requestJson('POST', '/orders/create', CreateOrderResponseSchema, payload, options);
+  return requestJson('POST', '/orders/create', CreateOrderResponseSchema, payload, {
+    ...options,
+    headers: {
+      [CUSTOMER_SESSION_HEADER]: getCustomerSessionId(),
+      ...(options?.headers ?? {}),
+    },
+  });
 }
 
 export function injectTraffic(
@@ -434,6 +458,141 @@ export function fetchWeather(
     'GET',
     `/environment/weather${qs}`,
     WeatherEndpointResponseSchema,
+    undefined,
+    options,
+  );
+}
+
+export interface ReviewQueryParams {
+  sort?: ReviewSort;
+  rating?: number;
+  sentiment?: ReviewSentimentFilter;
+  window_hours?: number;
+  review_scope?: 'RESTAURANT' | 'FOOD_ITEM';
+  verified_only?: boolean;
+  include_demo?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+function buildReviewQuery(params?: ReviewQueryParams): string {
+  return buildQuery({
+    sort: params?.sort ?? 'latest',
+    rating: params?.rating !== undefined ? String(params.rating) : undefined,
+    sentiment: params?.sentiment,
+    window_hours: params?.window_hours !== undefined ? String(params.window_hours) : undefined,
+    review_scope: params?.review_scope,
+    verified_only: String(params?.verified_only ?? true),
+    include_demo: String(params?.include_demo ?? false),
+    limit: params?.limit !== undefined ? String(params.limit) : undefined,
+    offset: params?.offset !== undefined ? String(params.offset) : undefined,
+  });
+}
+
+export function fetchOrderReviewEligibility(
+  orderId: string,
+  options?: RequestOptions,
+): Promise<OrderReviewEligibility> {
+  return requestJson(
+    'GET',
+    `/orders/${encodeURIComponent(orderId)}/review-eligibility`,
+    OrderReviewEligibilitySchema,
+    undefined,
+    {
+      ...options,
+      headers: {
+        [CUSTOMER_SESSION_HEADER]: getCustomerSessionId(),
+        ...(options?.headers ?? {}),
+      },
+    },
+  );
+}
+
+export function submitOrderReview(
+  orderId: string,
+  payload: CreateReviewRequest,
+  options?: RequestOptions,
+): Promise<CreateReviewResponse> {
+  return requestJson(
+    'POST',
+    `/orders/${encodeURIComponent(orderId)}/reviews`,
+    CreateReviewResponseSchema,
+    payload,
+    {
+      ...options,
+      headers: {
+        [CUSTOMER_SESSION_HEADER]: getCustomerSessionId(),
+        ...(options?.headers ?? {}),
+      },
+    },
+  );
+}
+
+export function fetchRestaurantReviews(
+  restaurantId: string,
+  params?: ReviewQueryParams,
+  options?: RequestOptions,
+): Promise<ReviewListResponse> {
+  const qs = buildReviewQuery(params);
+  return requestJson(
+    'GET',
+    `/restaurants/${encodeURIComponent(restaurantId)}/reviews${qs}`,
+    ReviewListResponseSchema,
+    undefined,
+    options,
+  );
+}
+
+export function fetchRestaurantReviewSummary(
+  restaurantId: string,
+  params?: Pick<ReviewQueryParams, 'include_demo' | 'verified_only' | 'window_hours'>,
+  options?: RequestOptions,
+): Promise<ReviewSummaryResponse> {
+  const qs = buildQuery({
+    include_demo: String(params?.include_demo ?? false),
+    verified_only: String(params?.verified_only ?? true),
+    window_hours: params?.window_hours !== undefined ? String(params.window_hours) : undefined,
+  });
+  return requestJson(
+    'GET',
+    `/restaurants/${encodeURIComponent(restaurantId)}/reviews/summary${qs}`,
+    ReviewSummaryResponseSchema,
+    undefined,
+    options,
+  );
+}
+
+export function fetchFoodItemReviews(
+  restaurantId: string,
+  menuItemId: string,
+  params?: ReviewQueryParams,
+  options?: RequestOptions,
+): Promise<ReviewListResponse> {
+  const qs = buildReviewQuery(params);
+  return requestJson(
+    'GET',
+    `/restaurants/${encodeURIComponent(restaurantId)}/menu/${encodeURIComponent(menuItemId)}/reviews${qs}`,
+    ReviewListResponseSchema,
+    undefined,
+    options,
+  );
+}
+
+export function fetchFoodItemReviewSummary(
+  restaurantId: string,
+  menuItemId: string,
+  params?: Pick<ReviewQueryParams, 'include_demo' | 'verified_only' | 'window_hours'>,
+  options?: RequestOptions,
+): Promise<ReviewSummaryResponse> {
+  const qs = buildQuery({
+    include_demo: String(params?.include_demo ?? false),
+    verified_only: String(params?.verified_only ?? true),
+    window_hours: params?.window_hours !== undefined ? String(params.window_hours) : undefined,
+  });
+  return requestJson(
+    'GET',
+    `/restaurants/${encodeURIComponent(restaurantId)}/menu/${encodeURIComponent(menuItemId)}/reviews/summary${qs}`,
+    ReviewSummaryResponseSchema,
     undefined,
     options,
   );
