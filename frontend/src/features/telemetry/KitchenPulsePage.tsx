@@ -73,8 +73,17 @@ export function KitchenPulsePage() {
             <div>
               <h2 className="text-base font-bold text-[#171717]">{pulse.restaurant_name}</h2>
               <p className="text-xs text-neutral-500">
-                Confidence: <span className="font-mono">{pulse.confidence}</span> · Eligible
-                reviews: {String(pulse.eligible_count)}
+                Confidence:{' '}
+                <span className="font-medium">
+                  {pulse.confidence === 'INSUFFICIENT_DATA'
+                    ? 'Not enough recent feedback'
+                    : pulse.confidence === 'LOW'
+                      ? 'Low confidence'
+                      : pulse.confidence === 'MEDIUM'
+                        ? 'Moderate confidence'
+                        : 'High confidence'}
+                </span>{' '}
+                · Eligible reviews: {String(pulse.eligible_count)}
               </p>
             </div>
           </div>

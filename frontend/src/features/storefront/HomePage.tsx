@@ -107,7 +107,7 @@ export function HomePage({ snapshot, onNavigate }: HomePageProps) {
       <section aria-label="Restaurant discovery">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-base font-bold text-[#171717]">
-            {selectedCuisine ? `${selectedCuisine} near campus` : 'Popular on campus'}
+            {selectedCuisine ? `${selectedCuisine} near campus` : 'Campus restaurants'}
           </h2>
           <button
             type="button"
