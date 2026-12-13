@@ -147,6 +147,7 @@ export const OrderDetailViewSchema = z.strictObject({
   cancelled_at: z.string().nullable().optional(),
   cancellation_deadline: z.string().nullable().optional(),
   can_cancel: z.boolean().optional(),
+  cancellation_block_reason: z.string().nullable().optional(),
 });
 
 export const OrderListResponseSchema = z.strictObject({

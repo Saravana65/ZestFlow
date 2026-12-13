@@ -111,6 +111,7 @@ export const OrderSnapshotSchema = z.strictObject({
   cancelled_at: IsoDateTimeOffsetSchema.nullable().optional(),
   cancellation_deadline: IsoDateTimeOffsetSchema.nullable().optional(),
   can_cancel: z.boolean().optional(),
+  cancellation_block_reason: z.string().nullable().optional(),
 });
 
 export const CancelOrderResponseSchema = z.object({
