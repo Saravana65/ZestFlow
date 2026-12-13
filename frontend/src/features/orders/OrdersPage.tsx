@@ -9,7 +9,7 @@ import {
   fetchOrderReviewEligibility,
   fetchOrders,
 } from '../../services/apiClient';
-import type { ReviewScope } from '../../schemas/reviews';
+import type { OrderReviewEligibility, ReviewScope } from '../../schemas/reviews';
 import { WriteReviewDialog } from '../reviews/WriteReviewDialog';
 import type { SimulationSnapshot } from '../../types/simulation';
 import {
@@ -49,6 +49,39 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
     targetLabel: string;
   } | null>(null);
   const [checkingReviewId, setCheckingReviewId] = useState<string | null>(null);
+  const [eligibilityByOrderId, setEligibilityByOrderId] = useState<
+    Record<string, OrderReviewEligibility>
+  >({});
+
+  const handleOpenReviewScope = (orderId: string, scope: ReviewScope, targetLabel: string) => {
+    setCheckingReviewId(`${orderId}:${scope}`);
+    setCancelFeedback(null);
+    void fetchOrderReviewEligibility(orderId)
+      .then((elig) => {
+        setEligibilityByOrderId((prev) => ({ ...prev, [orderId]: elig }));
+        const eligible =
+          scope === 'FOOD_ITEM' ? elig.can_review_food_item : elig.can_review_restaurant;
+        if (eligible) {
+          setReviewDialog({ orderId, scope, targetLabel });
+        } else {
+          setCancelFeedback({
+            type: 'error',
+            message:
+              elig.eligibility_block_reason ??
+              `${scope === 'FOOD_ITEM' ? 'Food item' : 'Restaurant'} review has already been submitted or is not eligible.`,
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        setCancelFeedback({
+          type: 'error',
+          message: err instanceof Error ? err.message : 'Unable to check review eligibility.',
+        });
+      })
+      .finally(() => {
+        setCheckingReviewId(null);
+      });
+  };
   const orderCountKey = snapshot ? String(snapshot.orders.length) : 'none';
 
   const { data, loading, error } = useAsyncData(
@@ -300,54 +333,61 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
                         Cancel Order
                       </button>
                     )}
-                    {order.state === 'DELIVERED' && (
-                      <button
-                        type="button"
-                        disabled={checkingReviewId === order.order_id}
-                        onClick={() => {
-                          setCheckingReviewId(order.order_id);
-                          setCancelFeedback(null);
-                          void fetchOrderReviewEligibility(order.order_id)
-                            .then((elig) => {
-                              if (elig.can_review_food_item) {
-                                setReviewDialog({
-                                  orderId: order.order_id,
-                                  scope: 'FOOD_ITEM',
-                                  targetLabel: order.food_item,
-                                });
-                              } else if (elig.can_review_restaurant) {
-                                setReviewDialog({
-                                  orderId: order.order_id,
-                                  scope: 'RESTAURANT',
-                                  targetLabel: order.restaurant,
-                                });
-                              } else {
-                                setCancelFeedback({
-                                  type: 'error',
-                                  message:
-                                    elig.eligibility_block_reason ??
-                                    'This order has already been reviewed or is not eligible.',
-                                });
+                    {order.state === 'DELIVERED' &&
+                      (() => {
+                        const elig = eligibilityByOrderId[order.order_id];
+                        const bothSubmitted =
+                          elig?.food_item_review_submitted && elig.restaurant_review_submitted;
+                        if (bothSubmitted) {
+                          return (
+                            <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                              Reviewed
+                            </span>
+                          );
+                        }
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              disabled={
+                                checkingReviewId === `${order.order_id}:FOOD_ITEM` ||
+                                elig?.food_item_review_submitted === true
                               }
-                            })
-                            .catch((err: unknown) => {
-                              setCancelFeedback({
-                                type: 'error',
-                                message:
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'Unable to check review eligibility.',
-                              });
-                            })
-                            .finally(() => {
-                              setCheckingReviewId(null);
-                            });
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#FC8019] bg-white px-3 py-1.5 text-xs font-semibold text-[#FC8019] hover:bg-[#FFF3E8] disabled:opacity-50"
-                      >
-                        {checkingReviewId === order.order_id ? 'Checking…' : 'Write a Review'}
-                      </button>
-                    )}
+                              onClick={() => {
+                                handleOpenReviewScope(order.order_id, 'FOOD_ITEM', order.food_item);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#FC8019] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#FC8019] hover:bg-[#FFF3E8] disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {elig?.food_item_review_submitted
+                                ? 'Food Item Reviewed'
+                                : checkingReviewId === `${order.order_id}:FOOD_ITEM`
+                                  ? 'Checking…'
+                                  : 'Review Food Item'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={
+                                checkingReviewId === `${order.order_id}:RESTAURANT` ||
+                                elig?.restaurant_review_submitted === true
+                              }
+                              onClick={() => {
+                                handleOpenReviewScope(
+                                  order.order_id,
+                                  'RESTAURANT',
+                                  order.restaurant,
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#171717] hover:border-[#FC8019] hover:text-[#FC8019] disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {elig?.restaurant_review_submitted
+                                ? 'Restaurant Reviewed'
+                                : checkingReviewId === `${order.order_id}:RESTAURANT`
+                                  ? 'Checking…'
+                                  : 'Review Restaurant'}
+                            </button>
+                          </>
+                        );
+                      })()}
                   </div>
                 </div>
 
@@ -495,10 +535,20 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
           setReviewDialog(null);
         }}
         onSubmitted={() => {
+          const submittedOrderId = reviewDialog?.orderId;
           setCancelFeedback({
             type: 'success',
             message: 'Thank you! Your review has been submitted.',
           });
+          if (submittedOrderId) {
+            void fetchOrderReviewEligibility(submittedOrderId)
+              .then((elig) => {
+                setEligibilityByOrderId((prev) => ({ ...prev, [submittedOrderId]: elig }));
+              })
+              .catch(() => {
+                // Ignore refresh error; user can re-check on click.
+              });
+          }
           setRefreshTick((t) => t + 1);
         }}
       />

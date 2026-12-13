@@ -12,6 +12,7 @@ import { ReviewSummary } from '../src/features/reviews/ReviewSummary';
 import { ReviewList } from '../src/features/reviews/ReviewList';
 import { PreOrderQualityCard } from '../src/features/reviews/PreOrderQualityCard';
 import { WriteReviewDialog } from '../src/features/reviews/WriteReviewDialog';
+import { OrdersPage } from '../src/features/orders/OrdersPage';
 
 describe('Phase 8G.2 Live Customer Reviews & Pre-Order Quality Intelligence', () => {
   beforeEach(() => {
@@ -240,5 +241,66 @@ describe('Phase 8G.2 Live Customer Reviews & Pre-Order Quality Intelligence', ()
     expect(screen.getByText(/Kitchen Pulse: 4.4/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'View Latest Reviews' }));
     expect(onView).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders independent Review Food Item and Review Restaurant buttons on delivered orders', async () => {
+    vi.spyOn(apiClient, 'fetchOrders').mockResolvedValue({
+      orders: [
+        {
+          order_id: 'ORD_DEL_1',
+          rider_id: 'R1',
+          restaurant: 'Mehfil Biryani',
+          food_item: 'Chicken Dum Biryani',
+          location: 'Hostel Gate 2',
+          restaurant_coords: [17.516, 78.627],
+          drop_coords: [17.524, 78.634],
+          state: 'DELIVERED',
+          created_at: '2026-12-13T10:00:00+05:30',
+          target_time: null,
+          kot_trigger_time: '2026-12-13T10:00:00+05:30',
+          kot_fired: true,
+          kpt_remaining_mins: 0,
+          kpt_total_mins: 14,
+          live_eta_mins: 0,
+          freshness_limit_mins: 30,
+          freshness_remaining_mins: 20,
+          freshness_violated: false,
+          live_pulse_score: null,
+          review_tags: [],
+          is_pooled: false,
+          pool_id: null,
+          executed_algorithm: 'A_STAR',
+          rider_coords: null,
+          route_coords: [],
+          restaurant_id: 'REST_MEHFIL',
+          menu_item_id: 'ITEM_MEHFIL_CHICKEN_BIRYANI',
+          location_id: 'LOC_HOSTEL_GATE_2',
+          campus_zone_id: 'ZONE_NORTH_HOSTELS',
+          price_inr: 249,
+          dietary_type: 'NON_VEG',
+        },
+      ],
+      total: 1,
+      counts: { total: 1, active: 0, scheduled: 0, completed: 1, cancelled: 0 },
+    });
+
+    vi.spyOn(apiClient, 'fetchOrderReviewEligibility').mockResolvedValue({
+      order_id: 'ORD_DEL_1',
+      order_state: 'DELIVERED',
+      can_review_restaurant: true,
+      can_review_food_item: true,
+      restaurant_review_submitted: false,
+      food_item_review_submitted: false,
+    });
+
+    render(<OrdersPage snapshot={null} initialTab="all" onNavigate={vi.fn()} />);
+
+    const foodBtn = await screen.findByRole('button', { name: 'Review Food Item' });
+    const restBtn = screen.getByRole('button', { name: 'Review Restaurant' });
+    expect(foodBtn).toBeTruthy();
+    expect(restBtn).toBeTruthy();
+
+    fireEvent.click(restBtn);
+    expect(await screen.findByText('Write a Restaurant Review')).toBeTruthy();
   });
 });
