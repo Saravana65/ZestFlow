@@ -37,7 +37,7 @@ export function RestaurantCard({ restaurant, onSelect }: RestaurantCardProps) {
             <h3 className="font-semibold text-sm text-[#171717] line-clamp-1">{restaurant.name}</h3>
             {restaurant.live_pulse_score !== null && (
               <span className="shrink-0 rounded bg-[#FFF3E8] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#FC8019]">
-                {restaurant.live_pulse_score.toFixed(1)}
+                Pulse {restaurant.live_pulse_score.toFixed(1)}
               </span>
             )}
           </div>
