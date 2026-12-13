@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { SimulationSnapshotSchema } from '../src/schemas/simulation';
 import { OverviewMetrics } from '../src/features/telemetry/OverviewMetrics';
 import { OrdersPage } from '../src/features/orders/OrdersPage';
+import { ScheduledOrdersPage } from '../src/features/orders/ScheduledOrdersPage';
 import * as apiClient from '../src/services/apiClient';
 import type { SimulationSnapshot } from '../src/types/simulation';
 
@@ -130,6 +131,54 @@ describe('Scheduled Order Cancellation (Phase 8E.1)', () => {
           'Your order can no longer be cancelled because kitchen preparation has started or the cancellation deadline has passed.',
         ),
       ).toBeTruthy();
+    });
+  });
+
+  it('renders Cancel Order on ScheduledOrdersPage and completes cancellation', async () => {
+    const schedOrder = baseSnapshot.orders[0];
+    if (!schedOrder) {
+      throw new Error('Missing scheduled order fixture');
+    }
+    vi.spyOn(apiClient, 'fetchOrders').mockResolvedValue({
+      orders: [
+        {
+          ...schedOrder,
+          kpt_total_mins: 14,
+          freshness_violated: false,
+          pool_id: null,
+          executed_algorithm: 'A_STAR',
+          rider_coords: null,
+          route_coords: [],
+          restaurant_id: 'REST_MEHFIL',
+          menu_item_id: 'ITEM_MEHFIL_CHICKEN_BIRYANI',
+          location_id: 'LOC_HOSTEL_GATE_2',
+          campus_zone_id: 'ZONE_NORTH_HOSTELS',
+          price_inr: 249,
+          dietary_type: 'NON_VEG',
+          can_cancel: true,
+        },
+      ],
+      total: 1,
+      counts: { total: 1, active: 0, scheduled: 1, completed: 0, cancelled: 0 },
+    });
+
+    const cancelSpy = vi.spyOn(apiClient, 'cancelOrder').mockResolvedValue({
+      success: true,
+      order_id: 'ORD_SCHED_1',
+      state: 'CANCELLED',
+      cancelled_at: '2026-12-13T01:05:00+05:30',
+    });
+
+    render(<ScheduledOrdersPage snapshot={baseSnapshot} isStale={false} onNavigate={vi.fn()} />);
+
+    const cancelBtn = await screen.findByRole('button', { name: 'Cancel Order' });
+    fireEvent.click(cancelBtn);
+    expect(screen.getByText('Cancel scheduled order?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Cancellation' }));
+
+    await waitFor(() => {
+      expect(cancelSpy).toHaveBeenCalledWith('ORD_SCHED_1');
+      expect(screen.getByText('Order ORD_SCHED_1 has been cancelled.')).toBeTruthy();
     });
   });
 });

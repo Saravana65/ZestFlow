@@ -234,9 +234,10 @@ export function LiveTrackingPage({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {resolvedOrder.target_time && punctuality && (
-                  <PunctualityBadge punctuality={punctuality} />
-                )}
+                {resolvedOrder.target_time &&
+                  resolvedOrder.state !== 'SCHEDULED_HOLD' &&
+                  resolvedOrder.state !== 'CANCELLED' &&
+                  punctuality && <PunctualityBadge punctuality={punctuality} />}
                 {resolvedOrder.is_pooled && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-[#FFF3E8] px-2.5 py-0.5 text-[11px] font-semibold text-[#FC8019]">
                     <Layers className="h-3 w-3" aria-hidden="true" />

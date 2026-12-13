@@ -1,10 +1,16 @@
 import { useMemo, useState } from 'react';
 import { CalendarClock, MapPinned, RefreshCw } from 'lucide-react';
 import { useAsyncData } from '../../hooks/useAsyncData';
+import {
+  isOrderCancellationEligible,
+  useOrderCancellation,
+} from '../../hooks/useOrderCancellation';
 import { fetchOrders } from '../../services/apiClient';
 import type { SimulationSnapshot } from '../../types/simulation';
 import { formatInr, formatSimClock } from '../../utils/formatters';
+import { formatKotCountdown } from '../../utils/scheduling';
 import { formatCustomerLifecycleLabel, formatIstDateTime } from '../../utils/timelyOrdering';
+import { CancelOrderDialog } from './CancelOrderDialog';
 import { ReverseKotTimeline } from './ReverseKotTimeline';
 
 interface ScheduledOrdersPageProps {
@@ -15,6 +21,16 @@ interface ScheduledOrdersPageProps {
 
 export function ScheduledOrdersPage({ snapshot, isStale, onNavigate }: ScheduledOrdersPageProps) {
   const [refreshTick, setRefreshTick] = useState(0);
+  const {
+    cancelTargetId,
+    cancelling,
+    cancelFeedback,
+    requestCancel,
+    dismissCancel,
+    confirmCancel,
+  } = useOrderCancellation(() => {
+    setRefreshTick((t) => t + 1);
+  });
   const orderCountKey = snapshot ? String(snapshot.orders.length) : 'none';
 
   const { data, loading, error } = useAsyncData(
@@ -150,6 +166,18 @@ export function ScheduledOrdersPage({ snapshot, isStale, onNavigate }: Scheduled
                       {formatInr(order.price_inr)}
                     </span>
                   )}
+                  {isOrderCancellationEligible(order, snapshot?.sim_time) && (
+                    <button
+                      type="button"
+                      disabled={cancelling}
+                      onClick={() => {
+                        requestCancel(order.order_id);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Cancel Order
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -163,6 +191,32 @@ export function ScheduledOrdersPage({ snapshot, isStale, onNavigate }: Scheduled
                 </div>
               </div>
 
+              {order.state === 'SCHEDULED_HOLD' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span
+                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-medium ${
+                      isOrderCancellationEligible(order, snapshot?.sim_time)
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-red-50 text-red-700'
+                    }`}
+                  >
+                    {isOrderCancellationEligible(order, snapshot?.sim_time)
+                      ? 'Cancellation available'
+                      : 'Cancellation closed'}
+                  </span>
+                  <span className="font-mono text-neutral-600">
+                    Cancel before{' '}
+                    {formatSimClock(order.cancellation_deadline ?? order.kot_trigger_time)} (
+                    {formatKotCountdown(
+                      order.cancellation_deadline ?? order.kot_trigger_time,
+                      snapshot?.sim_time,
+                      order.kot_fired,
+                    )}
+                    )
+                  </span>
+                </div>
+              )}
+
               <ReverseKotTimeline
                 order={order}
                 simTime={snapshot?.sim_time}
@@ -173,6 +227,28 @@ export function ScheduledOrdersPage({ snapshot, isStale, onNavigate }: Scheduled
           ))}
         </div>
       )}
+
+      {cancelFeedback && (
+        <div
+          role="status"
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            cancelFeedback.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-red-200 bg-red-50 text-red-800'
+          }`}
+        >
+          {cancelFeedback.message}
+        </div>
+      )}
+
+      <CancelOrderDialog
+        open={cancelTargetId !== null}
+        cancelling={cancelling}
+        onKeep={dismissCancel}
+        onConfirm={() => {
+          void confirmCancel();
+        }}
+      />
     </div>
   );
 }
