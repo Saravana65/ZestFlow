@@ -15,6 +15,19 @@ interface ReviewSummaryProps {
   criticalTags?: readonly string[];
 }
 
+function formatConfidenceLabel(confidence: ReviewConfidence): string {
+  switch (confidence) {
+    case 'INSUFFICIENT_DATA':
+      return 'Not enough recent feedback';
+    case 'LOW':
+      return 'Low confidence';
+    case 'MEDIUM':
+      return 'Moderate confidence';
+    case 'HIGH':
+      return 'High confidence';
+  }
+}
+
 export function ReviewSummary({
   historicalAverage,
   totalCount,
@@ -61,7 +74,7 @@ export function ReviewSummary({
         <div className="rounded-lg bg-[#FFF3E8] p-3">
           <p className="inline-flex items-center gap-1 text-[11px] font-medium text-[#FC8019]">
             <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-            Kitchen Pulse ({confidence})
+            Kitchen Pulse ({formatConfidenceLabel(confidence)})
           </p>
           {livePulseScore !== null && livePulseScore !== undefined ? (
             <p className="mt-1 font-mono text-base font-bold text-[#171717]">

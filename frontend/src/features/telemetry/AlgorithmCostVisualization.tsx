@@ -29,9 +29,9 @@ export function AlgorithmCostVisualization({
 
   if (algorithm === 'A_STAR') {
     const fCost = gCost + hCost;
-    const total = fCost > 0 ? fCost : 1;
-    const gPct = Math.round((gCost / total) * 100);
-    const hPct = 100 - gPct;
+    const hasCost = fCost > 0;
+    const gPct = hasCost ? Math.round((gCost / fCost) * 100) : 0;
+    const hPct = hasCost ? 100 - gPct : 0;
 
     return (
       <div className="rounded-lg border border-orange-200 bg-[#FFF3E8] p-3 space-y-2.5 text-xs">

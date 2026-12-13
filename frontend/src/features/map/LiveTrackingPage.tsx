@@ -83,7 +83,12 @@ export function LiveTrackingPage({
   }, [detailQuery.data, liveSnapshotOrder]);
 
   const assignedRider = useMemo(() => {
-    if (!snapshot || !resolvedOrder?.rider_id) {
+    if (
+      !snapshot ||
+      !resolvedOrder?.rider_id ||
+      resolvedOrder.state === 'DELIVERED' ||
+      resolvedOrder.state === 'CANCELLED'
+    ) {
       return null;
     }
     return snapshot.riders.find((r) => r.rider_id === resolvedOrder.rider_id) ?? null;
@@ -345,6 +350,14 @@ export function LiveTrackingPage({
                   Original requested delivery: {formatSimClock(resolvedOrder.target_time)}
                 </p>
               )}
+            </div>
+          ) : resolvedOrder.state === 'DELIVERED' ? (
+            <div className="space-y-2 text-xs">
+              <h3 className="text-sm font-bold text-emerald-700">Order Delivered</h3>
+              <p className="text-neutral-700">
+                Your order from {resolvedOrder.restaurant} has been delivered to{' '}
+                {resolvedOrder.location}.
+              </p>
             </div>
           ) : (
             <ReverseKotTimeline
