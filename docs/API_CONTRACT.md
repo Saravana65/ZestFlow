@@ -771,4 +771,77 @@ Invokes the same atomic `SimulationEngine.cancel_order(order_id)` service as `PO
 
 Accepts either name-based fields (`restaurant`, `food_item`, `location`) or catalogue identifiers (`restaurant_id`, `menu_item_id`, `location_id`), or both (validating consistency with `404`/`422`). Uses `T_KOT = T_target - (KPT + Transit + OperationalBuffer + HandoverBuffer)`.
 
+---
+
+## 10. Phase 8G.1 Additions — Live Customer Reviews & Kitchen Pulse Intelligence
+
+### Order Ownership & Authorization
+
+- Pass an optional `X-Customer-Session: <session_id>` header when calling `POST /orders/create`. The backend binds `customer_session_id` to the created order (never exposed publicly).
+- When an order reaches `DELIVERED`, the backend also issues an HMAC-SHA256 order-scoped `review_token`.
+- Both `GET /orders/{order_id}/review-eligibility` and `POST /orders/{order_id}/reviews` require either `X-Customer-Session` matching the order's session OR `X-Review-Token` (`401` if missing, `403` if invalid).
+
+### `GET /orders/{order_id}/review-eligibility`
+
+Requires `X-Customer-Session` or `X-Review-Token`. Returns `200 OK` (`404` if unknown order):
+```json
+{
+  "order_id": "ORD_101",
+  "order_state": "DELIVERED",
+  "can_review_restaurant": true,
+  "can_review_food_item": true,
+  "restaurant_review_submitted": false,
+  "food_item_review_submitted": false,
+  "eligibility_block_reason": null,
+  "restaurant_review_id": null,
+  "food_item_review_id": null
+}
+```
+
+### `POST /orders/{order_id}/reviews`
+
+Submit one `RESTAURANT` review and/or one `FOOD_ITEM` review for a `DELIVERED` order (`201 Created`, `401`/`403` unauthorized, `404` unknown order, `409` non-`DELIVERED` or duplicate `(order_id, review_scope)`, `422` invalid rating/text/tag).
+
+- **Quality Tags Enum (`QualityTag`)**:
+  - Positive: `FRESH_FOOD`, `GOOD_TASTE`, `HOT_FOOD`, `GOOD_PACKAGING`, `GOOD_PORTION`, `WELL_PREPARED`
+  - Critical: `FOOD_ARRIVED_COLD`, `POOR_TASTE`, `POOR_PACKAGING`, `SMALL_PORTION`, `INCORRECT_ITEM`, `POOR_PREPARATION`, `CUSTOMER_REPORTED_STALE_FOOD`
+
+**Request**:
+```json
+{
+  "review_scope": "FOOD_ITEM",
+  "rating": 4,
+  "review_text": "The biryani was fresh and tasted good.",
+  "quality_tags": ["FRESH_FOOD", "GOOD_TASTE"],
+  "structured_ratings": { "taste": 4, "freshness": 5, "packaging": 4, "portion_size": 4 }
+}
+```
+
+**Response (`201 Created`)**:
+```json
+{
+  "success": true,
+  "review_id": "REV_101",
+  "order_id": "ORD_101",
+  "restaurant_id": "REST_MEHFIL",
+  "menu_item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
+  "review_scope": "FOOD_ITEM",
+  "rating": 4,
+  "quality_tags": ["FRESH_FOOD", "GOOD_TASTE"],
+  "verified_order": true,
+  "is_demo_review": false,
+  "created_at": "2026-12-13T12:30:00+05:30",
+  "updated_live_pulse_score": 4.0
+}
+```
+
+### `GET /restaurants/{restaurant_id}/reviews` & `GET /restaurants/{restaurant_id}/menu/{menu_item_id}/reviews`
+
+Query parameters: `sort` (`latest`, `oldest`, `highest_rated`, `lowest_rated`), `rating` (`1..5`), `sentiment` (`all`, `positive`, `neutral`, `critical`), `window_hours` (`> 0`), `review_scope` (`RESTAURANT | FOOD_ITEM`, restaurant endpoint only), `verified_only` (default `true`), `include_demo` (default `false`), `limit` (`1..100`, default `20`), `offset` (`>= 0`, default `0`).
+
+### `GET /restaurants/{restaurant_id}/reviews/summary` & `GET /restaurants/{restaurant_id}/menu/{menu_item_id}/reviews/summary`
+
+Lightweight summary returning `average_rating`, `total_review_count`, `recent_average_rating`, `recent_review_count`, `recent_window_hours` (`48.0`), `live_pulse_score` (exponential decay `exp(-ln(2)/6 * delta_hours)`), `rating_distribution`, `positive_tags`, `critical_tags`, `latest_review_at`, `confidence` (`INSUFFICIENT_DATA | LOW | MEDIUM | HIGH`), and `data_status` (`AVAILABLE | INSUFFICIENT_DATA`). Also embedded as optional `review_summary` on `GET /restaurants`, `GET /restaurants/{id}`, and `GET /restaurants/{id}/menu`.
+
+
 

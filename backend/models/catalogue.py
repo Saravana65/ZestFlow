@@ -4,6 +4,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from models.reviews import ReviewSummaryResponse
+
 DietaryType = Literal["VEG", "NON_VEG"]
 LocationType = Literal["HOSTEL", "ACADEMIC", "GATE"]
 
@@ -37,6 +39,7 @@ class MenuItem(BaseModel):
     available: bool = True
     dietary_type: DietaryType
     is_catalogue_estimate: bool = True
+    review_summary: Optional[ReviewSummaryResponse] = None
 
 
 class RestaurantSummary(BaseModel):
@@ -52,6 +55,7 @@ class RestaurantSummary(BaseModel):
     live_pulse_score: Optional[float] = Field(default=None, ge=1.0, le=5.0)
     review_tags: list[str] = Field(default_factory=list)
     is_demo_catalogue: bool = True
+    review_summary: Optional[ReviewSummaryResponse] = None
 
 
 class RestaurantsListResponse(BaseModel):

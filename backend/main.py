@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -49,7 +49,9 @@ from core.reviews import (
     LivePulseConfig,
     LivePulseReviewEngine,
     build_restaurant_branch_id,
+    build_review_summary_from_records,
     normalize_restaurant_slug,
+    to_public_review_item,
 )
 from core.sentiment import AspectSentimentAnalyzer
 from core.timely_ordering import TimelyOrderingConfig
@@ -84,8 +86,16 @@ from models.environment import (
 )
 from models.responses import CancelOrderResponse, OrderState, RiderState
 from models.reviews import (
+    CreateOrderReviewRequest,
+    CreateOrderReviewResponse,
+    OrderReviewEligibilityResponse,
     PulseEndpointResponse,
     RestaurantReviewsResponse,
+    ReviewListResponse,
+    ReviewScope,
+    ReviewSentimentFilter,
+    ReviewSortOption,
+    ReviewSummaryResponse,
     SubmitReviewRequest,
     SubmitReviewResponse,
 )
@@ -746,12 +756,23 @@ async def reset_simulation() -> dict[str, Any]:
 )
 async def create_order(
     payload: CreateOrderRequest,
+    response: Response,
     x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
+    x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
 ) -> dict[str, Any]:
     cached = _check_idempotency(x_idempotency_key)
     if cached is not None:
+        tok = engine.get_order_review_token(cached["order_id"])
+        if tok:
+            response.headers["X-Review-Token"] = tok
         return cached
     order = await _ground_and_create_order(payload)
+    rec = engine.orders.get(order["order_id"])
+    if rec is not None and x_customer_session:
+        rec.customer_session_id = x_customer_session.strip()[:128]
+    tok = engine.get_order_review_token(order["order_id"])
+    if tok:
+        response.headers["X-Review-Token"] = tok
     res = {
         "success": True,
         "order_id": order["order_id"],
@@ -1004,6 +1025,436 @@ async def submit_verified_review(
         aspect_tags=record.aspect_tags,
         updated_live_pulse_score=pulse.live_pulse_score,
         updated_review_tags=pulse.review_tags,
+    )
+
+
+def _authorize_order_review(
+    order: Any,
+    *,
+    x_review_token: Optional[str],
+    body_token: Optional[str],
+    x_customer_session: Optional[str],
+) -> tuple[Optional[str], bool]:
+    """
+    Verify order ownership using either an HMAC order-scoped review token or the
+    trusted X-Customer-Session recorded at order creation. Never trusts order_id alone.
+    """
+    provided_token = (x_review_token or body_token or "").strip()
+    if provided_token:
+        if not review_integrity.verify_order_review_token(order.order_id, provided_token):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid order review authorization token",
+            )
+        return provided_token, False
+
+    provided_session = (x_customer_session or "").strip()
+    if provided_session:
+        if not order.customer_session_id or not hmac.compare_digest(
+            provided_session, order.customer_session_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Customer session is not authorized to review this order",
+            )
+        return None, True
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Missing order review authorization (X-Review-Token or matching X-Customer-Session required)",
+    )
+
+
+@app.get(
+    "/orders/{order_id}/review-eligibility",
+    response_model=OrderReviewEligibilityResponse,
+)
+async def get_order_review_eligibility(
+    order_id: str,
+    x_review_token: Optional[str] = Header(default=None, alias="X-Review-Token"),
+    x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
+) -> OrderReviewEligibilityResponse:
+    order = engine.orders.get(order_id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown order_id: {order_id}",
+        )
+    _authorize_order_review(
+        order,
+        x_review_token=x_review_token,
+        body_token=None,
+        x_customer_session=x_customer_session,
+    )
+    existing = await review_repository.get_order_reviews_by_scope(order_id)
+    rest_rev = existing.get("RESTAURANT")
+    food_rev = existing.get("FOOD_ITEM")
+
+    if order.state != OrderState.DELIVERED:
+        return OrderReviewEligibilityResponse(
+            order_id=order.order_id,
+            order_state=order.state.value,
+            can_review_restaurant=False,
+            can_review_food_item=False,
+            restaurant_review_submitted=rest_rev is not None,
+            food_item_review_submitted=food_rev is not None,
+            eligibility_block_reason=(
+                f"Order is {order.state.value}; reviews are only allowed after delivery (DELIVERED)"
+            ),
+            restaurant_review_id=rest_rev.review_id if rest_rev else None,
+            food_item_review_id=food_rev.review_id if food_rev else None,
+        )
+
+    can_rest = rest_rev is None
+    can_food = food_rev is None
+    block_reason: Optional[str] = None
+    if not can_rest and not can_food:
+        block_reason = "Both restaurant and food item reviews have already been submitted for this order"
+
+    return OrderReviewEligibilityResponse(
+        order_id=order.order_id,
+        order_state=order.state.value,
+        can_review_restaurant=can_rest,
+        can_review_food_item=can_food,
+        restaurant_review_submitted=rest_rev is not None,
+        food_item_review_submitted=food_rev is not None,
+        eligibility_block_reason=block_reason,
+        restaurant_review_id=rest_rev.review_id if rest_rev else None,
+        food_item_review_id=food_rev.review_id if food_rev else None,
+    )
+
+
+@app.post(
+    "/orders/{order_id}/reviews",
+    response_model=CreateOrderReviewResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_order_review(
+    order_id: str,
+    payload: CreateOrderReviewRequest,
+    x_review_token: Optional[str] = Header(default=None, alias="X-Review-Token"),
+    x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
+) -> CreateOrderReviewResponse:
+    order = engine.orders.get(order_id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown order_id: {order_id}",
+        )
+
+    provided_token, verified_by_session = _authorize_order_review(
+        order,
+        x_review_token=x_review_token,
+        body_token=payload.review_token,
+        x_customer_session=x_customer_session,
+    )
+
+    if order.state != OrderState.DELIVERED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order {order_id} is in state {order.state.value}; reviews require DELIVERED state",
+        )
+
+    rest_id = order.restaurant_id or normalize_restaurant_slug(order.restaurant)
+    menu_id = order.menu_item_id if payload.review_scope == "FOOD_ITEM" else None
+
+    try:
+        record = await review_engine.submit_verified_order_review(
+            order_id=order.order_id,
+            restaurant_name=order.restaurant,
+            restaurant_branch_id=order.restaurant_branch_id,
+            food_item=order.food_item,
+            rating=float(payload.rating),
+            review_text=payload.review_text,
+            provided_token=provided_token,
+            sim_now=engine.sim_clock,
+            created_at=payload.created_at,
+            actor_key=f"order:{order.order_id}:{payload.review_scope}",
+            restaurant_id=rest_id,
+            menu_item_id=menu_id,
+            review_scope=payload.review_scope,
+            quality_tags=payload.quality_tags,
+            structured_ratings=payload.structured_ratings,
+            reviewer_display_name=payload.reviewer_display_name,
+            customer_session_id=order.customer_session_id,
+            skip_token_check=verified_by_session,
+        )
+    except ReviewAuthorizationError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except (DuplicateOrderReviewError, DuplicateExternalReviewError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ReviewRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
+        ) from exc
+    except ReviewValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+
+    pulse, _ = await review_engine.get_pulse(
+        restaurant_name=order.restaurant,
+        restaurant_branch_id=order.restaurant_branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=order.food_item,
+        bypass_cache=True,
+    )
+    await engine.update_order_live_pulse(
+        restaurant_branch_id=order.restaurant_branch_id,
+        food_item=order.food_item,
+        live_pulse_score=pulse.live_pulse_score,
+        review_tags=pulse.review_tags,
+    )
+    await manager.broadcast(engine.get_snapshot())
+
+    return CreateOrderReviewResponse(
+        success=True,
+        review_id=record.review_id,
+        order_id=order.order_id,
+        restaurant_id=record.restaurant_id,
+        menu_item_id=record.menu_item_id,
+        review_scope=record.review_scope,
+        rating=int(round(record.rating)),
+        quality_tags=list(record.quality_tags),
+        verified_order=record.verified_order,
+        is_demo_review=record.is_demo,
+        created_at=record.created_at,
+        updated_live_pulse_score=pulse.live_pulse_score,
+    )
+
+
+@app.get("/restaurants/{restaurant_id}/reviews", response_model=ReviewListResponse)
+async def list_restaurant_reviews(
+    restaurant_id: str,
+    sort: ReviewSortOption = Query(default="latest"),
+    rating: Optional[int] = Query(default=None, ge=1, le=5),
+    sentiment: ReviewSentimentFilter = Query(default="all"),
+    window_hours: Optional[float] = Query(default=None, gt=0.0, le=720.0),
+    review_scope: Optional[ReviewScope] = Query(default=None),
+    verified_only: bool = Query(default=True),
+    include_demo: bool = Query(default=False),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> ReviewListResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    eval_ts = engine.sim_clock.timestamp()
+    start_ts = eval_ts - (window_hours * 3600.0) if window_hours is not None else None
+
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        verified_only=verified_only,
+        include_demo=include_demo,
+        end_ts=eval_ts + 2.0,
+    )
+    summary = build_review_summary_from_records(
+        all_rows,
+        restaurant_id=r.restaurant_id,
+        menu_item_id=None,
+        eval_time=engine.sim_clock,
+    )
+    rows, total = await review_repository.query_customer_reviews(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        review_scope=review_scope,
+        sort=sort,
+        rating=rating,
+        sentiment=sentiment,
+        start_ts=start_ts,
+        end_ts=eval_ts + 2.0,
+        verified_only=verified_only,
+        include_demo=include_demo,
+        limit=limit,
+        offset=offset,
+    )
+    return ReviewListResponse(
+        restaurant_id=r.restaurant_id,
+        restaurant_name=r.name,
+        menu_item_id=None,
+        food_item=None,
+        historical_average_rating=summary.average_rating,
+        total_review_count=summary.total_review_count,
+        recent_48h_average_rating=summary.recent_average_rating,
+        recent_48h_review_count=summary.recent_review_count,
+        live_pulse_score=summary.live_pulse_score,
+        confidence=summary.confidence,
+        rating_distribution=summary.rating_distribution,
+        positive_tags=summary.positive_tags,
+        critical_tags=summary.critical_tags,
+        reviews=[to_public_review_item(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=(offset + len(rows)) < total,
+        data_status=summary.data_status,
+    )
+
+
+@app.get(
+    "/restaurants/{restaurant_id}/reviews/summary",
+    response_model=ReviewSummaryResponse,
+)
+async def get_restaurant_review_summary(
+    restaurant_id: str,
+    verified_only: bool = Query(default=True),
+    include_demo: bool = Query(default=False),
+) -> ReviewSummaryResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        verified_only=verified_only,
+        include_demo=include_demo,
+        end_ts=engine.sim_clock.timestamp() + 2.0,
+    )
+    return build_review_summary_from_records(
+        all_rows,
+        restaurant_id=r.restaurant_id,
+        menu_item_id=None,
+        eval_time=engine.sim_clock,
+    )
+
+
+@app.get(
+    "/restaurants/{restaurant_id}/menu/{menu_item_id}/reviews",
+    response_model=ReviewListResponse,
+)
+async def list_menu_item_reviews(
+    restaurant_id: str,
+    menu_item_id: str,
+    sort: ReviewSortOption = Query(default="latest"),
+    rating: Optional[int] = Query(default=None, ge=1, le=5),
+    sentiment: ReviewSentimentFilter = Query(default="all"),
+    window_hours: Optional[float] = Query(default=None, gt=0.0, le=720.0),
+    verified_only: bool = Query(default=True),
+    include_demo: bool = Query(default=False),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> ReviewListResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    item = catalogue_service.get_menu_item(menu_item_id)
+    if item is None or item.restaurant_id != r.restaurant_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Menu item {menu_item_id} not found for restaurant {restaurant_id}",
+        )
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    eval_ts = engine.sim_clock.timestamp()
+    start_ts = eval_ts - (window_hours * 3600.0) if window_hours is not None else None
+
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        menu_item_id=item.item_id,
+        verified_only=verified_only,
+        include_demo=include_demo,
+        end_ts=eval_ts + 2.0,
+    )
+    summary = build_review_summary_from_records(
+        all_rows,
+        restaurant_id=r.restaurant_id,
+        menu_item_id=item.item_id,
+        eval_time=engine.sim_clock,
+    )
+    rows, total = await review_repository.query_customer_reviews(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        menu_item_id=item.item_id,
+        review_scope="FOOD_ITEM",
+        sort=sort,
+        rating=rating,
+        sentiment=sentiment,
+        start_ts=start_ts,
+        end_ts=eval_ts + 2.0,
+        verified_only=verified_only,
+        include_demo=include_demo,
+        limit=limit,
+        offset=offset,
+    )
+    return ReviewListResponse(
+        restaurant_id=r.restaurant_id,
+        restaurant_name=r.name,
+        menu_item_id=item.item_id,
+        food_item=item.name,
+        historical_average_rating=summary.average_rating,
+        total_review_count=summary.total_review_count,
+        recent_48h_average_rating=summary.recent_average_rating,
+        recent_48h_review_count=summary.recent_review_count,
+        live_pulse_score=summary.live_pulse_score,
+        confidence=summary.confidence,
+        rating_distribution=summary.rating_distribution,
+        positive_tags=summary.positive_tags,
+        critical_tags=summary.critical_tags,
+        reviews=[to_public_review_item(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=(offset + len(rows)) < total,
+        data_status=summary.data_status,
+    )
+
+
+@app.get(
+    "/restaurants/{restaurant_id}/menu/{menu_item_id}/reviews/summary",
+    response_model=ReviewSummaryResponse,
+)
+async def get_menu_item_review_summary(
+    restaurant_id: str,
+    menu_item_id: str,
+    verified_only: bool = Query(default=True),
+    include_demo: bool = Query(default=False),
+) -> ReviewSummaryResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    item = catalogue_service.get_menu_item(menu_item_id)
+    if item is None or item.restaurant_id != r.restaurant_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Menu item {menu_item_id} not found for restaurant {restaurant_id}",
+        )
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        menu_item_id=item.item_id,
+        verified_only=verified_only,
+        include_demo=include_demo,
+        end_ts=engine.sim_clock.timestamp() + 2.0,
+    )
+    return build_review_summary_from_records(
+        all_rows,
+        restaurant_id=r.restaurant_id,
+        menu_item_id=item.item_id,
+        eval_time=engine.sim_clock,
     )
 
 
@@ -1275,6 +1726,16 @@ async def list_restaurants(
     include_demo_pulse: bool = Query(default=False),
 ) -> RestaurantsListResponse:
     entries = catalogue_service.list_restaurants(cuisine=cuisine, available_only=available_only)
+    all_reviews = await review_repository.list_all_reviews_for_summary(
+        verified_only=True,
+        include_demo=include_demo_pulse,
+        end_ts=engine.sim_clock.timestamp() + 2.0,
+    )
+    by_rest: dict[str, list[Any]] = {}
+    for rev in all_reviews:
+        by_rest.setdefault(rev.restaurant_id, []).append(rev)
+        by_rest.setdefault(rev.restaurant_branch_id, []).append(rev)
+
     enriched = []
     for r in entries:
         pulse = await _compute_restaurant_pulse_payload(
@@ -1284,11 +1745,27 @@ async def list_restaurants(
             coords=r.coords,
             include_demo=include_demo_pulse,
         )
+        branch_id = build_restaurant_branch_id(
+            restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+        )
+        seen_ids: set[str] = set()
+        rest_rows = []
+        for row in by_rest.get(r.restaurant_id, []) + by_rest.get(branch_id, []):
+            if row.review_id not in seen_ids:
+                seen_ids.add(row.review_id)
+                rest_rows.append(row)
+        rev_summary = build_review_summary_from_records(
+            rest_rows,
+            restaurant_id=r.restaurant_id,
+            menu_item_id=None,
+            eval_time=engine.sim_clock,
+        )
         enriched.append(
             r.model_copy(
                 update={
                     "live_pulse_score": pulse.live_pulse_score,
                     "review_tags": pulse.review_tags,
+                    "review_summary": rev_summary,
                 }
             )
         )
@@ -1307,6 +1784,39 @@ async def get_restaurant_detail(
             detail=f"Unknown restaurant_id: {restaurant_id}",
         )
     menu = catalogue_service.get_menu(r.restaurant_id, available_only=False)
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        verified_only=True,
+        include_demo=include_demo_pulse,
+        end_ts=engine.sim_clock.timestamp() + 2.0,
+    )
+    rest_summary = build_review_summary_from_records(
+        all_rows,
+        restaurant_id=r.restaurant_id,
+        menu_item_id=None,
+        eval_time=engine.sim_clock,
+    )
+    by_item: dict[str, list[Any]] = {}
+    for row in all_rows:
+        if row.menu_item_id:
+            by_item.setdefault(row.menu_item_id, []).append(row)
+    enriched_menu = [
+        item.model_copy(
+            update={
+                "review_summary": build_review_summary_from_records(
+                    by_item.get(item.item_id, []),
+                    restaurant_id=r.restaurant_id,
+                    menu_item_id=item.item_id,
+                    eval_time=engine.sim_clock,
+                )
+            }
+        )
+        for item in menu
+    ]
     pulse = await _compute_restaurant_pulse_payload(
         restaurant_id=r.restaurant_id,
         restaurant_name=r.name,
@@ -1318,9 +1828,10 @@ async def get_restaurant_detail(
         update={
             "live_pulse_score": pulse.live_pulse_score,
             "review_tags": pulse.review_tags,
+            "review_summary": rest_summary,
         }
     )
-    return RestaurantDetailResponse(restaurant=summary, menu=menu, pulse=pulse)
+    return RestaurantDetailResponse(restaurant=summary, menu=enriched_menu, pulse=pulse)
 
 
 @app.get("/restaurants/{restaurant_id}/menu", response_model=RestaurantMenuResponse)
@@ -1342,11 +1853,38 @@ async def get_restaurant_menu(
         dietary_type=dietary_type,
         available_only=available_only,
     )
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        verified_only=True,
+        include_demo=False,
+        end_ts=engine.sim_clock.timestamp() + 2.0,
+    )
+    by_item: dict[str, list[Any]] = {}
+    for row in all_rows:
+        if row.menu_item_id:
+            by_item.setdefault(row.menu_item_id, []).append(row)
+    enriched_items = [
+        item.model_copy(
+            update={
+                "review_summary": build_review_summary_from_records(
+                    by_item.get(item.item_id, []),
+                    restaurant_id=r.restaurant_id,
+                    menu_item_id=item.item_id,
+                    eval_time=engine.sim_clock,
+                )
+            }
+        )
+        for item in items
+    ]
     return RestaurantMenuResponse(
         restaurant_id=r.restaurant_id,
         restaurant_name=r.name,
-        items=items,
-        total=len(items),
+        items=enriched_items,
+        total=len(enriched_items),
     )
 
 

@@ -150,6 +150,7 @@ class OrderRecord:
     initial_live_eta_mins: float = 0.0
     pooling_delay_mins: float = 0.0
     review_token: Optional[str] = None
+    customer_session_id: Optional[str] = None
     schedule_plan: Optional[ScheduledOrderPlan] = None
     delivery_prediction: Optional[DeliveryPrediction] = None
     initial_traffic_multipliers: list[float] = field(default_factory=list)
@@ -1016,6 +1017,7 @@ class SimulationEngine:
         review_tags: Optional[list[str]] = None,
         initial_traffic_multipliers: Optional[list[float]] = None,
         weather_uncertainty_factor: float = 0.0,
+        customer_session_id: Optional[str] = None,
     ) -> dict[str, Any]:
         async with self.lock:
             resolved_route, resolved_kpt, resolved_freshness = (
@@ -1145,6 +1147,12 @@ class SimulationEngine:
                 schedule_plan=plan,
                 initial_traffic_multipliers=env_mults,
                 weather_uncertainty_factor=max(0.0, float(weather_uncertainty_factor)),
+                review_token=(
+                    self.review_integrity.issue_order_review_token(order_id)
+                    if self.review_integrity is not None
+                    else None
+                ),
+                customer_session_id=customer_session_id,
             )
             self.orders[order_id] = order
 

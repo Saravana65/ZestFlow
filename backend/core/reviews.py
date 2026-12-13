@@ -19,10 +19,17 @@ from database.cache import SQLiteCacheManager
 from database.review_repository import ReviewRepository
 from models.reviews import (
     AspectCategory,
+    CRITICAL_QUALITY_TAGS,
     LivePulseAggregation,
+    POSITIVE_QUALITY_TAGS,
+    PublicReviewItem,
+    QualityTag,
     ReviewConfidence,
+    ReviewScope,
     ReviewSourceType,
+    ReviewSummaryResponse,
     StoredReviewRecord,
+    StructuredRatings,
 )
 
 
@@ -411,8 +418,18 @@ class LivePulseReviewEngine:
         sim_now: datetime,
         created_at: Optional[datetime] = None,
         actor_key: str = "default",
+        restaurant_id: Optional[str] = None,
+        menu_item_id: Optional[str] = None,
+        review_scope: ReviewScope = "FOOD_ITEM",
+        quality_tags: Optional[list[QualityTag]] = None,
+        structured_ratings: Optional[StructuredRatings] = None,
+        reviewer_display_name: Optional[str] = None,
+        customer_session_id: Optional[str] = None,
+        skip_token_check: bool = False,
     ) -> StoredReviewRecord:
-        if not self.integrity_guard.verify_order_review_token(order_id, provided_token):
+        if not skip_token_check and not self.integrity_guard.verify_order_review_token(
+            order_id, provided_token
+        ):
             raise ReviewAuthorizationError("Missing or invalid order review authorization token")
 
         self.integrity_guard.check_rate_limit(actor_key)
@@ -440,17 +457,26 @@ class LivePulseReviewEngine:
         sentiment = await self.sentiment_analyzer.analyze(
             clean_text, review_id=review_id, dish_name=food_item
         )
+        safe_display_name = (
+            " ".join((reviewer_display_name or "").strip().split()) or "Verified Campus Diner"
+        )
         record = StoredReviewRecord(
             review_id=review_id,
-            restaurant_id=normalize_restaurant_slug(restaurant_name),
+            restaurant_id=restaurant_id or normalize_restaurant_slug(restaurant_name),
             restaurant_name=restaurant_name,
             restaurant_branch_id=restaurant_branch_id,
+            menu_item_id=menu_item_id if review_scope == "FOOD_ITEM" else None,
+            review_scope=review_scope,
             food_item=food_item,
             normalized_food_item=norm_dish,
             order_id=order_id,
+            reviewer_display_name=safe_display_name[:60],
             rating=clean_rating,
             review_text=clean_text,
+            quality_tags=list(quality_tags or []),
+            structured_ratings=structured_ratings,
             created_at=review_dt.isoformat(),
+            updated_at=review_dt.isoformat(),
             retrieved_at=sim_now.isoformat(),
             source_type="VERIFIED_SIM_ORDER",
             source_url=None,
@@ -460,7 +486,7 @@ class LivePulseReviewEngine:
             sentiment_score=sentiment.sentiment_score,
             aspect_tags=sentiment.aspects,
         )
-        await self.repository.insert_review(record)
+        await self.repository.insert_review(record, customer_session_id=customer_session_id)
         if self.cache is not None:
             await self.cache.invalidate_review_pulse(restaurant_branch_id)
         return record
@@ -616,3 +642,140 @@ class LivePulseReviewEngine:
                 ttl_seconds=self.config.cache_ttl_seconds,
             )
         return agg, records
+
+
+def classify_rating_sentiment(rating: float) -> str:
+    if rating >= 4.0:
+        return "POSITIVE"
+    if rating >= 2.5:
+        return "NEUTRAL"
+    return "CRITICAL"
+
+
+def to_public_review_item(record: StoredReviewRecord) -> PublicReviewItem:
+    return PublicReviewItem(
+        review_id=record.review_id,
+        order_id=record.order_id,
+        restaurant_id=record.restaurant_id,
+        restaurant_name=record.restaurant_name,
+        menu_item_id=record.menu_item_id,
+        review_scope=record.review_scope,
+        food_item=record.food_item,
+        reviewer_display_name=record.reviewer_display_name,
+        rating=record.rating,
+        sentiment_category=classify_rating_sentiment(record.rating),  # type: ignore[arg-type]
+        review_text=record.review_text,
+        quality_tags=list(record.quality_tags),
+        structured_ratings=record.structured_ratings,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+        verified_order=record.verified_order,
+        is_demo_review=record.is_demo,
+    )
+
+
+def build_review_summary_from_records(
+    records: list[StoredReviewRecord],
+    *,
+    restaurant_id: str,
+    menu_item_id: Optional[str] = None,
+    eval_time: datetime,
+    window_hours: float = 48.0,
+    half_life_hours: float = 6.0,
+    min_confidence_sample_size: int = 3,
+) -> ReviewSummaryResponse:
+    eval_ts = eval_time.timestamp()
+    dist: dict[str, int] = {"1": 0, "2": 0, "3": 0, "4": 0, "5": 0}
+    valid_records: list[tuple[StoredReviewRecord, float]] = []
+
+    for rec in records:
+        try:
+            rec_ts = datetime.fromisoformat(rec.created_at).timestamp()
+        except Exception:
+            continue
+        if rec_ts > eval_ts + 2.0:
+            continue
+        valid_records.append((rec, rec_ts))
+        bucket = str(max(1, min(5, int(round(rec.rating)))))
+        dist[bucket] += 1
+
+    total_count = len(valid_records)
+    if total_count == 0:
+        return ReviewSummaryResponse(
+            restaurant_id=restaurant_id,
+            menu_item_id=menu_item_id,
+            average_rating=None,
+            total_review_count=0,
+            recent_average_rating=None,
+            recent_review_count=0,
+            recent_window_hours=window_hours,
+            live_pulse_score=None,
+            rating_distribution=dist,
+            positive_tags=[],
+            critical_tags=[],
+            latest_review_at=None,
+            confidence="INSUFFICIENT_DATA",
+            data_status="INSUFFICIENT_DATA",
+        )
+
+    historical_avg = round(sum(r.rating for r, _ in valid_records) / total_count, 2)
+    latest_rec = max(valid_records, key=lambda pair: pair[1])[0]
+
+    lam = compute_decay_lambda(half_life_hours)
+    recent_cutoff = eval_ts - (window_hours * 3600.0)
+    recent_pairs = [(r, ts) for r, ts in valid_records if ts >= recent_cutoff]
+    recent_count = len(recent_pairs)
+
+    recent_avg: Optional[float] = None
+    live_pulse: Optional[float] = None
+    confidence: ReviewConfidence = "INSUFFICIENT_DATA"
+
+    if recent_count > 0:
+        recent_avg = round(sum(r.rating for r, _ in recent_pairs) / recent_count, 2)
+        weighted_sum = 0.0
+        total_w = 0.0
+        sum_w2 = 0.0
+        for rec, ts in recent_pairs:
+            delta_h = max(0.0, (eval_ts - ts) / 3600.0)
+            w = math.exp(-lam * delta_h)
+            weighted_sum += w * rec.rating
+            total_w += w
+            sum_w2 += w * w
+        if total_w > 1e-12:
+            live_pulse = round(max(1.0, min(5.0, weighted_sum / total_w)), 2)
+            eff_n = (total_w * total_w) / sum_w2 if sum_w2 > 1e-12 else 0.0
+            confidence = classify_confidence(
+                eligible_count=recent_count,
+                effective_sample_size=eff_n,
+                total_weight=total_w,
+                min_sample_size=min_confidence_sample_size,
+            )
+
+    pos_counts: dict[str, int] = {}
+    crit_counts: dict[str, int] = {}
+    for rec, _ in valid_records:
+        for tag in rec.quality_tags:
+            if tag in POSITIVE_QUALITY_TAGS:
+                pos_counts[tag] = pos_counts.get(tag, 0) + 1
+            elif tag in CRITICAL_QUALITY_TAGS:
+                crit_counts[tag] = crit_counts.get(tag, 0) + 1
+
+    positive_tags = [k for k, _ in sorted(pos_counts.items(), key=lambda x: (-x[1], x[0]))[:5]]
+    critical_tags = [k for k, _ in sorted(crit_counts.items(), key=lambda x: (-x[1], x[0]))[:5]]
+
+    return ReviewSummaryResponse(
+        restaurant_id=restaurant_id,
+        menu_item_id=menu_item_id,
+        average_rating=historical_avg,
+        total_review_count=total_count,
+        recent_average_rating=recent_avg,
+        recent_review_count=recent_count,
+        recent_window_hours=window_hours,
+        live_pulse_score=live_pulse,
+        rating_distribution=dist,
+        positive_tags=positive_tags,
+        critical_tags=critical_tags,
+        latest_review_at=latest_rec.created_at,
+        confidence=confidence,
+        data_status="AVAILABLE",
+    )
