@@ -29,7 +29,7 @@ export function KitchenPulsePage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Activity className="h-5 w-5 text-[#FC8019]" aria-hidden="true" />
-          <h1 className="text-xl font-bold text-[#171717]">Kitchen Live-Pulse</h1>
+          <h1 className="text-xl font-bold text-[#171717]">Know before you order.</h1>
         </div>
 
         <div className="flex items-center gap-2">
