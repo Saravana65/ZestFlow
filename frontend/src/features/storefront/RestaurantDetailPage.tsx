@@ -14,6 +14,7 @@ import { SafeImage } from '../../components/SafeImage';
 import { FoodItemReviewsDialog } from '../reviews/FoodItemReviewsDialog';
 import { PreOrderQualityCard } from '../reviews/PreOrderQualityCard';
 import { RestaurantReviewsSection } from '../reviews/RestaurantReviewsSection';
+import { StarRating } from '../reviews/StarRating';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import {
   ApiError,
@@ -451,6 +452,18 @@ export function RestaurantDetailPage({
                               </span>
                               <span>Prep: {formatMinutes(item.estimated_kpt_mins)}</span>
                               <span>Freshness: {formatMinutes(item.freshness_limit_mins)}</span>
+                              {item.review_summary &&
+                                item.review_summary.average_rating !== null &&
+                                item.review_summary.average_rating !== undefined &&
+                                item.review_summary.total_review_count > 0 && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <StarRating
+                                      rating={item.review_summary.average_rating}
+                                      showValue
+                                    />
+                                    <span>({String(item.review_summary.total_review_count)})</span>
+                                  </span>
+                                )}
                               <button
                                 type="button"
                                 onClick={() => {

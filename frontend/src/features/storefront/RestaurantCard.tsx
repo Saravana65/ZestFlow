@@ -16,7 +16,7 @@ export function RestaurantCard({ restaurant, onSelect }: RestaurantCardProps) {
       onClick={() => {
         onSelect(restaurant.restaurant_id);
       }}
-      className="group flex flex-col overflow-hidden rounded-xl border border-[#E5E5E5] bg-white text-left transition-colors hover:border-[#FC8019]"
+      className="group flex flex-col overflow-hidden rounded-xl border border-[#E5E5E5] bg-white text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-[#FC8019] hover:shadow-sm"
     >
       <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#F5F5F5]">
         <SafeImage
