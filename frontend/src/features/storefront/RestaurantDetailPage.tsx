@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { SafeImage } from '../../components/SafeImage';
 import { FoodItemReviewsDialog } from '../reviews/FoodItemReviewsDialog';
+import { PreOrderQualityCard } from '../reviews/PreOrderQualityCard';
 import { RestaurantReviewsSection } from '../reviews/RestaurantReviewsSection';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import {
@@ -498,6 +499,17 @@ export function RestaurantDetailPage({
               {createdOrder ? 'Order Confirmation' : 'Order Summary'}
             </h2>
           </div>
+
+          {!createdOrder && selectedItem && (
+            <PreOrderQualityCard
+              foodItemName={selectedItem.name}
+              itemSummary={selectedItem.review_summary}
+              restaurantPulseScore={restaurant.live_pulse_score}
+              onViewLatestReviews={() => {
+                setReviewItemModal({ itemId: selectedItem.item_id, name: selectedItem.name });
+              }}
+            />
+          )}
 
           {createdOrder ? (
             <div role="status" className="space-y-4 text-xs">

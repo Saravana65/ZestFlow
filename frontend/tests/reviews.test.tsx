@@ -10,6 +10,7 @@ import * as apiClient from '../src/services/apiClient';
 import { RestaurantCard } from '../src/features/storefront/RestaurantCard';
 import { ReviewSummary } from '../src/features/reviews/ReviewSummary';
 import { ReviewList } from '../src/features/reviews/ReviewList';
+import { PreOrderQualityCard } from '../src/features/reviews/PreOrderQualityCard';
 import { WriteReviewDialog } from '../src/features/reviews/WriteReviewDialog';
 
 describe('Phase 8G.2 Live Customer Reviews & Pre-Order Quality Intelligence', () => {
@@ -211,5 +212,33 @@ describe('Phase 8G.2 Live Customer Reviews & Pre-Order Quality Intelligence', ()
       expect(submitSpy).toHaveBeenCalledTimes(1);
       expect(onSubmitted).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('renders PreOrderQualityCard with food rating, Kitchen Pulse, and View Latest Reviews', () => {
+    const onView = vi.fn();
+    render(
+      <PreOrderQualityCard
+        foodItemName="Chicken Dum Biryani"
+        itemSummary={{
+          restaurant_id: 'REST_MEHFIL',
+          menu_item_id: 'ITEM_MEHFIL_CHICKEN_BIRYANI',
+          average_rating: 4.6,
+          total_review_count: 8,
+          recent_review_count: 2,
+          rating_distribution: {},
+          positive_tags: ['FRESH_FOOD'],
+          critical_tags: [],
+          confidence: 'MEDIUM',
+          data_status: 'AVAILABLE',
+        }}
+        restaurantPulseScore={4.4}
+        onViewLatestReviews={onView}
+      />,
+    );
+    expect(screen.getByText(/Quality Insights · Chicken Dum Biryani/i)).toBeTruthy();
+    expect(screen.getByText('4.6')).toBeTruthy();
+    expect(screen.getByText(/Kitchen Pulse: 4.4/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'View Latest Reviews' }));
+    expect(onView).toHaveBeenCalledTimes(1);
   });
 });
