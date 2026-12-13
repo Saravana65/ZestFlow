@@ -146,7 +146,7 @@ def load_settings() -> Settings:
 
     return Settings(
         frontend_origins=_parse_origins(os.getenv("FRONTEND_ORIGINS")),
-        backend_port=int(os.getenv("BACKEND_PORT", "8000")),
+        backend_port=int(os.getenv("PORT") or os.getenv("BACKEND_PORT") or "8000"),
         nominatim_url=os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org").rstrip("/"),
         nominatim_user_agent=os.getenv("NOMINATIM_USER_AGENT", "ZestFlow-Hackathon").strip(),
         nominatim_contact_email=os.getenv("NOMINATIM_CONTACT_EMAIL", "").strip(),

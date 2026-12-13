@@ -730,18 +730,27 @@ async def get_simulation_state() -> dict[str, Any]:
 
 
 @app.post("/simulation/start", response_model=SimulationControlResponse)
-async def start_simulation() -> dict[str, Any]:
+async def start_simulation(
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _enforce_chaos_guard(x_admin_key)
     _ensure_single_simulation_task()
     return await engine.start()
 
 
 @app.post("/simulation/pause", response_model=SimulationControlResponse)
-async def pause_simulation() -> dict[str, Any]:
+async def pause_simulation(
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _enforce_chaos_guard(x_admin_key)
     return await engine.pause()
 
 
 @app.post("/simulation/reset", response_model=SimulationControlResponse)
-async def reset_simulation() -> dict[str, Any]:
+async def reset_simulation(
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _enforce_chaos_guard(x_admin_key)
     _ensure_single_simulation_task()
     _idempotency_cache.clear()
     result = await engine.reset()
@@ -1613,8 +1622,33 @@ async def reschedule_order(payload: RescheduleOrderRequest) -> ScheduleActionRes
     )
 
 
+def _enforce_order_session_if_provided(
+    order_id: str,
+    x_customer_session: Optional[str],
+    x_admin_key: Optional[str],
+) -> None:
+    """Reject cancellation when a caller explicitly presents a mismatched customer session."""
+    if settings.admin_api_key and x_admin_key and hmac.compare_digest(
+        x_admin_key.strip(), settings.admin_api_key
+    ):
+        return
+    existing = engine.orders.get(order_id)
+    if existing and existing.customer_session_id and x_customer_session is not None:
+        cleaned = x_customer_session.strip()
+        if cleaned != existing.customer_session_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Order belongs to a different customer session.",
+            )
+
+
 @app.post("/scheduling/cancel", response_model=ScheduleActionResponse)
-async def cancel_scheduled_order(payload: CancelScheduledOrderRequest) -> ScheduleActionResponse:
+async def cancel_scheduled_order(
+    payload: CancelScheduledOrderRequest,
+    x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> ScheduleActionResponse:
+    _enforce_order_session_if_provided(payload.order_id, x_customer_session, x_admin_key)
     try:
         plan = await engine.cancel_scheduled_order(payload.order_id)
     except NotFoundError as exc:
@@ -1923,7 +1957,12 @@ async def list_locations(
 
 
 @app.post("/orders/{order_id}/cancel", response_model=CancelOrderResponse)
-async def cancel_order(order_id: str) -> CancelOrderResponse:
+async def cancel_order(
+    order_id: str,
+    x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> CancelOrderResponse:
+    _enforce_order_session_if_provided(order_id, x_customer_session, x_admin_key)
     try:
         order, _ = await engine.cancel_order(order_id)
     except NotFoundError as exc:
@@ -2130,6 +2169,12 @@ async def websocket_simulation(websocket: WebSocket) -> None:
         while True:
             message = await websocket.receive_text()
             if message.strip().upper() == "RESET":
+                ws_admin_key = websocket.headers.get("x-admin-key") or websocket.query_params.get("admin_key")
+                try:
+                    _enforce_chaos_guard(ws_admin_key)
+                except HTTPException as exc:
+                    await websocket.send_json({"type": "error", "detail": exc.detail})
+                    continue
                 _idempotency_cache.clear()
                 await engine.reset()
                 await manager.broadcast(engine.get_snapshot())
