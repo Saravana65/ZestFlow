@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+
 interface CancelOrderDialogProps {
   open: boolean;
   cancelling: boolean;
@@ -6,6 +8,19 @@ interface CancelOrderDialogProps {
 }
 
 export function CancelOrderDialog({ open, cancelling, onKeep, onConfirm }: CancelOrderDialogProps) {
+  useEffect(() => {
+    if (!open || cancelling) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onKeep();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, cancelling, onKeep]);
+
   if (!open) {
     return null;
   }
