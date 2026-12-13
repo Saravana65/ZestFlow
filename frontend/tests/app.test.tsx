@@ -8,6 +8,7 @@ import {
 import { DEFAULT_SIM_START_MS } from '../mock-server/fixtures';
 import { MockSimulationEngine } from '../mock-server/simulationEngine';
 import { App } from '../src/app/App';
+import { MobileBottomNav } from '../src/components/MobileBottomNav';
 import * as apiClient from '../src/services/apiClient';
 import { simulationSocket } from '../src/services/simulationSocket';
 import { useLocationStore } from '../src/store/locationStore';
@@ -98,5 +99,22 @@ describe('App Phase 3C storefront and Simulation Lab navigation', () => {
 
     expect(screen.getByRole('dialog', { name: 'Developer Tools' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /WS RESET/i })).toBeInTheDocument();
+  });
+
+  it('renders MobileBottomNav with More menu and navigates to secondary routes', () => {
+    const onNavigate = vi.fn();
+    render(<MobileBottomNav currentRoute={{ name: 'home' }} onNavigate={onNavigate} />);
+
+    expect(screen.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('button', { name: 'More navigation' }));
+
+    const schedItem = screen.getByRole('menuitem', { name: 'Scheduled Orders' });
+    expect(schedItem).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Food Pooling' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Kitchen Pulse' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Simulation Lab' })).toBeInTheDocument();
+
+    fireEvent.click(schedItem);
+    expect(onNavigate).toHaveBeenCalledWith('/scheduled');
   });
 });

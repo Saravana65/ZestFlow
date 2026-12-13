@@ -4,6 +4,7 @@ import { MotionConfig, motion } from 'motion/react';
 import { AppHeader } from '../components/AppHeader';
 import { AppSidebar } from '../components/AppSidebar';
 import { DevToolsDrawer } from '../components/DevToolsDrawer';
+import { MobileBottomNav } from '../components/MobileBottomNav';
 import { HomePage } from '../features/storefront/HomePage';
 import { useRouter } from '../hooks/useRouter';
 import { useSimulationConnection } from '../hooks/useSimulationConnection';
@@ -149,7 +150,7 @@ export function App() {
             onNavigate={navigate}
           />
 
-          <main className="min-w-0 flex-1 bg-[#F5F5F5]/50 p-4 sm:p-6 space-y-4">
+          <main className="min-w-0 flex-1 bg-[#F5F5F5]/50 p-4 pb-20 sm:p-6 lg:pb-6 space-y-4">
             {isLiveDataInterrupted && (
               <div
                 role="status"
@@ -170,6 +171,8 @@ export function App() {
             </motion.div>
           </main>
         </div>
+
+        <MobileBottomNav currentRoute={route} onNavigate={navigate} />
 
         {import.meta.env.DEV && (
           <DevToolsDrawer
