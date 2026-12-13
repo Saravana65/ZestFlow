@@ -1,22 +1,59 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { MotionConfig, motion } from 'motion/react';
 import { AppHeader } from '../components/AppHeader';
 import { AppSidebar } from '../components/AppSidebar';
 import { DevToolsDrawer } from '../components/DevToolsDrawer';
-import { FoodPoolingPage } from '../features/chaos/FoodPoolingPage';
-import { LiveTrackingPage } from '../features/map/LiveTrackingPage';
-import { OrdersPage } from '../features/orders/OrdersPage';
-import { ScheduledOrdersPage } from '../features/orders/ScheduledOrdersPage';
 import { HomePage } from '../features/storefront/HomePage';
-import { RestaurantDetailPage } from '../features/storefront/RestaurantDetailPage';
-import { RestaurantsPage } from '../features/storefront/RestaurantsPage';
-import { KitchenPulsePage } from '../features/telemetry/KitchenPulsePage';
-import { SimulationLabPage } from '../features/telemetry/SimulationLabPage';
 import { useRouter } from '../hooks/useRouter';
 import { useSimulationConnection } from '../hooks/useSimulationConnection';
 import { useLocationStore } from '../store/locationStore';
 import { useSimulationStore } from '../store/simulationStore';
+
+const FoodPoolingPage = lazy(() =>
+  import('../features/chaos/FoodPoolingPage').then((m) => ({ default: m.FoodPoolingPage })),
+);
+const LiveTrackingPage = lazy(() =>
+  import('../features/map/LiveTrackingPage').then((m) => ({ default: m.LiveTrackingPage })),
+);
+const OrdersPage = lazy(() =>
+  import('../features/orders/OrdersPage').then((m) => ({ default: m.OrdersPage })),
+);
+const ScheduledOrdersPage = lazy(() =>
+  import('../features/orders/ScheduledOrdersPage').then((m) => ({
+    default: m.ScheduledOrdersPage,
+  })),
+);
+const RestaurantDetailPage = lazy(() =>
+  import('../features/storefront/RestaurantDetailPage').then((m) => ({
+    default: m.RestaurantDetailPage,
+  })),
+);
+const RestaurantsPage = lazy(() =>
+  import('../features/storefront/RestaurantsPage').then((m) => ({ default: m.RestaurantsPage })),
+);
+const KitchenPulsePage = lazy(() =>
+  import('../features/telemetry/KitchenPulsePage').then((m) => ({ default: m.KitchenPulsePage })),
+);
+const SimulationLabPage = lazy(() =>
+  import('../features/telemetry/SimulationLabPage').then((m) => ({
+    default: m.SimulationLabPage,
+  })),
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading page"
+      className="rounded-xl border border-[#E5E5E5] bg-white p-6 space-y-3"
+    >
+      <div className="h-5 w-44 animate-pulse rounded bg-[#F5F5F5]" />
+      <div className="h-4 w-72 animate-pulse rounded bg-[#F5F5F5]" />
+      <div className="h-32 w-full animate-pulse rounded-lg bg-[#F5F5F5]" />
+    </div>
+  );
+}
 
 export function App() {
   useSimulationConnection();
@@ -129,7 +166,7 @@ export function App() {
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.15 }}
             >
-              {renderPage()}
+              <Suspense fallback={<RouteLoadingFallback />}>{renderPage()}</Suspense>
             </motion.div>
           </main>
         </div>

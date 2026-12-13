@@ -67,10 +67,12 @@ describe('App Phase 3C storefront and Simulation Lab navigation', () => {
     // Navigate to Simulation Lab — WebSocket connect should still only be called once
     fireEvent.click(screen.getByRole('button', { name: 'Simulation Lab' }));
 
-    expect(screen.getByRole('heading', { name: 'Order Management' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Order Management' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Routing Intelligence' })).toBeInTheDocument();
     expect(connectSpy).toHaveBeenCalledTimes(1);
-  });
+  }, 15000);
 
   it('shows subtle interruption notice only when live data is interrupted', async () => {
     useSimulationStore.getState().setConnectionStatus('connected');
