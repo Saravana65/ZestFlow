@@ -4,6 +4,7 @@ import { SimulationSnapshotSchema } from '../src/schemas/simulation';
 import { OverviewMetrics } from '../src/features/telemetry/OverviewMetrics';
 import { OrdersPage } from '../src/features/orders/OrdersPage';
 import { ScheduledOrdersPage } from '../src/features/orders/ScheduledOrdersPage';
+import { ReverseKotTimeline } from '../src/features/orders/ReverseKotTimeline';
 import * as apiClient from '../src/services/apiClient';
 import type { SimulationSnapshot } from '../src/types/simulation';
 
@@ -180,5 +181,18 @@ describe('Scheduled Order Cancellation (Phase 8E.1)', () => {
       expect(cancelSpy).toHaveBeenCalledWith('ORD_SCHED_1');
       expect(screen.getByText('Order ORD_SCHED_1 has been cancelled.')).toBeTruthy();
     });
+  });
+
+  it('renders terminal Order Cancelled state in ReverseKotTimeline without active countdowns', () => {
+    const cancelledOrder = baseSnapshot.orders[1];
+    if (!cancelledOrder) {
+      throw new Error('Missing cancelled order fixture');
+    }
+    render(<ReverseKotTimeline order={cancelledOrder} simTime={baseSnapshot.sim_time} />);
+    expect(screen.getByText('Order Cancelled')).toBeTruthy();
+    expect(
+      screen.getByText('Your order has been cancelled and will not be delivered.'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Food Preparation Ready/i)).toBeNull();
   });
 });

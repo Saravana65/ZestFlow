@@ -49,6 +49,22 @@ export function ReverseKotTimeline({
   isStale = false,
   compact = false,
 }: ReverseKotTimelineProps) {
+  if (order.state === 'CANCELLED') {
+    return (
+      <div className="rounded-lg border border-red-200 bg-red-50/60 p-3 text-xs text-red-900">
+        <p className="font-semibold">Order Cancelled</p>
+        <p className="mt-0.5 text-red-800">
+          Your order has been cancelled and will not be delivered.
+        </p>
+        {order.target_time && (
+          <p className="mt-1 font-mono text-[11px] text-red-700">
+            Original requested delivery: {formatIstDateTime(order.target_time)}
+          </p>
+        )}
+      </div>
+    );
+  }
+
   const countdowns = computeScheduledCountdowns(order.target_time, order.kot_trigger_time, simTime);
   const accuracy = evaluatePredictedAccuracy({
     state: order.state,

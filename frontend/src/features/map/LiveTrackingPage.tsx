@@ -202,7 +202,10 @@ export function LiveTrackingPage({
             snapshot === null && connectionStatus !== 'connecting' && isLiveDataInterrupted
           }
           {...(assignedRider ? { selectedRiderId: assignedRider.rider_id } : {})}
-          {...(resolvedOrder && !assignedRider && resolvedOrder.state !== 'DELIVERED'
+          {...(resolvedOrder &&
+          !assignedRider &&
+          resolvedOrder.state !== 'DELIVERED' &&
+          resolvedOrder.state !== 'CANCELLED'
             ? { infoBanner: 'Live rider tracking will begin after rider assignment.' }
             : {})}
           title="Live Delivery Map"
@@ -246,12 +249,14 @@ export function LiveTrackingPage({
                 )}
               </div>
 
-              {resolvedOrder.is_pooled && resolvedOrder.state !== 'DELIVERED' && (
-                <FreshnessIndicator
-                  remainingMins={resolvedOrder.freshness_remaining_mins}
-                  limitMins={resolvedOrder.freshness_limit_mins}
-                />
-              )}
+              {resolvedOrder.is_pooled &&
+                resolvedOrder.state !== 'DELIVERED' &&
+                resolvedOrder.state !== 'CANCELLED' && (
+                  <FreshnessIndicator
+                    remainingMins={resolvedOrder.freshness_remaining_mins}
+                    limitMins={resolvedOrder.freshness_limit_mins}
+                  />
+                )}
 
               <ScheduledDeliveryTimeline
                 state={resolvedOrder.state}
@@ -301,11 +306,21 @@ export function LiveTrackingPage({
                     Assigned Rider
                   </dt>
                   <dd className="font-medium text-[#171717]">
-                    {assignedRider
-                      ? `${assignedRider.rider_id} (${formatRiderStateLabel(assignedRider.state)})`
-                      : (resolvedOrder.rider_id ?? 'Awaiting assignment')}
+                    {resolvedOrder.state === 'CANCELLED'
+                      ? 'Not Applicable'
+                      : assignedRider
+                        ? `${assignedRider.rider_id} (${formatRiderStateLabel(assignedRider.state)})`
+                        : (resolvedOrder.rider_id ?? 'Awaiting assignment')}
                   </dd>
                 </div>
+                {resolvedOrder.state === 'CANCELLED' && resolvedOrder.cancelled_at && (
+                  <div className="flex items-center justify-between">
+                    <dt className="text-neutral-500">Cancelled At</dt>
+                    <dd className="font-mono text-[#171717]">
+                      {formatSimClock(resolvedOrder.cancelled_at)}
+                    </dd>
+                  </div>
+                )}
               </dl>
             </div>
           )}
@@ -314,11 +329,30 @@ export function LiveTrackingPage({
 
       {resolvedOrder && (
         <section className="rounded-xl border border-[#E5E5E5] bg-white p-5">
-          <ReverseKotTimeline
-            order={resolvedOrder}
-            simTime={snapshot?.sim_time}
-            isStale={isLiveDataInterrupted}
-          />
+          {resolvedOrder.state === 'CANCELLED' ? (
+            <div className="space-y-2 text-xs">
+              <h3 className="text-sm font-bold text-red-700">Order Cancelled</h3>
+              <p className="text-neutral-700">
+                Your order has been cancelled and will not be delivered.
+              </p>
+              {resolvedOrder.cancelled_at && (
+                <p className="font-mono text-neutral-600">
+                  Cancelled at: {formatSimClock(resolvedOrder.cancelled_at)}
+                </p>
+              )}
+              {resolvedOrder.target_time && (
+                <p className="font-mono text-neutral-500">
+                  Original requested delivery: {formatSimClock(resolvedOrder.target_time)}
+                </p>
+              )}
+            </div>
+          ) : (
+            <ReverseKotTimeline
+              order={resolvedOrder}
+              simTime={snapshot?.sim_time}
+              isStale={isLiveDataInterrupted}
+            />
+          )}
         </section>
       )}
     </div>
