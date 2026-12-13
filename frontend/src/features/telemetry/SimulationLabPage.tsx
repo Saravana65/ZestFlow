@@ -111,9 +111,11 @@ export function SimulationLabPage({
       <OverviewMetrics snapshot={snapshot} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(250px,23fr)_minmax(0,52fr)_minmax(270px,25fr)] items-start">
-        <OrderManagementPanel snapshot={snapshot} />
+        <div className="order-2 lg:order-1 min-w-0">
+          <OrderManagementPanel snapshot={snapshot} />
+        </div>
 
-        <div className="flex flex-col gap-4 min-w-0">
+        <div className="order-1 lg:order-2 flex flex-col gap-4 min-w-0">
           <DeliveryMap
             riders={snapshot?.riders ?? []}
             orders={snapshot?.orders ?? []}
