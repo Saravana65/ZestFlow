@@ -85,7 +85,7 @@ def test_review_eligibility_submission_filtering_pagination_and_summaries(client
             "target_time": target_iso,
         },
     ).json()
-    assert client.post(f"/orders/{sched['order_id']}/cancel").status_code == 200
+    assert client.post(f"/orders/{sched['order_id']}/cancel", headers=sess_headers).status_code == 200
     assert (
         client.post(
             f"/orders/{sched['order_id']}/reviews",

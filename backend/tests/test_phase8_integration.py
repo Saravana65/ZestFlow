@@ -204,12 +204,15 @@ def test_rest_cancellation_endpoints_history_filtering_and_stale_route_version(c
     sim_dt = main_module.engine.sim_clock
     target_iso = (sim_dt + timedelta(minutes=60)).isoformat()
 
+    sess_headers = {"X-Customer-Session": "sess-phase8-cancel"}
+
     # Unknown order -> 404
-    assert client.post("/orders/ORD_UNKNOWN/cancel").status_code == 404
+    assert client.post("/orders/ORD_UNKNOWN/cancel", headers=sess_headers).status_code == 404
 
     # Create scheduled order
     created = client.post(
         "/orders/create",
+        headers=sess_headers,
         json={
             "restaurant_id": "REST_MEHFIL",
             "menu_item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
@@ -220,14 +223,14 @@ def test_rest_cancellation_endpoints_history_filtering_and_stale_route_version(c
     oid = created["order_id"]
 
     # Canonical POST /orders/{order_id}/cancel -> 200
-    c1 = client.post(f"/orders/{oid}/cancel")
+    c1 = client.post(f"/orders/{oid}/cancel", headers=sess_headers)
     assert c1.status_code == 200
     body1 = c1.json()
     assert body1["state"] == "CANCELLED"
     assert body1["cancelled_at"] is not None
 
     # Backward-compatible POST /scheduling/cancel -> idempotent 200
-    c2 = client.post("/scheduling/cancel", json={"order_id": oid})
+    c2 = client.post("/scheduling/cancel", headers=sess_headers, json={"order_id": oid})
     assert c2.status_code == 200
     assert c2.json()["schedule_status"] == "CANCELLED"
 

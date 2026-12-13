@@ -1622,24 +1622,38 @@ async def reschedule_order(payload: RescheduleOrderRequest) -> ScheduleActionRes
     )
 
 
-def _enforce_order_session_if_provided(
+def _enforce_order_cancellation_auth(
     order_id: str,
     x_customer_session: Optional[str],
     x_admin_key: Optional[str],
 ) -> None:
-    """Reject cancellation when a caller explicitly presents a mismatched customer session."""
+    """Enforce strict customer session (or admin) ownership before cancellation."""
+    existing = engine.orders.get(order_id)
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Order '{order_id}' not found",
+        )
     if settings.admin_api_key and x_admin_key and hmac.compare_digest(
         x_admin_key.strip(), settings.admin_api_key
     ):
         return
-    existing = engine.orders.get(order_id)
-    if existing and existing.customer_session_id and x_customer_session is not None:
-        cleaned = x_customer_session.strip()
-        if cleaned != existing.customer_session_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Order belongs to a different customer session.",
-            )
+    if x_customer_session is None or not x_customer_session.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="X-Customer-Session header is required to cancel an order.",
+        )
+    cleaned = x_customer_session.strip()[:128]
+    if not existing.customer_session_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Order has no customer session ownership and cannot be cancelled via public endpoints.",
+        )
+    if not hmac.compare_digest(cleaned, existing.customer_session_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Order belongs to a different customer session.",
+        )
 
 
 @app.post("/scheduling/cancel", response_model=ScheduleActionResponse)
@@ -1648,7 +1662,7 @@ async def cancel_scheduled_order(
     x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
     x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
 ) -> ScheduleActionResponse:
-    _enforce_order_session_if_provided(payload.order_id, x_customer_session, x_admin_key)
+    _enforce_order_cancellation_auth(payload.order_id, x_customer_session, x_admin_key)
     try:
         plan = await engine.cancel_scheduled_order(payload.order_id)
     except NotFoundError as exc:
@@ -1962,7 +1976,7 @@ async def cancel_order(
     x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
     x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
 ) -> CancelOrderResponse:
-    _enforce_order_session_if_provided(order_id, x_customer_session, x_admin_key)
+    _enforce_order_cancellation_auth(order_id, x_customer_session, x_admin_key)
     try:
         order, _ = await engine.cancel_order(order_id)
     except NotFoundError as exc:
