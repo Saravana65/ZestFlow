@@ -18,29 +18,49 @@ interface NavItem {
   icon: typeof Home;
 }
 
-const NAV_ITEMS: readonly NavItem[] = [
-  { label: 'Home', path: '/', routeNames: ['home'], icon: Home },
+interface NavGroup {
+  heading: string;
+  items: readonly NavItem[];
+}
+
+const NAV_GROUPS: readonly NavGroup[] = [
   {
-    label: 'Restaurants',
-    path: '/restaurants',
-    routeNames: ['restaurants', 'restaurant-detail'],
-    icon: Store,
+    heading: 'Customer',
+    items: [
+      { label: 'Home', path: '/', routeNames: ['home'], icon: Home },
+      {
+        label: 'Restaurants',
+        path: '/restaurants',
+        routeNames: ['restaurants', 'restaurant-detail'],
+        icon: Store,
+      },
+      { label: 'My Orders', path: '/orders', routeNames: ['orders'], icon: ReceiptText },
+      { label: 'Live Tracking', path: '/tracking', routeNames: ['tracking'], icon: MapPinned },
+      {
+        label: 'Scheduled Orders',
+        path: '/scheduled',
+        routeNames: ['scheduled'],
+        icon: CalendarClock,
+      },
+    ],
   },
-  { label: 'My Orders', path: '/orders', routeNames: ['orders'], icon: ReceiptText },
-  { label: 'Live Tracking', path: '/tracking', routeNames: ['tracking'], icon: MapPinned },
   {
-    label: 'Scheduled Orders',
-    path: '/scheduled',
-    routeNames: ['scheduled'],
-    icon: CalendarClock,
+    heading: 'Delivery Intelligence',
+    items: [
+      { label: 'Food Pooling', path: '/pooling', routeNames: ['pooling'], icon: Layers },
+      { label: 'Kitchen Pulse', path: '/pulse', routeNames: ['pulse'], icon: Activity },
+    ],
   },
-  { label: 'Food Pooling', path: '/pooling', routeNames: ['pooling'], icon: Layers },
-  { label: 'Kitchen Pulse', path: '/pulse', routeNames: ['pulse'], icon: Activity },
   {
-    label: 'Simulation Lab',
-    path: '/simulation-lab',
-    routeNames: ['simulation-lab'],
-    icon: FlaskConical,
+    heading: 'Engineering',
+    items: [
+      {
+        label: 'Simulation Lab',
+        path: '/simulation-lab',
+        routeNames: ['simulation-lab'],
+        icon: FlaskConical,
+      },
+    ],
   },
 ];
 
@@ -63,30 +83,39 @@ export function AppSidebar({
   };
 
   const navContent = (
-    <nav aria-label="Primary navigation" className="flex flex-col gap-1 p-3">
-      {NAV_ITEMS.map((item) => {
-        const Icon = item.icon;
-        const isActive = item.routeNames.includes(currentRoute.name);
-        return (
-          <button
-            key={item.path}
-            type="button"
-            onClick={() => {
-              handleSelect(item.path);
-            }}
-            aria-current={isActive ? 'page' : undefined}
-            className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-              isActive ? 'bg-[#FFF3E8] text-[#FC8019]' : 'text-[#171717] hover:bg-[#F5F5F5]'
-            }`}
-          >
-            <Icon
-              className={`h-4 w-4 shrink-0 ${isActive ? 'text-[#FC8019]' : 'text-neutral-600'}`}
-              aria-hidden="true"
-            />
-            <span>{item.label}</span>
-          </button>
-        );
-      })}
+    <nav aria-label="Primary navigation" className="flex flex-col gap-4 p-3">
+      {NAV_GROUPS.map((group) => (
+        <div key={group.heading} className="space-y-1">
+          <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+            {group.heading}
+          </p>
+          {group.items.map((item) => {
+            const Icon = item.icon;
+            const isActive = item.routeNames.includes(currentRoute.name);
+            return (
+              <button
+                key={item.path}
+                type="button"
+                onClick={() => {
+                  handleSelect(item.path);
+                }}
+                aria-current={isActive ? 'page' : undefined}
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-150 ${
+                  isActive
+                    ? 'bg-[#FFF3E8] text-[#B85400] font-semibold'
+                    : 'text-[#171717] hover:bg-[#F5F5F5]'
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${isActive ? 'text-[#FC8019]' : 'text-neutral-500'}`}
+                  aria-hidden="true"
+                />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
     </nav>
   );
 
