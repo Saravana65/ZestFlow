@@ -199,75 +199,74 @@ async def test_cancellation_rejected_at_and_after_exact_deadline_and_concurrent_
         assert o2.kot_fired is False
 
 
-def test_rest_cancellation_endpoints_history_filtering_and_stale_route_version() -> None:
-    with TestClient(main_module.app) as client:
-        client.post("/simulation/reset")
-        sim_dt = main_module.engine.sim_clock
-        target_iso = (sim_dt + timedelta(minutes=60)).isoformat()
+def test_rest_cancellation_endpoints_history_filtering_and_stale_route_version(client) -> None:
+    client.post("/simulation/reset")
+    sim_dt = main_module.engine.sim_clock
+    target_iso = (sim_dt + timedelta(minutes=60)).isoformat()
 
-        # Unknown order -> 404
-        assert client.post("/orders/ORD_UNKNOWN/cancel").status_code == 404
+    # Unknown order -> 404
+    assert client.post("/orders/ORD_UNKNOWN/cancel").status_code == 404
 
-        # Create scheduled order
-        created = client.post(
-            "/orders/create",
-            json={
-                "restaurant_id": "REST_MEHFIL",
-                "menu_item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
-                "location_id": "LOC_HOSTEL_GATE_2",
-                "target_time": target_iso,
-            },
-        ).json()
-        oid = created["order_id"]
+    # Create scheduled order
+    created = client.post(
+        "/orders/create",
+        json={
+            "restaurant_id": "REST_MEHFIL",
+            "menu_item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
+            "location_id": "LOC_HOSTEL_GATE_2",
+            "target_time": target_iso,
+        },
+    ).json()
+    oid = created["order_id"]
 
-        # Canonical POST /orders/{order_id}/cancel -> 200
-        c1 = client.post(f"/orders/{oid}/cancel")
-        assert c1.status_code == 200
-        body1 = c1.json()
-        assert body1["state"] == "CANCELLED"
-        assert body1["cancelled_at"] is not None
+    # Canonical POST /orders/{order_id}/cancel -> 200
+    c1 = client.post(f"/orders/{oid}/cancel")
+    assert c1.status_code == 200
+    body1 = c1.json()
+    assert body1["state"] == "CANCELLED"
+    assert body1["cancelled_at"] is not None
 
-        # Backward-compatible POST /scheduling/cancel -> idempotent 200
-        c2 = client.post("/scheduling/cancel", json={"order_id": oid})
-        assert c2.status_code == 200
-        assert c2.json()["schedule_status"] == "CANCELLED"
+    # Backward-compatible POST /scheduling/cancel -> idempotent 200
+    c2 = client.post("/scheduling/cancel", json={"order_id": oid})
+    assert c2.status_code == 200
+    assert c2.json()["schedule_status"] == "CANCELLED"
 
-        # History & filtering
-        all_res = client.get("/orders?status_group=all").json()
-        assert all_res["counts"]["cancelled"] == 1
-        assert all_res["counts"]["active"] == 0
-        assert all_res["counts"]["scheduled"] == 0
-        canc_res = client.get("/orders?status_group=cancelled").json()
-        assert len(canc_res["orders"]) == 1
-        assert canc_res["orders"][0]["order_id"] == oid
-        assert canc_res["orders"][0]["can_cancel"] is False
+    # History & filtering
+    all_res = client.get("/orders?status_group=all").json()
+    assert all_res["counts"]["cancelled"] == 1
+    assert all_res["counts"]["active"] == 0
+    assert all_res["counts"]["scheduled"] == 0
+    canc_res = client.get("/orders?status_group=cancelled").json()
+    assert len(canc_res["orders"]) == 1
+    assert canc_res["orders"][0]["order_id"] == oid
+    assert canc_res["orders"][0]["can_cancel"] is False
 
-        # WebSocket snapshot reflects CANCELLED
-        with client.websocket_connect("/ws/simulation") as ws:
-            snap = ws.receive_json()
-            assert any(o["order_id"] == oid and o["state"] == "CANCELLED" for o in snap["orders"])
+    # WebSocket snapshot reflects CANCELLED
+    with client.websocket_connect("/ws/simulation") as ws:
+        snap = ws.receive_json()
+        assert any(o["order_id"] == oid and o["state"] == "CANCELLED" for o in snap["orders"])
 
-        # Stale route_version -> HTTP 409
-        imm = client.post(
-            "/orders/create",
-            json={
-                "restaurant_id": "REST_MEHFIL",
-                "menu_item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
-                "location_id": "LOC_HOSTEL_GATE_2",
-                "target_time": None,
-            },
-        ).json()
-        imm_order = main_module.engine.orders[imm["order_id"]]
-        rider_id = imm_order.rider_id
-        assert rider_id is not None
-        main_module.engine.riders[rider_id].route_version = 2
-        stale_res = client.post(
-            "/chaos/traffic",
-            json={
-                "rider_id": rider_id,
-                "route_version": 1,
-                "segment_index": 0,
-                "traffic_multiplier": 3.0,
-            },
-        )
-        assert stale_res.status_code == 409
+    # Stale route_version -> HTTP 409
+    imm = client.post(
+        "/orders/create",
+        json={
+            "restaurant_id": "REST_MEHFIL",
+            "menu_item_id": "ITEM_MEHFIL_CHICKEN_BIRYANI",
+            "location_id": "LOC_HOSTEL_GATE_2",
+            "target_time": None,
+        },
+    ).json()
+    imm_order = main_module.engine.orders[imm["order_id"]]
+    rider_id = imm_order.rider_id
+    assert rider_id is not None
+    main_module.engine.riders[rider_id].route_version = 2
+    stale_res = client.post(
+        "/chaos/traffic",
+        json={
+            "rider_id": rider_id,
+            "route_version": 1,
+            "segment_index": 0,
+            "traffic_multiplier": 3.0,
+        },
+    )
+    assert stale_res.status_code == 409
