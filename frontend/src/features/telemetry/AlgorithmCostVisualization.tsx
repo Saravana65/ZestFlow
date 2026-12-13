@@ -11,7 +11,15 @@ export function AlgorithmCostVisualization({
   gCost,
   hCost,
 }: AlgorithmCostVisualizationProps) {
-  if (!algorithm || gCost === undefined || hCost === undefined) {
+  if (
+    !algorithm ||
+    gCost === undefined ||
+    hCost === undefined ||
+    !Number.isFinite(gCost) ||
+    !Number.isFinite(hCost) ||
+    gCost < 0 ||
+    hCost < 0
+  ) {
     return (
       <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-500">
         Algorithm cost telemetry unavailable.
@@ -35,15 +43,15 @@ export function AlgorithmCostVisualization({
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded bg-white px-2 py-1.5 border border-orange-100">
             <p className="text-[10px] text-neutral-500">g(n)</p>
-            <p className="font-mono font-semibold text-neutral-900">{gCost.toFixed(2)}</p>
+            <p className="font-mono font-semibold text-neutral-900">{gCost.toFixed(2)} min</p>
           </div>
           <div className="rounded bg-white px-2 py-1.5 border border-orange-100">
             <p className="text-[10px] text-neutral-500">h(n)</p>
-            <p className="font-mono font-semibold text-neutral-900">{hCost.toFixed(2)}</p>
+            <p className="font-mono font-semibold text-neutral-900">{hCost.toFixed(2)} min</p>
           </div>
           <div className="rounded bg-white px-2 py-1.5 border border-orange-200">
             <p className="text-[10px] text-orange-800">f(n)</p>
-            <p className="font-mono font-bold text-[#FC8019]">{fCost.toFixed(2)}</p>
+            <p className="font-mono font-bold text-[#FC8019]">{fCost.toFixed(2)} min</p>
           </div>
         </div>
 
@@ -70,10 +78,11 @@ export function AlgorithmCostVisualization({
       </div>
       <div className="rounded bg-white px-3 py-2 border border-neutral-200 flex items-center justify-between">
         <span className="text-neutral-600">Heuristic Estimate h(n)</span>
-        <span className="font-mono font-bold text-[#FC8019]">{hCost.toFixed(2)}</span>
+        <span className="font-mono font-bold text-[#FC8019]">{hCost.toFixed(2)} min</span>
       </div>
       <p className="text-[11px] text-neutral-600">
-        Prioritizes the heuristic estimate h(n) toward the goal during high-demand surges.
+        Prioritizes the heuristic estimate h(n) toward the goal during high-demand surges (does not
+        guarantee shortest path).
       </p>
     </div>
   );

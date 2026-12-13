@@ -231,14 +231,17 @@ describe('Phase 6 chaos simulation and disruption analytics', () => {
     expect(await screen.findByText(/between 1\.0 and 50\.0/i)).toBeTruthy();
     expect(injectTrafficSpy).not.toHaveBeenCalled();
 
-    // Valid multiplier triggers 409 handling and resets segment index to 0
+    // Valid multiplier triggers 409 handling and invalidates previous segment selection
     fireEvent.change(multInput, { target: { value: '3.0' } });
     fireEvent.click(screen.getByRole('button', { name: 'Inject Traffic' }));
     await waitFor(() => {
       expect(injectTrafficSpy).toHaveBeenCalledTimes(1);
     });
     expect(await screen.findByText(/Stale route_version/i)).toBeTruthy();
-    expect(onSelectSegmentIndex).toHaveBeenCalledWith(0);
+    expect(onSelectSegmentIndex).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Inject Traffic' }).hasAttribute('disabled')).toBe(
+      true,
+    );
 
     // Kitchen delay validation (> 180)
     const delayInput = screen.getByLabelText(/Delay \(mins\)/i);

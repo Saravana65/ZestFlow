@@ -8,7 +8,17 @@ interface AlgorithmSwitchingPanelProps {
   snapshot: SimulationSnapshot | null;
 }
 
+interface AlgorithmTransition {
+  id: string;
+  simTime: string;
+  from: AlgorithmMode;
+  to: AlgorithmMode;
+  activeOrders: number;
+  activeRiders: number;
+}
+
 const SURGE_ORDER_THRESHOLD = 4;
+const MAX_TRANSITIONS = 20;
 
 export function AlgorithmSwitchingPanel({ snapshot }: AlgorithmSwitchingPanelProps) {
   const prefersReduced = useReducedMotion();
@@ -16,24 +26,50 @@ export function AlgorithmSwitchingPanel({ snapshot }: AlgorithmSwitchingPanelPro
   const activeOrders = snapshot
     ? snapshot.orders.filter((o) => o.state !== 'DELIVERED' && o.state !== 'CANCELLED').length
     : 0;
+  const activeRiders = snapshot ? snapshot.riders.filter((r) => r.state !== 'IDLE').length : 0;
 
-  const [history, setHistory] = useState<{
-    current: AlgorithmMode | undefined;
-    previous: AlgorithmMode | null;
-    switchedAt: string | null;
+  const [state, setState] = useState<{
+    prevSnapshot: SimulationSnapshot | null;
+    transitions: AlgorithmTransition[];
   }>({
-    current: currentAlgo,
-    previous: null,
-    switchedAt: null,
+    prevSnapshot: snapshot,
+    transitions: [],
   });
 
-  if (currentAlgo !== history.current) {
-    setHistory({
-      current: currentAlgo,
-      previous: history.current ?? null,
-      switchedAt: snapshot?.sim_time ?? null,
-    });
+  if (snapshot !== state.prevSnapshot) {
+    const prev = state.prevSnapshot;
+    const isReset =
+      !snapshot || (prev !== null && prev.orders.length > 0 && snapshot.orders.length === 0);
+
+    if (isReset) {
+      setState({ prevSnapshot: snapshot, transitions: [] });
+    } else if (
+      prev &&
+      prev.sim_time !== snapshot.sim_time &&
+      prev.active_algorithm !== snapshot.active_algorithm
+    ) {
+      const id = `${snapshot.sim_time}-${prev.active_algorithm}-${snapshot.active_algorithm}`;
+      const alreadyExists = state.transitions.some((t) => t.id === id);
+      const nextTransitions = alreadyExists
+        ? state.transitions
+        : [
+            {
+              id,
+              simTime: snapshot.sim_time,
+              from: prev.active_algorithm,
+              to: snapshot.active_algorithm,
+              activeOrders,
+              activeRiders,
+            },
+            ...state.transitions,
+          ].slice(0, MAX_TRANSITIONS);
+      setState({ prevSnapshot: snapshot, transitions: nextTransitions });
+    } else {
+      setState({ prevSnapshot: snapshot, transitions: state.transitions });
+    }
   }
+
+  const latest = state.transitions[0];
 
   return (
     <section
@@ -71,12 +107,42 @@ export function AlgorithmSwitchingPanel({ snapshot }: AlgorithmSwitchingPanelPro
         </div>
       </motion.div>
 
-      {history.previous && history.switchedAt && (
+      {latest && (
         <p className="rounded-lg border border-orange-200 bg-[#FFF3E8] px-2.5 py-1.5 text-[11px] text-orange-950">
-          Switched from {formatAlgorithmLabel(history.previous)} at{' '}
-          <span className="font-mono">{formatSimClock(history.switchedAt)}</span>.
+          Switched from {formatAlgorithmLabel(latest.from)} to {formatAlgorithmLabel(latest.to)} at{' '}
+          <span className="font-mono">{formatSimClock(latest.simTime)}</span> (
+          {String(latest.activeOrders)} active orders, {String(latest.activeRiders)} active riders).
         </p>
       )}
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-[11px] text-neutral-500">
+          <span className="font-medium">Observed Transition History</span>
+          <span className="font-mono">{String(state.transitions.length)}</span>
+        </div>
+        {state.transitions.length === 0 ? (
+          <p className="text-[11px] text-neutral-500">
+            No algorithm transitions observed in this session.
+          </p>
+        ) : (
+          <ul className="max-h-36 space-y-1 overflow-y-auto pr-1 text-[11px]">
+            {state.transitions.map((tr) => (
+              <li
+                key={tr.id}
+                className="flex items-center justify-between rounded border border-neutral-200 bg-neutral-50 px-2 py-1"
+              >
+                <span className="font-medium text-neutral-800">
+                  {formatAlgorithmLabel(tr.from)} → {formatAlgorithmLabel(tr.to)}
+                </span>
+                <span className="font-mono text-[10px] text-neutral-500">
+                  {formatSimClock(tr.simTime)} · {String(tr.activeOrders)}o/
+                  {String(tr.activeRiders)}r
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }

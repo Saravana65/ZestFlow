@@ -77,6 +77,7 @@ export function ChaosLabPanel({
 
   const [internalRiderId, setInternalRiderId] = useState('');
   const [internalSegmentIndex, setInternalSegmentIndex] = useState(0);
+  const [segmentInvalidated, setSegmentInvalidated] = useState(false);
   const [trafficMultiplier, setTrafficMultiplier] = useState(3.0);
 
   const [selectedOrderId, setSelectedOrderId] = useState('');
@@ -152,8 +153,7 @@ export function ChaosLabPanel({
           `${key}-err`,
         );
         if (error.status === 409 && key === 'traffic') {
-          setInternalSegmentIndex(0);
-          onSelectSegmentIndex?.(0);
+          setSegmentInvalidated(true);
         }
       } else {
         const msg = error instanceof Error ? error.message : 'Chaos action failed';
@@ -454,21 +454,26 @@ export function ChaosLabPanel({
               </label>
               <select
                 id="chaos-segment"
-                value={String(clampedSegmentIdx)}
+                value={resolvedRider ? (segmentInvalidated ? '' : String(clampedSegmentIdx)) : '0'}
                 disabled={!resolvedRider}
                 onChange={(e) => {
+                  if (e.target.value === '') return;
                   const next = Number(e.target.value);
+                  setSegmentInvalidated(false);
                   setInternalSegmentIndex(next);
                   onSelectSegmentIndex?.(next);
                 }}
                 className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 disabled:bg-neutral-100 disabled:text-neutral-400"
               >
                 {resolvedRider ? (
-                  resolvedRider.segment_traffic_multipliers.map((_, idx) => (
-                    <option key={idx} value={String(idx)}>
-                      Seg {String(idx)}
-                    </option>
-                  ))
+                  <>
+                    {segmentInvalidated && <option value="">Select segment…</option>}
+                    {resolvedRider.segment_traffic_multipliers.map((_, idx) => (
+                      <option key={idx} value={String(idx)}>
+                        Seg {String(idx)}
+                      </option>
+                    ))}
+                  </>
                 ) : (
                   <option value="0">—</option>
                 )}
@@ -517,7 +522,7 @@ export function ChaosLabPanel({
 
           <button
             type="button"
-            disabled={!resolvedRider || pendingAction !== null}
+            disabled={!resolvedRider || segmentInvalidated || pendingAction !== null}
             onClick={handleTrafficSubmit}
             className="w-full rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:bg-neutral-300 disabled:text-neutral-500"
           >

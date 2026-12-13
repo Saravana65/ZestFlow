@@ -1,14 +1,23 @@
 import { MessageSquareText } from 'lucide-react';
-import { useSnapshotEvents } from '../../hooks/useSnapshotEvents';
+import {
+  mergeBoundedEvents,
+  useSnapshotEvents,
+  type SnapshotEvent,
+} from '../../hooks/useSnapshotEvents';
 import type { SimulationSnapshot } from '../../types/simulation';
 import { formatSimClock } from '../../utils/formatters';
 
 interface DecisionExplanationPanelProps {
   snapshot: SimulationSnapshot | null;
+  extraEvents?: SnapshotEvent[];
 }
 
-export function DecisionExplanationPanel({ snapshot }: DecisionExplanationPanelProps) {
-  const events = useSnapshotEvents(snapshot);
+export function DecisionExplanationPanel({
+  snapshot,
+  extraEvents = [],
+}: DecisionExplanationPanelProps) {
+  const snapshotEvents = useSnapshotEvents(snapshot);
+  const events = mergeBoundedEvents(snapshotEvents, extraEvents);
 
   return (
     <section
