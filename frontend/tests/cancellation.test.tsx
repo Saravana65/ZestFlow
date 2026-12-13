@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { SimulationSnapshotSchema } from '../src/schemas/simulation';
+import { ScheduleEstimateRequestSchema } from '../src/schemas/catalogue';
+import { CancelOrderResponseSchema, SimulationSnapshotSchema } from '../src/schemas/simulation';
 import { OverviewMetrics } from '../src/features/telemetry/OverviewMetrics';
 import { OrdersPage } from '../src/features/orders/OrdersPage';
 import * as apiClient from '../src/services/apiClient';
@@ -131,5 +132,96 @@ describe('Scheduled Order Cancellation (Phase 8E.1)', () => {
         ),
       ).toBeTruthy();
     });
+  });
+
+  it('validates canonical CancelOrderResponseSchema, mixed-state snapshots, and catalogue estimate request', async () => {
+    const parsedResp = CancelOrderResponseSchema.safeParse({
+      success: true,
+      order_id: 'ORD_111',
+      state: 'CANCELLED',
+      cancelled_at: '2026-12-13T10:30:00+05:30',
+      message: 'Cancelled scheduled order ORD_111 and released slot reservations',
+    });
+    expect(parsedResp.success).toBe(true);
+
+    const firstOrder = baseSnapshot.orders[0];
+    if (!firstOrder) throw new Error('Expected firstOrder');
+    const mixedSnap: SimulationSnapshot = {
+      ...baseSnapshot,
+      orders: [
+        ...baseSnapshot.orders,
+        {
+          ...firstOrder,
+          order_id: 'ORD_DELIV_1',
+          state: 'DELIVERED',
+          target_time: null,
+          kot_fired: true,
+          kpt_remaining_mins: 0,
+          live_eta_mins: 0,
+          can_cancel: false,
+          cancellation_deadline: null,
+          cancellation_block_reason: 'Immediate orders cannot be cancelled',
+        },
+      ],
+    };
+    expect(SimulationSnapshotSchema.safeParse(mixedSnap).success).toBe(true);
+
+    expect(
+      ScheduleEstimateRequestSchema.safeParse({
+        restaurant_id: 'REST_MEHFIL',
+        menu_item_id: 'ITEM_MEHFIL_CHICKEN_BIRYANI',
+        location_id: 'LOC_HOSTEL_GATE_2',
+        target_time: '2026-12-13T12:00:00+05:30',
+      }).success,
+    ).toBe(true);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          order_id: 'ORD_111',
+          state: 'CANCELLED',
+          cancelled_at: '2026-12-13T10:30:00+05:30',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await apiClient.cancelOrder('ORD_111');
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/\/orders\/ORD_111\/cancel$/),
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('renders cancelled orders tab without Track Order or active KOT countdowns', async () => {
+    vi.spyOn(apiClient, 'fetchOrders').mockResolvedValue({
+      orders: baseSnapshot.orders
+        .filter((o) => o.state === 'CANCELLED')
+        .map((o) => ({
+          ...o,
+          kpt_total_mins: 14,
+          freshness_violated: false,
+          pool_id: null,
+          executed_algorithm: 'A_STAR',
+          rider_coords: null,
+          route_coords: [],
+          restaurant_id: 'REST_MEHFIL',
+          menu_item_id: 'ITEM_MEHFIL_CHICKEN_BIRYANI',
+          location_id: 'LOC_HOSTEL_GATE_2',
+          campus_zone_id: 'ZONE_NORTH_HOSTELS',
+          price_inr: 249,
+          dietary_type: 'NON_VEG',
+          can_cancel: false,
+          cancellation_block_reason: 'Order already cancelled',
+        })),
+      total: 1,
+      counts: { total: 2, active: 0, scheduled: 1, completed: 0, cancelled: 1 },
+    });
+
+    render(<OrdersPage snapshot={baseSnapshot} initialTab="cancelled" onNavigate={vi.fn()} />);
+
+    expect(await screen.findByText('ORD_CANC_1')).toBeTruthy();
+    expect(screen.getByText('Cancelled At')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Track Order/i })).toBeNull();
   });
 });

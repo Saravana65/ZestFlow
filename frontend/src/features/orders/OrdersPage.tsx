@@ -15,7 +15,7 @@ import { evaluatePunctuality, formatKotCountdown } from '../../utils/scheduling'
 
 interface OrdersPageProps {
   snapshot: SimulationSnapshot | null;
-  initialTab?: 'all' | 'active' | 'scheduled' | 'completed';
+  initialTab?: 'all' | 'active' | 'scheduled' | 'completed' | 'cancelled';
   onNavigate: (path: string) => void;
 }
 
@@ -234,7 +234,9 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
                       <span className="rounded-full bg-[#FFF3E8] px-2.5 py-0.5 text-xs font-semibold text-[#FC8019]">
                         {formatOrderStateLabel(order.state)}
                       </span>
-                      {isScheduled && <PunctualityBadge punctuality={punctuality} />}
+                      {isScheduled && order.state !== 'CANCELLED' && (
+                        <PunctualityBadge punctuality={punctuality} />
+                      )}
                       {order.is_pooled && (
                         <span className="rounded-full border border-[#E5E5E5] bg-[#F5F5F5] px-2 py-0.5 text-[11px] font-medium text-neutral-700">
                           Pooled
@@ -253,16 +255,18 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
                         {formatInr(order.price_inr)}
                       </span>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onNavigate(`/tracking/${order.order_id}`);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-1.5 text-xs font-semibold text-[#171717] hover:border-[#FC8019] hover:text-[#FC8019]"
-                    >
-                      <MapPinned className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
-                      Track Order
-                    </button>
+                    {order.state !== 'CANCELLED' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigate(`/tracking/${order.order_id}`);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-1.5 text-xs font-semibold text-[#171717] hover:border-[#FC8019] hover:text-[#FC8019]"
+                      >
+                        <MapPinned className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
+                        Track Order
+                      </button>
+                    )}
                     {order.state === 'SCHEDULED_HOLD' && (
                       <button
                         type="button"
@@ -298,9 +302,15 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-neutral-500">KOT Trigger</dt>
+                    <dt className="text-neutral-500">
+                      {order.state === 'CANCELLED' ? 'Cancelled At' : 'KOT Trigger'}
+                    </dt>
                     <dd className="mt-0.5 font-mono text-[#171717]">
-                      {formatSimClock(order.kot_trigger_time)} ({kotCountdown})
+                      {order.state === 'CANCELLED'
+                        ? order.cancelled_at
+                          ? formatSimClock(order.cancelled_at)
+                          : 'Cancelled'
+                        : `${formatSimClock(order.kot_trigger_time)} (${kotCountdown})`}
                     </dd>
                   </div>
                   <div>
@@ -330,7 +340,7 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
                           }`}
                         >
                           {order.kot_fired || order.can_cancel === false
-                            ? 'Cancellation closed'
+                            ? (order.cancellation_block_reason ?? 'Cancellation closed')
                             : 'Cancellation available'}
                         </span>
                         <span className="font-mono text-neutral-600">

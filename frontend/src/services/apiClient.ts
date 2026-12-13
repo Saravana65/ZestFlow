@@ -389,9 +389,9 @@ export function cancelOrder(
 ): Promise<z.infer<typeof CancelOrderResponseSchema>> {
   return requestJson(
     'POST',
-    '/scheduling/cancel',
+    `/orders/${encodeURIComponent(orderId)}/cancel`,
     CancelOrderResponseSchema,
-    { order_id: orderId },
+    undefined,
     options,
   );
 }

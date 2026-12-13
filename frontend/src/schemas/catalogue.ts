@@ -147,6 +147,7 @@ export const OrderDetailViewSchema = z.strictObject({
   cancelled_at: z.string().nullable().optional(),
   cancellation_deadline: z.string().nullable().optional(),
   can_cancel: z.boolean().optional(),
+  cancellation_block_reason: z.string().nullable().optional(),
 });
 
 export const OrderListResponseSchema = z.strictObject({
@@ -176,9 +177,12 @@ export const EligiblePoolingResponseSchema = z.strictObject({
 });
 
 export const ScheduleEstimateRequestSchema = z.strictObject({
-  restaurant: z.string().min(1).max(120),
-  food_item: z.string().min(1).max(120),
-  location: z.string().min(1).max(120),
+  restaurant: z.string().min(1).max(120).optional(),
+  food_item: z.string().min(1).max(120).optional(),
+  location: z.string().min(1).max(120).optional(),
+  restaurant_id: z.string().min(1).max(64).optional(),
+  menu_item_id: z.string().min(1).max(64).optional(),
+  location_id: z.string().min(1).max(64).optional(),
   target_time: z.string().nullable().optional(),
   kpt_mins: z.number().min(0).max(180).optional(),
   transit_mins: z.number().min(0).max(180).optional(),
