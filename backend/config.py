@@ -93,7 +93,7 @@ class Settings:
     max_advance_order_hours: int = 168
     default_kitchen_capacity: int = 12
     default_kitchen_slot_minutes: int = 15
-    default_operational_buffer_mins: float = 5.0
+    default_operational_buffer_mins: float = 2.5
     default_gate_handover_mins: float = 1.5
     scheduled_pool_window_mins: float = 10.0
     schedule_reoptimization_interval_seconds: float = 30.0
@@ -201,7 +201,7 @@ def load_settings() -> Settings:
         default_kitchen_capacity=max(1, int(os.getenv("DEFAULT_KITCHEN_CAPACITY", "12"))),
         default_kitchen_slot_minutes=max(5, int(os.getenv("DEFAULT_KITCHEN_SLOT_MINUTES", "15"))),
         default_operational_buffer_mins=max(
-            0.0, float(os.getenv("DEFAULT_OPERATIONAL_BUFFER_MINS", "5"))
+            0.0, float(os.getenv("DEFAULT_OPERATIONAL_BUFFER_MINS", "2.5"))
         ),
         default_gate_handover_mins=max(
             0.0, float(os.getenv("DEFAULT_GATE_HANDOVER_MINS", "1.5"))

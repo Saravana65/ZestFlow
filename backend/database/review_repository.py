@@ -437,10 +437,15 @@ class ReviewRepository:
         include_demo: bool = False,
         source_types: Optional[list[ReviewSourceType]] = None,
         limit: int = 200,
+        restaurant_id: Optional[str] = None,
     ) -> list[StoredReviewRecord]:
         conn = await self._ensure()
-        clauses = ["restaurant_branch_id = ?"]
-        params: list[Any] = [restaurant_branch_id]
+        if restaurant_id:
+            clauses = ["(restaurant_id = ? OR restaurant_branch_id = ?)"]
+            params: list[Any] = [restaurant_id, restaurant_branch_id]
+        else:
+            clauses = ["restaurant_branch_id = ?"]
+            params = [restaurant_branch_id]
 
         if normalized_food_item:
             clauses.append("normalized_food_item = ?")

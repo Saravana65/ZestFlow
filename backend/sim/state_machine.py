@@ -129,6 +129,7 @@ class OrderRecord:
     kpt_remaining_mins: float
     freshness_limit_mins: float
     freshness_remaining_mins: float
+    handover_remaining_mins: float = 0.0
     rider_id: Optional[str] = None
     live_eta_mins: float = 0.0
     g_cost: float = 0.0
@@ -907,7 +908,11 @@ class SimulationEngine:
             extra_pickup_wait_mins=extra_pickup_wait_mins,
             weather_uncertainty_mins=weather_unc_mins,
         )
-        return breakdown.live_eta_mins, breakdown.g_cost_mins, breakdown.h_cost_mins
+        handover_cfg = self.timely_ordering.eta_engine.config.handover_buffer_mins
+        live_eta = breakdown.live_eta_mins
+        if order.state == OrderState.OUT_FOR_DELIVERY and order.handover_remaining_mins < handover_cfg:
+            live_eta = max(0.0, round(live_eta - (handover_cfg - order.handover_remaining_mins), 2))
+        return live_eta, breakdown.g_cost_mins, breakdown.h_cost_mins
 
     def _refresh_all_metrics(self) -> None:
         for order in self.orders.values():
@@ -1128,6 +1133,7 @@ class SimulationEngine:
                 kpt_remaining_mins=max(0.0, resolved_kpt),
                 freshness_limit_mins=resolved_freshness,
                 freshness_remaining_mins=resolved_freshness,
+                handover_remaining_mins=max(0.0, float(plan.handover_buffer_mins)),
                 food_ready_dt=(self.sim_clock if resolved_kpt <= 0.0 else None),
                 executed_algorithm=self._update_active_algorithm().value,
                 food_intelligence=(
@@ -1179,7 +1185,7 @@ class SimulationEngine:
         await self._flush_schedule_persistence()
         return result
 
-    def _complete_stop_and_check_idle(self, rider: RiderRecord) -> None:
+    def _complete_stop_and_check_idle(self, rider: RiderRecord, remaining_dt_s: float = 0.0) -> float:
         while rider.next_stop_idx < len(rider.stop_schedule):
             stop = rider.stop_schedule[rider.next_stop_idx]
             if stop.get("completed"):
@@ -1202,6 +1208,17 @@ class SimulationEngine:
                     order.state = OrderState.OUT_FOR_DELIVERY
                 rider.next_stop_idx += 1
             elif stop["action"] == "DROP":
+                if order is not None and order.handover_remaining_mins > 0.0:
+                    if remaining_dt_s <= 0.0:
+                        break
+                    used_s = min(remaining_dt_s, order.handover_remaining_mins * 60.0)
+                    order.handover_remaining_mins = max(
+                        0.0, order.handover_remaining_mins - (used_s / 60.0)
+                    )
+                    remaining_dt_s -= used_s
+                    if order.handover_remaining_mins > 1e-6:
+                        break
+                    order.handover_remaining_mins = 0.0
                 stop["completed"] = True
                 if order is not None:
                     order.state = OrderState.DELIVERED
@@ -1232,6 +1249,7 @@ class SimulationEngine:
             rider.graph_node_path = []
             rider.stop_schedule = []
             rider.next_stop_idx = 0
+        return remaining_dt_s
 
     def _on_order_delivered(self, order: OrderRecord) -> None:
         if self.review_integrity is not None and order.review_token is None:
@@ -1461,7 +1479,7 @@ class SimulationEngine:
                         )
 
                     if rider.current_segment_idx >= next_boundary:
-                        self._complete_stop_and_check_idle(rider)
+                        remaining_dt_s = self._complete_stop_and_check_idle(rider, remaining_dt_s)
                         if rider.state != RiderState.OUT_FOR_DELIVERY:
                             break
                         continue
@@ -1474,7 +1492,7 @@ class SimulationEngine:
                     if effective_dur_s <= 1e-6:
                         rider.current_segment_idx += 1
                         rider.segment_progress = 0.0
-                        self._complete_stop_and_check_idle(rider)
+                        remaining_dt_s = self._complete_stop_and_check_idle(rider, remaining_dt_s)
                         if rider.state != RiderState.OUT_FOR_DELIVERY:
                             break
                         continue
@@ -1484,7 +1502,7 @@ class SimulationEngine:
                         remaining_dt_s -= rem_seg_s
                         rider.current_segment_idx += 1
                         rider.segment_progress = 0.0
-                        self._complete_stop_and_check_idle(rider)
+                        remaining_dt_s = self._complete_stop_and_check_idle(rider, remaining_dt_s)
                         if rider.state != RiderState.OUT_FOR_DELIVERY:
                             break
                     else:
@@ -1493,7 +1511,7 @@ class SimulationEngine:
 
                 if rider.state == RiderState.OUT_FOR_DELIVERY:
                     if rider.current_segment_idx >= num_segments:
-                        self._complete_stop_and_check_idle(rider)
+                        self._complete_stop_and_check_idle(rider, remaining_dt_s)
                     else:
                         idx = rider.current_segment_idx
                         p1, p2 = rider.route_coords[idx], rider.route_coords[idx + 1]

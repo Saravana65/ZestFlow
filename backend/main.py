@@ -624,6 +624,17 @@ async def _ground_and_create_order(
                 env_mults = None
                 weather_unc = 0.0
 
+        matched_rest_for_branch = rest_entry or catalogue_service.find_restaurant_by_name(resolved_restaurant)
+        canonical_branch_id = (
+            build_restaurant_branch_id(
+                restaurant_name=matched_rest_for_branch.name,
+                branch_hint=matched_rest_for_branch.address,
+                coords=matched_rest_for_branch.coords,
+            )
+            if matched_rest_for_branch is not None
+            else (grounded.restaurant_branch_id or None)
+        )
+
         order = await engine.create_order(
             restaurant=resolved_restaurant,
             food_item=resolved_food_item,
@@ -636,7 +647,7 @@ async def _ground_and_create_order(
             freshness_limit_mins=freshness,
             food_intelligence=grounded.food_intelligence,
             prep_time_estimate=grounded.prep_time_estimate,
-            restaurant_branch_id=grounded.restaurant_branch_id or None,
+            restaurant_branch_id=canonical_branch_id,
             live_pulse_score=grounded.live_pulse_score,
             review_tags=grounded.review_tags,
             initial_traffic_multipliers=env_mults,
@@ -1013,6 +1024,16 @@ async def submit_verified_review(
         sim_eval_time=engine.sim_clock,
         food_item=order.food_item,
         bypass_cache=True,
+        restaurant_id=order.restaurant_id,
+    )
+    # Also refresh restaurant-level pulse cache immediately after review submission.
+    await review_engine.get_pulse(
+        restaurant_name=order.restaurant,
+        restaurant_branch_id=order.restaurant_branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=None,
+        bypass_cache=True,
+        restaurant_id=order.restaurant_id,
     )
     await engine.update_order_live_pulse(
         restaurant_branch_id=order.restaurant_branch_id,
@@ -1181,7 +1202,7 @@ async def create_order_review(
             review_text=payload.review_text,
             provided_token=provided_token,
             sim_now=eval_now,
-            created_at=payload.created_at or wall_now,
+            created_at=payload.created_at or eval_now,
             actor_key=f"order:{order.order_uid}:{payload.review_scope}",
             restaurant_id=rest_id,
             menu_item_id=menu_id,
@@ -1212,6 +1233,16 @@ async def create_order_review(
         sim_eval_time=engine.sim_clock,
         food_item=order.food_item,
         bypass_cache=True,
+        restaurant_id=order.restaurant_id,
+    )
+    # Also refresh restaurant-level pulse cache immediately after review submission.
+    await review_engine.get_pulse(
+        restaurant_name=order.restaurant,
+        restaurant_branch_id=order.restaurant_branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=None,
+        bypass_cache=True,
+        restaurant_id=order.restaurant_id,
     )
     await engine.update_order_live_pulse(
         restaurant_branch_id=order.restaurant_branch_id,
@@ -1723,6 +1754,7 @@ async def _compute_restaurant_pulse_payload(
         sim_eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
         food_item=None,
         include_demo=include_demo,
+        restaurant_id=restaurant_id,
     )
     telemetry = await review_repository.get_operational_metrics(
         normalize_restaurant_slug(restaurant_name)
