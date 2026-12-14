@@ -573,8 +573,9 @@ class LivePulseReviewEngine:
         food_item: Optional[str] = None,
         include_demo: bool = False,
         bypass_cache: bool = False,
+        restaurant_id: Optional[str] = None,
     ) -> tuple[LivePulseAggregation, list[StoredReviewRecord]]:
-        rest_id = normalize_restaurant_slug(restaurant_name)
+        rest_id = restaurant_id or normalize_restaurant_slug(restaurant_name)
         use_demo = include_demo or self.config.demo_mode
         norm_dish = normalize_food_name(food_item) if food_item else None
         scope = "DISH" if norm_dish else "RESTAURANT"
@@ -605,6 +606,7 @@ class LivePulseReviewEngine:
                         restaurant_branch_id=restaurant_branch_id,
                         normalized_food_item=norm_dish,
                         include_demo=use_demo,
+                        restaurant_id=restaurant_id,
                     )
                     return agg, rows
                 except Exception:
@@ -614,6 +616,7 @@ class LivePulseReviewEngine:
             restaurant_branch_id=restaurant_branch_id,
             normalized_food_item=norm_dish,
             include_demo=use_demo,
+            restaurant_id=restaurant_id,
         )
         if not records and use_demo and food_item:
             records = build_demo_fixture_reviews(
