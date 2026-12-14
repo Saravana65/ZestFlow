@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+ZestFlow_Hackathon_Submission.zip
 
 # Python environments & caches
 .venv/
