@@ -74,10 +74,177 @@ async def test_complete_timely_delivery_lifecycle_and_punctuality() -> None:
     assert rec.target_time is not None
 
     deviation_mins = (rec.delivered_dt - rec.target_time).total_seconds() / 60.0
-    print(f"TIMELY_LIFECYCLE target={rec.target_time.isoformat()} delivered={rec.delivered_dt.isoformat()} deviation_mins={deviation_mins:.2f}")
-    # With 5.0m operational buffer + 1.5m gate handover margin and 0 traffic delay,
-    # zero-delay delivery arrives ~6.5m before target (within -8.0..+5.0m envelope).
-    assert -8.0 <= deviation_mins <= 5.0
+    print(
+        f"SCENARIO normal_traffic target={rec.target_time.isoformat()} "
+        f"delivered={rec.delivered_dt.isoformat()} deviation_mins={deviation_mins:.2f} "
+        f"freshness_rem={rec.freshness_remaining_mins:.2f} punctual={-5.0 <= deviation_mins <= 5.0}"
+    )
+    assert -5.0 <= deviation_mins <= 5.0
+
+
+async def _run_order_to_delivery(order_id: str, max_steps: int = 480) -> None:
+    rec = main_module.engine.orders[order_id]
+    for _ in range(max_steps):
+        await main_module.engine.step(1.0)
+        if rec.state == OrderState.DELIVERED:
+            break
+
+
+@pytest.mark.asyncio
+async def test_timely_delivery_disruption_and_multi_order_scenarios() -> None:
+    route_normal = [[17.5190, 78.6300], [17.5210, 78.6320], [17.5230, 78.6340]]
+
+    # 1. Moderate traffic conditions (2.5x traffic on route) -> consumes buffer, still punctual
+    await main_module.engine.reset()
+    t_mod = main_module.engine.sim_clock + timedelta(minutes=35)
+    o_mod = await main_module.engine.create_order(
+        restaurant="Mehfil Biryani",
+        food_item="Chicken Dum Biryani",
+        location="Hostel Gate 2",
+        target_time=t_mod,
+        route_coords=route_normal,
+        kpt_mins=14.0,
+        freshness_limit_mins=35.0,
+        initial_traffic_multipliers=[2.5, 2.5],
+    )
+    await _run_order_to_delivery(o_mod["order_id"])
+    r_mod = main_module.engine.orders[o_mod["order_id"]]
+    assert r_mod.state == OrderState.DELIVERED and r_mod.delivered_dt is not None
+    dev_mod = (r_mod.delivered_dt - t_mod).total_seconds() / 60.0
+    print(
+        f"SCENARIO moderate_traffic target={t_mod.isoformat()} delivered={r_mod.delivered_dt.isoformat()} "
+        f"deviation_mins={dev_mod:.2f} freshness_rem={r_mod.freshness_remaining_mins:.2f} "
+        f"punctual={-5.0 <= dev_mod <= 5.0}"
+    )
+    assert -5.0 <= dev_mod <= 5.0
+    assert not r_mod.freshness_violated
+
+    # 2. Moderate kitchen preparation delay (+3.0m after KOT) -> consumes buffer, still punctual
+    await main_module.engine.reset()
+    t_kpt = main_module.engine.sim_clock + timedelta(minutes=35)
+    o_kpt = await main_module.engine.create_order(
+        restaurant="Mehfil Biryani",
+        food_item="Chicken Dum Biryani",
+        location="Hostel Gate 2",
+        target_time=t_kpt,
+        route_coords=route_normal,
+        kpt_mins=14.0,
+        freshness_limit_mins=35.0,
+    )
+    rec_kpt = main_module.engine.orders[o_kpt["order_id"]]
+    delay_applied = False
+    for _ in range(420):
+        await main_module.engine.step(1.0)
+        if rec_kpt.kot_fired and not delay_applied:
+            await main_module.engine.inject_kitchen_delay(o_kpt["order_id"], 3.0)
+            delay_applied = True
+        if rec_kpt.state == OrderState.DELIVERED:
+            break
+    assert rec_kpt.state == OrderState.DELIVERED and rec_kpt.delivered_dt is not None
+    dev_kpt = (rec_kpt.delivered_dt - t_kpt).total_seconds() / 60.0
+    print(
+        f"SCENARIO kitchen_delay_3m target={t_kpt.isoformat()} delivered={rec_kpt.delivered_dt.isoformat()} "
+        f"deviation_mins={dev_kpt:.2f} freshness_rem={rec_kpt.freshness_remaining_mins:.2f} "
+        f"punctual={-5.0 <= dev_kpt <= 5.0}"
+    )
+    assert -5.0 <= dev_kpt <= 5.0
+    assert not rec_kpt.freshness_violated
+
+    # 3. Early arrival conditions (fast 4m KPT, short route) -> punctual without artificial holding
+    await main_module.engine.reset()
+    t_early = main_module.engine.sim_clock + timedelta(minutes=25)
+    o_early = await main_module.engine.create_order(
+        restaurant="Cream Stone",
+        food_item="Belgian Dark Chocolate",
+        location="Hostel Gate 2",
+        target_time=t_early,
+        route_coords=[[17.5190, 78.6300], [17.5195, 78.6305]],
+        kpt_mins=4.0,
+        freshness_limit_mins=20.0,
+    )
+    await _run_order_to_delivery(o_early["order_id"])
+    r_early = main_module.engine.orders[o_early["order_id"]]
+    assert r_early.state == OrderState.DELIVERED and r_early.delivered_dt is not None
+    dev_early = (r_early.delivered_dt - t_early).total_seconds() / 60.0
+    print(
+        f"SCENARIO early_arrival target={t_early.isoformat()} delivered={r_early.delivered_dt.isoformat()} "
+        f"deviation_mins={dev_early:.2f} freshness_rem={r_early.freshness_remaining_mins:.2f} "
+        f"punctual={-5.0 <= dev_early <= 5.0}"
+    )
+    assert -5.0 <= dev_early <= 5.0
+    assert not r_early.freshness_violated
+
+    # 4. Severe disruption (+10m kitchen delay exceeding buffer) -> genuinely late (> +5.0m)
+    await main_module.engine.reset()
+    t_sev = main_module.engine.sim_clock + timedelta(minutes=35)
+    o_sev = await main_module.engine.create_order(
+        restaurant="Mehfil Biryani",
+        food_item="Chicken Dum Biryani",
+        location="Hostel Gate 2",
+        target_time=t_sev,
+        route_coords=route_normal,
+        kpt_mins=14.0,
+        freshness_limit_mins=35.0,
+    )
+    rec_sev = main_module.engine.orders[o_sev["order_id"]]
+    sev_applied = False
+    for _ in range(480):
+        await main_module.engine.step(1.0)
+        if rec_sev.kot_fired and not sev_applied:
+            await main_module.engine.inject_kitchen_delay(o_sev["order_id"], 10.0)
+            sev_applied = True
+        if rec_sev.state == OrderState.DELIVERED:
+            break
+    assert rec_sev.state == OrderState.DELIVERED and rec_sev.delivered_dt is not None
+    dev_sev = (rec_sev.delivered_dt - t_sev).total_seconds() / 60.0
+    print(
+        f"SCENARIO severe_delay_10m target={t_sev.isoformat()} delivered={rec_sev.delivered_dt.isoformat()} "
+        f"deviation_mins={dev_sev:.2f} freshness_rem={rec_sev.freshness_remaining_mins:.2f} "
+        f"punctual={-5.0 <= dev_sev <= 5.0}"
+    )
+    assert dev_sev > 5.0
+
+    # 5. Multiple simultaneous scheduled orders -> both delivered punctually
+    await main_module.engine.reset()
+    t_s1 = main_module.engine.sim_clock + timedelta(minutes=32)
+    t_s2 = main_module.engine.sim_clock + timedelta(minutes=35)
+    o_s1 = await main_module.engine.create_order(
+        restaurant="Mehfil Biryani",
+        food_item="Chicken Dum Biryani",
+        location="Hostel Gate 2",
+        target_time=t_s1,
+        route_coords=route_normal,
+        kpt_mins=14.0,
+        freshness_limit_mins=35.0,
+    )
+    o_s2 = await main_module.engine.create_order(
+        restaurant="Pista House",
+        food_item="Chicken Haleem",
+        location="Main Academic Block Gate",
+        target_time=t_s2,
+        route_coords=route_normal,
+        kpt_mins=14.0,
+        freshness_limit_mins=35.0,
+    )
+    for _ in range(420):
+        await main_module.engine.step(1.0)
+        if (
+            main_module.engine.orders[o_s1["order_id"]].state == OrderState.DELIVERED
+            and main_module.engine.orders[o_s2["order_id"]].state == OrderState.DELIVERED
+        ):
+            break
+    for idx, (oid_s, t_s) in enumerate(((o_s1["order_id"], t_s1), (o_s2["order_id"], t_s2)), start=1):
+        rec_s = main_module.engine.orders[oid_s]
+        assert rec_s.state == OrderState.DELIVERED and rec_s.delivered_dt is not None
+        dev_s = (rec_s.delivered_dt - t_s).total_seconds() / 60.0
+        print(
+            f"SCENARIO multi_sched_{idx} target={t_s.isoformat()} delivered={rec_s.delivered_dt.isoformat()} "
+            f"deviation_mins={dev_s:.2f} freshness_rem={rec_s.freshness_remaining_mins:.2f} "
+            f"punctual={-5.0 <= dev_s <= 5.0}"
+        )
+        assert -5.0 <= dev_s <= 5.0
+        assert not rec_s.freshness_violated
+    await main_module.routing_provider.aclose()
 
 
 @pytest.mark.asyncio

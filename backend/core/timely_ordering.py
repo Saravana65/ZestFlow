@@ -48,7 +48,7 @@ class TimelyOrderingConfig:
     max_advance_order_hours: int = 168
     default_kitchen_capacity: int = 12
     default_kitchen_slot_minutes: int = 15
-    operational_buffer_mins: float = 5.0
+    operational_buffer_mins: float = 2.5
     handover_buffer_mins: float = 1.5
     scheduled_pool_window_mins: float = 10.0
     max_early_delivery_mins: float = 5.0
