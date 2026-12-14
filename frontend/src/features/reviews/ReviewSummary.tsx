@@ -50,7 +50,7 @@ export function ReviewSummary({
         <div className="rounded-lg bg-[#F5F5F5] p-3">
           <p className="text-[11px] font-medium text-neutral-500">Historical Rating</p>
           {historicalAverage !== null && historicalAverage !== undefined && totalCount > 0 ? (
-            <div className="mt-1 flex items-center gap-2">
+            <div className="mt-1 flex flex-wrap items-center gap-2">
               <StarRating rating={historicalAverage} size="md" showValue />
               <span className="text-xs text-neutral-600">({String(totalCount)} reviews)</span>
             </div>
@@ -62,7 +62,7 @@ export function ReviewSummary({
         <div className="rounded-lg bg-[#F5F5F5] p-3">
           <p className="text-[11px] font-medium text-neutral-500">Last 48 Hours</p>
           {recentAverage !== null && recentAverage !== undefined && recentCount > 0 ? (
-            <div className="mt-1 flex items-center gap-2">
+            <div className="mt-1 flex flex-wrap items-center gap-2">
               <StarRating rating={recentAverage} size="md" showValue />
               <span className="text-xs text-neutral-600">({String(recentCount)} recent)</span>
             </div>
