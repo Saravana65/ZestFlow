@@ -12,6 +12,7 @@ import { useLocationStore } from '../src/store/locationStore';
 import { useSimulationStore } from '../src/store/simulationStore';
 import {
   buildScheduledTargetIso,
+  defaultScheduleSelection,
   evaluatePunctuality,
   formatKotCountdown,
 } from '../src/utils/scheduling';
@@ -188,6 +189,64 @@ describe('Phase 5 timely ordering and scheduled delivery', () => {
 
     await waitFor(() => {
       expect(screen.getByText(created.order_id)).toBeInTheDocument();
+    });
+  });
+
+  it('derives defaultScheduleSelection from snapshot.sim_time and handles IST midnight rollover', () => {
+    const lateNightSim = '2026-12-14T23:30:00+05:30';
+    const next = defaultScheduleSelection(lateNightSim, 45);
+    expect(next.dayMode).toBe('tomorrow');
+    expect(next.customDate).toBe('2026-12-15');
+    expect(next.timeHHmm).toBe('00:15');
+
+    const built = buildScheduledTargetIso(
+      next.dayMode,
+      next.customDate,
+      next.timeHHmm,
+      lateNightSim,
+    );
+    expect(built.error).toBeNull();
+    expect(built.iso).toBe('2026-12-15T00:15:00+05:30');
+  });
+
+  it('shows accelerated 10x simulation clock notice and syncs Schedule Delivery defaults from snapshot', async () => {
+    const engine = new MockSimulationEngine({ clock: () => DEFAULT_SIM_START_MS });
+    useSimulationStore.setState({ snapshot: null });
+
+    vi.spyOn(apiClient, 'fetchRestaurantDetail').mockResolvedValue(
+      engine.getRestaurantDetail('REST_MEHFIL'),
+    );
+    vi.spyOn(apiClient, 'fetchPoolingEligible').mockResolvedValue(engine.getPoolingEligible({}));
+    vi.spyOn(apiClient, 'estimateSchedule').mockResolvedValue(
+      engine.estimateSchedule({
+        restaurant: 'Mehfil Biryani',
+        food_item: 'Chicken Dum Biryani',
+        location: 'Hostel Gate 2',
+        target_time: formatKolkataIso(DEFAULT_SIM_START_MS + 45 * 60_000),
+      }),
+    );
+
+    const { rerender } = render(
+      <RestaurantDetailPage restaurantId="REST_MEHFIL" snapshot={null} onNavigate={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Schedule Delivery/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Schedule Delivery/i }));
+    expect(screen.getByText(/accelerated 10x simulation clock/i)).toBeInTheDocument();
+    expect(screen.getByText(/Syncing simulation clock/i)).toBeInTheDocument();
+
+    const liveSnap = engine.getSnapshot();
+    useSimulationStore.getState().setSnapshot(liveSnap);
+    rerender(
+      <RestaurantDetailPage restaurantId="REST_MEHFIL" snapshot={liveSnap} onNavigate={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Schedule Delivery/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Syncing simulation clock/i)).not.toBeInTheDocument();
     });
   });
 });

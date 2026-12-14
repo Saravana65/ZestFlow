@@ -10,6 +10,7 @@ interface RestaurantsPageProps {
 
 export function RestaurantsPage({ onNavigate }: RestaurantsPageProps) {
   const [selectedCuisine, setSelectedCuisine] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
   const [availableOnly, setAvailableOnly] = useState(true);
 
   const { data, loading, error } = useAsyncData(`restaurants:${String(availableOnly)}`, (signal) =>
@@ -29,11 +30,18 @@ export function RestaurantsPage({ onNavigate }: RestaurantsPageProps) {
 
   const filtered = useMemo(() => {
     const restaurants = data?.restaurants ?? [];
-    if (!selectedCuisine) {
-      return restaurants;
-    }
-    return restaurants.filter((r) => r.cuisine_categories.includes(selectedCuisine));
-  }, [data, selectedCuisine]);
+    const q = searchTerm.trim().toLowerCase();
+    return restaurants.filter((r) => {
+      if (selectedCuisine && !r.cuisine_categories.includes(selectedCuisine)) {
+        return false;
+      }
+      if (q) {
+        const hay = `${r.name} ${r.cuisine_categories.join(' ')} ${r.address}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+  }, [data, selectedCuisine, searchTerm]);
 
   return (
     <div className="space-y-5">
@@ -56,7 +64,17 @@ export function RestaurantsPage({ onNavigate }: RestaurantsPageProps) {
         </label>
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          value={searchTerm}
+          onChange={(e) => {
+            setSearchTerm(e.target.value);
+          }}
+          placeholder="Filter restaurants or cuisines..."
+          aria-label="Filter restaurants"
+          className="w-full max-w-xs rounded-lg border border-[#E5E5E5] bg-white px-3 py-1.5 text-xs text-[#171717] placeholder:text-neutral-400 focus:border-[#FC8019] focus:outline-none"
+        />
         <button
           type="button"
           onClick={() => {

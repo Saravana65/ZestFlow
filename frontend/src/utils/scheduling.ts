@@ -23,7 +23,27 @@ export function getKolkataDateStr(epochMs: number): string {
   return istDate.toISOString().slice(0, 10);
 }
 
+export function getKolkataTimeStr(epochMs: number): string {
+  const istDate = new Date(epochMs + IST_OFFSET_MS);
+  return istDate.toISOString().slice(11, 16);
+}
+
 export type ScheduleDayMode = 'today' | 'tomorrow' | 'custom';
+
+export function defaultScheduleSelection(
+  simTimeIso: string | undefined,
+  leadMinutes = 45,
+): { dayMode: ScheduleDayMode; customDate: string; timeHHmm: string } {
+  const baseMs = getAuthoritativeNowMs(simTimeIso);
+  const targetMs = baseMs + leadMinutes * 60 * 1000;
+  const baseDate = getKolkataDateStr(baseMs);
+  const targetDate = getKolkataDateStr(targetMs);
+  return {
+    dayMode: targetDate !== baseDate ? 'tomorrow' : 'today',
+    customDate: targetDate,
+    timeHHmm: getKolkataTimeStr(targetMs),
+  };
+}
 
 export function buildScheduledTargetIso(
   dayMode: ScheduleDayMode,

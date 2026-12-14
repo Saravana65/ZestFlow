@@ -37,8 +37,7 @@ import {
 } from '../../utils/formatters';
 import {
   buildScheduledTargetIso,
-  getAuthoritativeNowMs,
-  getKolkataDateStr,
+  defaultScheduleSelection,
   type ScheduleDayMode,
 } from '../../utils/scheduling';
 
@@ -46,12 +45,6 @@ interface RestaurantDetailPageProps {
   restaurantId: string;
   snapshot?: SimulationSnapshot | null;
   onNavigate: (path: string) => void;
-}
-
-function defaultScheduleTimeHHmm(simTimeIso: string | undefined): string {
-  const futureMs = getAuthoritativeNowMs(simTimeIso) + 45 * 60 * 1000;
-  const ist = new Date(futureMs + 5.5 * 60 * 60 * 1000);
-  return ist.toISOString().slice(11, 16);
 }
 
 export function RestaurantDetailPage({
@@ -79,11 +72,10 @@ export function RestaurantDetailPage({
   );
   const [selectedItemId, setSelectedItemId] = useState<string>('');
   const [deliveryMode, setDeliveryMode] = useState<'immediate' | 'scheduled'>('immediate');
-  const [dayMode, setDayMode] = useState<ScheduleDayMode>('today');
-  const [customDate, setCustomDate] = useState(() =>
-    getKolkataDateStr(getAuthoritativeNowMs(simTimeIso)),
-  );
-  const [timeHHmm, setTimeHHmm] = useState(() => defaultScheduleTimeHHmm(simTimeIso));
+  const initialSched = defaultScheduleSelection(simTimeIso, 45);
+  const [dayMode, setDayMode] = useState<ScheduleDayMode>(initialSched.dayMode);
+  const [customDate, setCustomDate] = useState(initialSched.customDate);
+  const [timeHHmm, setTimeHHmm] = useState(initialSched.timeHHmm);
   const [submitting, setSubmitting] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [createdOrder, setCreatedOrder] = useState<CreateOrderResponse | null>(null);
@@ -722,6 +714,10 @@ export function RestaurantDetailPage({
                     type="button"
                     onClick={() => {
                       setDeliveryMode('scheduled');
+                      const next = defaultScheduleSelection(simTimeIso, 45);
+                      setDayMode(next.dayMode);
+                      setCustomDate(next.customDate);
+                      setTimeHHmm(next.timeHHmm);
                     }}
                     aria-pressed={deliveryMode === 'scheduled'}
                     className={`flex flex-col items-start gap-0.5 rounded-lg border p-2.5 text-left text-xs ${
@@ -768,20 +764,23 @@ export function RestaurantDetailPage({
                     <button
                       type="button"
                       onClick={() => {
-                        const baseMs = simTimeIso ? Date.parse(simTimeIso) : Date.now();
-                        const targetIst = new Date(baseMs + 2 * 3600 * 1000 + 5.5 * 3600 * 1000);
-                        const hh = String(targetIst.getUTCHours()).padStart(2, '0');
-                        const mm = String(targetIst.getUTCMinutes()).padStart(2, '0');
-                        const baseIst = new Date(baseMs + 5.5 * 3600 * 1000);
-                        const rolledOver = targetIst.getUTCDate() !== baseIst.getUTCDate();
-                        setDayMode(rolledOver ? 'tomorrow' : 'today');
-                        setTimeHHmm(`${hh}:${mm}`);
+                        const preset = defaultScheduleSelection(simTimeIso, 120);
+                        setDayMode(preset.dayMode);
+                        setCustomDate(preset.customDate);
+                        setTimeHHmm(preset.timeHHmm);
                       }}
                       className="rounded-md border border-[#E5E5E5] bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700 hover:border-[#FC8019] hover:text-[#FC8019]"
                     >
                       In 2 hours
                     </button>
                   </div>
+
+                  <p className="text-[10px] text-neutral-600">
+                    Scheduled times use the accelerated 10x simulation clock (IST):{' '}
+                    <span className="font-semibold text-[#171717]">
+                      {simTimeIso ? formatSimClock(simTimeIso) : 'Syncing simulation clock...'}
+                    </span>
+                  </p>
 
                   {dayMode === 'custom' && (
                     <div>

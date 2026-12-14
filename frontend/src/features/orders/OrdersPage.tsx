@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CalendarClock, Clock, MapPinned, ReceiptText, RefreshCw } from 'lucide-react';
 import { PunctualityBadge } from '../../components/PunctualityBadge';
 import { ScheduledDeliveryTimeline } from '../../components/ScheduledDeliveryTimeline';
@@ -88,6 +88,26 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
     `orders:${orderCountKey}:${String(refreshTick)}`,
     (signal) => fetchOrders({}, { signal }),
   );
+
+  useEffect(() => {
+    const deliveredOrders = (data?.orders ?? []).filter(
+      (o) => o.state === 'DELIVERED' && !eligibilityByOrderId[o.order_id],
+    );
+    if (deliveredOrders.length === 0) return;
+    let cancelled = false;
+    for (const o of deliveredOrders.slice(0, 10)) {
+      void fetchOrderReviewEligibility(o.order_id)
+        .then((elig) => {
+          if (!cancelled) {
+            setEligibilityByOrderId((prev) => ({ ...prev, [o.order_id]: elig }));
+          }
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [data, eligibilityByOrderId]);
 
   const mergedOrders = useMemo(() => {
     const orders = data?.orders ?? [];
@@ -527,6 +547,7 @@ export function OrdersPage({ snapshot, initialTab = 'all', onNavigate }: OrdersP
         </div>
       )}
       <WriteReviewDialog
+        key={reviewDialog ? `${reviewDialog.orderId}:${reviewDialog.scope}` : 'closed'}
         open={reviewDialog !== null}
         orderId={reviewDialog?.orderId ?? ''}
         scope={reviewDialog?.scope ?? 'FOOD_ITEM'}
