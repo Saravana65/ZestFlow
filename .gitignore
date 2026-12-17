@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+ZestFlow_Hackathon_Submission.zip
 
 # Python environments & caches
 .venv/
@@ -13,10 +14,12 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Local databases
+# Local databases & runtime data
 *.db
 *.sqlite
 *.sqlite3
+data/
+backend/data/
 
 # Node / Frontend build artifacts
 node_modules/

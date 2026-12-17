@@ -1,53 +1,138 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
+import logging
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
 
-from sim.state_machine import SimulationEngine
+from agents.food_intelligence import FoodIntelligenceAgent
+from agents.gemini_client import GeminiClientWrapper
+from agents.geocoding import (
+    AmbiguousLocationError,
+    GeocodingProviderError,
+    InvalidLocationInputError,
+    LocationNotFoundError,
+    NominatimGeocoder,
+)
+from agents.grounding import AutonomousGroundingAgent
+from agents.review_grounding import ReviewGroundingAgent
+from agents.routing_provider import (
+    InvalidRouteCoordinatesError,
+    OSRMRoutingProvider,
+    RoutingProviderError,
+    UnreachableRouteError,
+)
+from agents.traffic_provider import TomTomTrafficProvider, TrafficAPIBudgetGuard
+from agents.weather_provider import OpenMeteoWeatherProvider
+from agents.web_grounding import WebGroundingAgent
+from config import settings
+from core.ai_budget import AIBudgetConfig, AIBudgetGuard
+from core.catalogue import catalogue_service
+from core.clustering import ClusteringConfig, ClusterOrderPoint, find_geographic_pool_candidates
+from core.environment_manager import EnvironmentManager
+from core.food_profile import build_rule_based_food_intelligence
+from core.prep_time import PrepTimeEstimator
+from core.rerouting import ReroutingConfig
+from core.review_integrity import (
+    ReviewAuthorizationError,
+    ReviewIntegrityGuard,
+    ReviewRateLimitError,
+    ReviewValidationError,
+)
+from core.reviews import (
+    LivePulseConfig,
+    LivePulseReviewEngine,
+    build_restaurant_branch_id,
+    build_review_summary_from_records,
+    normalize_restaurant_slug,
+    to_public_review_item,
+)
+from core.sentiment import AspectSentimentAnalyzer
+from core.timely_ordering import TimelyOrderingConfig
+from core.traffic_engine import TrafficCongestionEngine
+from core.traffic_mapping import TrafficRouteMapper
+from core.weather_engine import WeatherAdjustmentConfig, WeatherIntelligenceEngine
+from database.cache import SQLiteCacheManager
+from database.review_repository import (
+    DuplicateExternalReviewError,
+    DuplicateOrderReviewError,
+    ReviewRepository,
+)
+from database.scheduled_order_repository import ScheduledOrderRepository
+from models.catalogue import (
+    CampusLocationsResponse,
+    CategoriesListResponse,
+    DietaryType,
+    EligiblePoolingOpportunity,
+    EligiblePoolingResponse,
+    OrderDetailView,
+    OrderListResponse,
+    RestaurantDetailResponse,
+    RestaurantMenuResponse,
+    RestaurantPulseResponse,
+    RestaurantsListResponse,
+    SearchResponse,
+)
+from models.environment import (
+    EnvironmentStatusResponse,
+    TrafficEndpointResponse,
+    WeatherEndpointResponse,
+)
+from models.responses import CancelOrderResponse, OrderState, RiderState
+from models.reviews import (
+    CreateOrderReviewRequest,
+    CreateOrderReviewResponse,
+    OrderReviewEligibilityResponse,
+    PulseEndpointResponse,
+    RestaurantReviewsResponse,
+    ReviewListResponse,
+    ReviewScope,
+    ReviewSentimentFilter,
+    ReviewSortOption,
+    ReviewSummaryResponse,
+    SubmitReviewRequest,
+    SubmitReviewResponse,
+)
+from models.scheduling import (
+    CancelScheduledOrderRequest,
+    KitchenCapacityResponse,
+    RescheduleOrderRequest,
+    ScheduleActionResponse,
+    ScheduledOrderDetailResponse,
+    ScheduleEstimateRequest,
+    ScheduleEstimateResponse,
+    SlotsResponse,
+)
+from models.requests import (
+    CreateOrderRequest,
+    KitchenDelayRequest,
+    SpawnPoolOrderRequest,
+    TrafficChaosRequest,
+)
+from models.responses import (
+    ChaosSuccessResponse,
+    CreateOrderResponse,
+    HealthResponse,
+    SimulationControlResponse,
+    SimulationSnapshot,
+    SpawnPoolOrderResponse,
+)
+from sim.state_machine import (
+    CapacityConflictError,
+    ConflictError,
+    NotFoundError,
+    SimulationEngine,
+    ValidationDomainError,
+)
 
-DEFAULT_CAMPUS_ROUTE: list[list[float]] = [
-    [17.5165, 78.6272],
-    [17.5181, 78.6288],
-    [17.5198, 78.6305],
-    [17.5214, 78.6321],
-    [17.5230, 78.6338],
-]
-
-
-class CreateOrderRequest(BaseModel):
-    restaurant_name: str = "Campus Tandoor Hub"
-    customer_name: str = "Hostel Block A"
-    items: list[str] = Field(default_factory=lambda: ["Paneer Roll", "Masala Chai"])
-    kpt_mins: float = Field(default=6.0, ge=0.0)
-    freshness_limit_mins: float = Field(default=25.0, ge=1.0)
-    target_delivery_mins: Optional[float] = Field(default=None, ge=0.0)
-    buffer_mins: float = Field(default=2.0, ge=0.0)
-    route_coords: Optional[list[list[float]]] = None
-
-
-class TrafficChaosRequest(BaseModel):
-    multiplier: float = Field(default=3.5, ge=1.0)
-    segment_idx: Optional[int] = Field(default=None, ge=0)
-    rider_id: Optional[str] = None
-
-
-class KitchenDelayRequest(BaseModel):
-    extra_mins: float = Field(default=5.0, ge=0.5)
-    order_id: Optional[str] = None
-
-
-class SpawnPoolOrderRequest(BaseModel):
-    restaurant_name: str = "Zest Campus Kitchen"
-    customer_name: str = "Academic Block C"
-    items: list[str] = Field(default_factory=lambda: ["Veg Biryani", "Raita"])
-    kpt_mins: float = Field(default=5.0, ge=0.0)
-    freshness_limit_mins: float = Field(default=25.0, ge=20.0)
-    route_coords: Optional[list[list[float]]] = None
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("zestflow.api")
 
 
 class ConnectionManager:
@@ -75,129 +160,2068 @@ class ConnectionManager:
             self.disconnect(conn)
 
 
-engine = SimulationEngine(time_scale=10.0)
+cache_manager = SQLiteCacheManager(
+    db_path=settings.database_path,
+    geocoding_ttl_seconds=settings.geocoding_cache_ttl_seconds,
+    route_ttl_seconds=settings.route_cache_ttl_seconds,
+    matrix_ttl_seconds=settings.matrix_cache_ttl_seconds,
+    food_intelligence_ttl_seconds=settings.food_intelligence_cache_ttl_seconds,
+    review_ttl_seconds=settings.review_cache_ttl_seconds,
+)
+review_repository = ReviewRepository(
+    db_path=settings.database_path.with_name("zestflow_reviews.db")
+)
+schedule_repository = ScheduledOrderRepository(
+    db_path=settings.database_path.with_name("zestflow_schedules.db")
+)
+review_integrity = ReviewIntegrityGuard(
+    max_text_length=settings.review_max_text_length,
+)
+geocoder = NominatimGeocoder(
+    cache=cache_manager,
+    base_url=settings.nominatim_url,
+    user_agent=settings.nominatim_user_agent,
+    contact_email=settings.nominatim_contact_email,
+    rate_limit_seconds=settings.nominatim_rate_limit_seconds,
+    timeout_seconds=settings.http_timeout_seconds,
+    max_retries=settings.http_max_retries,
+    campus_radius_km=settings.campus_delivery_radius_km,
+)
+routing_provider = OSRMRoutingProvider(
+    cache=cache_manager,
+    base_url=settings.osrm_url,
+    user_agent=settings.nominatim_user_agent,
+    timeout_seconds=settings.http_timeout_seconds,
+    max_retries=settings.http_max_retries,
+)
+ai_budget_guard = AIBudgetGuard(
+    AIBudgetConfig(
+        gemini_enabled=settings.gemini_enabled,
+        search_grounding_enabled=settings.gemini_search_grounding_enabled,
+        allow_paid_usage=settings.ai_allow_paid_usage,
+        model_id=settings.gemini_model,
+        max_requests_per_minute=settings.ai_max_requests_per_minute,
+        max_requests_per_day=settings.ai_max_requests_per_day,
+        max_output_tokens=settings.gemini_max_output_tokens,
+        max_concurrent_requests=settings.ai_max_concurrent_requests,
+    )
+)
+gemini_client = GeminiClientWrapper(
+    api_key=settings.gemini_api_key,
+    model_id=settings.gemini_model,
+    budget_guard=ai_budget_guard,
+    timeout_seconds=settings.gemini_timeout_seconds,
+    max_retries=settings.gemini_max_retries,
+    max_output_tokens=settings.gemini_max_output_tokens,
+)
+web_grounding_agent = WebGroundingAgent(gemini_client=gemini_client)
+food_intelligence_agent = FoodIntelligenceAgent(
+    gemini_client=gemini_client,
+    web_grounding_agent=web_grounding_agent,
+    cache=cache_manager,
+    fallback_enabled=settings.ai_fallback_enabled,
+)
+review_grounding_agent = ReviewGroundingAgent(gemini_client=gemini_client)
+sentiment_analyzer = AspectSentimentAnalyzer(
+    gemini_client=gemini_client,
+    cache=cache_manager,
+    ai_sentiment_enabled=settings.review_ai_sentiment_enabled,
+)
+review_engine = LivePulseReviewEngine(
+    repository=review_repository,
+    sentiment_analyzer=sentiment_analyzer,
+    integrity_guard=review_integrity,
+    cache=cache_manager,
+    review_grounding_agent=review_grounding_agent,
+    config=LivePulseConfig(
+        enabled=settings.live_pulse_enabled,
+        window_hours=settings.live_pulse_window_hours,
+        half_life_hours=settings.live_pulse_half_life_hours,
+        min_confidence_sample_size=settings.review_min_confidence_sample_size,
+        max_tags=settings.review_max_tags,
+        demo_mode=(settings.review_demo_mode or settings.offline_demo_mode),
+        external_grounding_enabled=settings.review_external_grounding_enabled,
+        cache_ttl_seconds=settings.review_cache_ttl_seconds,
+    ),
+)
+prep_time_estimator = PrepTimeEstimator()
+traffic_budget_guard = TrafficAPIBudgetGuard(
+    enabled=settings.tomtom_enabled,
+    incidents_enabled=settings.tomtom_incidents_enabled,
+    max_requests_per_day=settings.traffic_max_requests_per_day,
+    max_requests_per_month=settings.traffic_max_requests_per_month,
+    max_concurrent_requests=settings.traffic_max_concurrent_requests,
+    allow_paid_usage=settings.traffic_allow_paid_usage,
+)
+tomtom_provider = TomTomTrafficProvider(
+    api_key=settings.tomtom_api_key,
+    base_url=settings.tomtom_base_url,
+    cache=cache_manager,
+    budget_guard=traffic_budget_guard,
+    timeout_seconds=settings.http_timeout_seconds,
+    refresh_seconds=settings.traffic_refresh_seconds,
+)
+weather_provider = OpenMeteoWeatherProvider(
+    enabled=settings.weather_enabled,
+    base_url=settings.weather_api_url,
+    cache=cache_manager,
+    timeout_seconds=settings.http_timeout_seconds,
+    refresh_seconds=settings.weather_refresh_seconds,
+)
+traffic_engine = TrafficCongestionEngine(min_confidence=settings.traffic_min_confidence)
+traffic_mapper = TrafficRouteMapper(traffic_engine=traffic_engine)
+weather_engine = WeatherIntelligenceEngine(
+    WeatherAdjustmentConfig(
+        light_rain_multiplier=settings.weather_light_rain_multiplier,
+        moderate_rain_multiplier=settings.weather_moderate_rain_multiplier,
+        heavy_rain_multiplier=settings.weather_heavy_rain_multiplier,
+    )
+)
+environment_manager = EnvironmentManager(
+    traffic_provider=tomtom_provider,
+    weather_provider=weather_provider,
+    traffic_engine=traffic_engine,
+    traffic_mapper=traffic_mapper,
+    weather_engine=weather_engine,
+    max_samples_per_route=settings.traffic_max_samples_per_route,
+    traffic_ttl_seconds=settings.traffic_refresh_seconds,
+    weather_ttl_seconds=settings.weather_refresh_seconds,
+)
+grounding_agent = AutonomousGroundingAgent(
+    geocoder=geocoder,
+    routing_provider=routing_provider,
+    offline_demo_mode=settings.offline_demo_mode,
+    food_intelligence_agent=food_intelligence_agent,
+    prep_time_estimator=prep_time_estimator,
+    review_engine=review_engine,
+)
+engine = SimulationEngine(
+    time_scale=settings.sim_time_scale,
+    demo_mode=settings.offline_demo_mode,
+    timezone=settings.timezone,
+    gbfs_order_threshold=settings.gbfs_order_threshold,
+    upper_bound_speed_kmh=settings.upper_bound_speed_kmh,
+    routing_provider=routing_provider,
+    review_repository=review_repository,
+    review_integrity=review_integrity,
+    schedule_repository=schedule_repository,
+    timely_config=TimelyOrderingConfig(
+        enabled=settings.timely_ordering_enabled,
+        delivery_slot_minutes=settings.delivery_slot_minutes,
+        max_advance_order_hours=settings.max_advance_order_hours,
+        default_kitchen_capacity=settings.default_kitchen_capacity,
+        default_kitchen_slot_minutes=settings.default_kitchen_slot_minutes,
+        operational_buffer_mins=settings.default_operational_buffer_mins,
+        handover_buffer_mins=settings.default_gate_handover_mins,
+        scheduled_pool_window_mins=settings.scheduled_pool_window_mins,
+        max_early_delivery_mins=settings.max_early_delivery_mins,
+        max_late_delivery_mins=settings.max_late_delivery_mins,
+        kot_reschedule_threshold_mins=settings.kot_reschedule_threshold_mins,
+        persistence_enabled=settings.schedule_persistence_enabled,
+        restore_on_startup=settings.schedule_restore_on_startup,
+    ),
+    environment_manager=environment_manager,
+    rerouting_config=ReroutingConfig(
+        enabled=settings.rerouting_enabled,
+        min_improvement_percent=settings.rerouting_min_improvement_percent,
+        cooldown_seconds=settings.rerouting_cooldown_seconds,
+    ),
+)
 manager = ConnectionManager()
+_simulation_task: Optional[asyncio.Task[None]] = None
+_env_refresh_task: Optional[asyncio.Task[None]] = None
+
+
+async def environmental_refresh_loop() -> None:
+    """
+    Independent bounded background refresh loop for live traffic & weather.
+    Never blocks the 1s simulation loop or performs HTTP calls while holding engine.lock.
+    """
+    while True:
+        await asyncio.sleep(settings.traffic_refresh_seconds)
+        if not engine.running:
+            continue
+        if not (tomtom_provider.budget_guard.enabled or weather_provider.enabled):
+            continue
+        active_riders = [
+            (r.rider_id, r.route_version, [list(p) for p in r.route_coords])
+            for r in list(engine.riders.values())
+            if r.state != RiderState.IDLE and len(r.route_coords) >= 2
+        ]
+        for rider_id, r_ver, r_coords in active_riders:
+            try:
+                eval_res = await environment_manager.evaluate_route(
+                    route_coords=r_coords,
+                    rider_id=rider_id,
+                    route_version=r_ver,
+                )
+                await engine.apply_environmental_refresh(
+                    rider_id=rider_id,
+                    expected_route_version=r_ver,
+                    segment_multipliers=eval_res.segment_multipliers,
+                    closed_indices=eval_res.closed_segment_indices,
+                    weather_uncertainty_factor=eval_res.weather_adjustment.uncertainty_factor,
+                )
+            except Exception:
+                continue
+
+
+_idempotency_cache: dict[str, dict[str, Any]] = {}
+
+
+def _check_idempotency(key: Optional[str]) -> Optional[dict[str, Any]]:
+    if not key or not key.strip():
+        return None
+    cleaned = key.strip()[:128]
+    return _idempotency_cache.get(cleaned)
+
+
+def _store_idempotency(key: Optional[str], result: dict[str, Any]) -> None:
+    if not key or not key.strip():
+        return
+    cleaned = key.strip()[:128]
+    if len(_idempotency_cache) >= 512:
+        _idempotency_cache.pop(next(iter(_idempotency_cache)))
+    _idempotency_cache[cleaned] = dict(result)
+
+
+def _ensure_single_env_task() -> asyncio.Task[None]:
+    global _env_refresh_task
+    if _env_refresh_task is None or _env_refresh_task.done():
+        _env_refresh_task = asyncio.create_task(environmental_refresh_loop())
+    return _env_refresh_task
 
 
 async def simulation_loop() -> None:
-    """Advance the simulation every 1.0 real second and broadcast snapshots."""
+    """Single background loop advancing simulation every tick interval when running."""
     while True:
-        await asyncio.sleep(1.0)
-        await engine.step(real_dt_seconds=1.0)
-        await manager.broadcast(engine.get_snapshot())
+        await asyncio.sleep(settings.sim_tick_interval_seconds)
+        if engine.running:
+            await engine.step(real_dt_seconds=settings.sim_tick_interval_seconds)
+            await manager.broadcast(engine.get_snapshot())
+
+
+def _ensure_single_simulation_task() -> asyncio.Task[None]:
+    global _simulation_task
+    if _simulation_task is None or _simulation_task.done():
+        _simulation_task = asyncio.create_task(simulation_loop())
+    return _simulation_task
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    task = asyncio.create_task(simulation_loop())
+    await cache_manager.initialize()
+    await review_repository.initialize()
+    await schedule_repository.initialize()
+    task = _ensure_single_simulation_task()
+    env_task = _ensure_single_env_task()
     try:
         yield
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        for t in (task, env_task):
+            if not t.done():
+                t.cancel()
+                with suppress(asyncio.CancelledError):
+                    await t
+        await tomtom_provider.aclose()
+        await weather_provider.aclose()
+        await gemini_client.aclose()
+        await geocoder.aclose()
+        await routing_provider.aclose()
+        await schedule_repository.close()
+        await review_repository.close()
+        await cache_manager.close()
 
 
 app = FastAPI(
     title="ZestFlow Simulation API",
-    version="0.1.0",
-    description="Event-driven campus food delivery & logistics simulator.",
+    version="2.0.0",
+    description="Phase 2 FastAPI + WebSocket simulator with Nominatim geocoding, OSRM routing, and aiosqlite caching.",
     lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "*"],
+    allow_origins=settings.frontend_origins,
     allow_credentials=False,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
 
-@app.get("/health")
+@app.middleware("http")
+async def _limit_request_body_size(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > settings.max_request_body_bytes:
+                return JSONResponse(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    content={"detail": "Request payload exceeds maximum allowed size"},
+                )
+        except ValueError:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"detail": "Invalid Content-Length header"},
+            )
+    if request.method in ("POST", "PUT", "PATCH"):
+        body = await request.body()
+        if len(body) > settings.max_request_body_bytes:
+            return JSONResponse(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                content={"detail": "Request payload exceeds maximum allowed size"},
+            )
+    return await call_next(request)
+
+
+def _enforce_chaos_guard(x_admin_key: Optional[str]) -> None:
+    if not settings.chaos_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chaos simulation endpoints are disabled in this deployment.",
+        )
+    if settings.admin_api_key:
+        if not x_admin_key or not hmac.compare_digest(
+            x_admin_key.strip(), settings.admin_api_key
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Valid X-Admin-Key header required for chaos endpoints.",
+            )
+
+
+async def _ground_and_create_order(
+    payload: CreateOrderRequest | SpawnPoolOrderRequest,
+) -> dict[str, Any]:
+    rest_entry = None
+    item_entry = None
+    loc_entry = None
+
+    if payload.restaurant_id is not None:
+        rest_entry = catalogue_service.get_restaurant(payload.restaurant_id)
+        if rest_entry is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown restaurant_id: {payload.restaurant_id}",
+            )
+        if not rest_entry.available:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Restaurant {rest_entry.name} is currently unavailable",
+            )
+
+    if payload.menu_item_id is not None:
+        item_entry = catalogue_service.get_menu_item(payload.menu_item_id)
+        if item_entry is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown menu_item_id: {payload.menu_item_id}",
+            )
+        if rest_entry is not None and item_entry.restaurant_id != rest_entry.restaurant_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Menu item {item_entry.item_id} does not belong to restaurant {rest_entry.restaurant_id}",
+            )
+        if rest_entry is None:
+            rest_entry = catalogue_service.get_restaurant(item_entry.restaurant_id)
+            if rest_entry is not None and not rest_entry.available:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Restaurant {rest_entry.name} is currently unavailable",
+                )
+        if not item_entry.available:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Menu item {item_entry.name} is currently unavailable",
+            )
+
+    if payload.location_id is not None:
+        loc_entry = catalogue_service.get_location(payload.location_id)
+        if loc_entry is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown location_id: {payload.location_id}",
+            )
+
+    resolved_restaurant = payload.restaurant or (rest_entry.name if rest_entry else "")
+    resolved_food_item = payload.food_item or (item_entry.name if item_entry else "")
+    resolved_location = payload.location or (loc_entry.gate_name if loc_entry else "")
+
+    resolved_rest_coords = payload.restaurant_coords or (
+        list(rest_entry.coords) if payload.restaurant_id and rest_entry else None
+    )
+    resolved_drop_coords = payload.drop_coords or (
+        list(loc_entry.coords) if payload.location_id and loc_entry else None
+    )
+    if (resolved_rest_coords is None) != (resolved_drop_coords is None):
+        if resolved_rest_coords is not None and resolved_drop_coords is None:
+            matched_loc = loc_entry or catalogue_service.find_location_by_name(resolved_location)
+            if matched_loc is not None:
+                resolved_drop_coords = list(matched_loc.coords)
+            else:
+                resolved_rest_coords = None
+        elif resolved_drop_coords is not None and resolved_rest_coords is None:
+            matched_rest = rest_entry or catalogue_service.find_restaurant_by_name(resolved_restaurant)
+            if matched_rest is not None:
+                resolved_rest_coords = list(matched_rest.coords)
+            else:
+                resolved_drop_coords = None
+
+    try:
+        active_kitchen_orders = sum(
+            1
+            for o in list(engine.orders.values())
+            if o.restaurant.strip().lower() == resolved_restaurant.strip().lower()
+            and o.state == OrderState.KOT_FIRED_PREPARING
+        )
+        grounded = await grounding_agent.ground_order(
+            restaurant=resolved_restaurant,
+            food_item=resolved_food_item,
+            location=resolved_location,
+            restaurant_coords=resolved_rest_coords,
+            drop_coords=resolved_drop_coords,
+            route_coords=payload.route_coords,
+            target_time=(payload.target_time.isoformat() if payload.target_time else None),
+            active_kitchen_orders=active_kitchen_orders,
+            sim_hour_ist=engine.sim_clock.hour,
+            sim_eval_time=engine.sim_clock,
+        )
+        freshness = (
+            payload.freshness_limit_mins
+            if payload.freshness_limit_mins is not None
+            else (item_entry.freshness_limit_mins if item_entry is not None else grounded.estimated_freshness_limit_mins)
+        )
+        kpt = (
+            payload.kpt_mins
+            if payload.kpt_mins is not None
+            else (item_entry.estimated_kpt_mins if item_entry is not None else grounded.estimated_kpt_mins)
+        )
+        env_mults: Optional[list[float]] = None
+        weather_unc = 0.0
+        if not settings.offline_demo_mode and (
+            tomtom_provider.budget_guard.enabled or weather_provider.enabled
+        ):
+            try:
+                temp_sens = (
+                    grounded.food_intelligence.temperature_sensitivity
+                    if grounded.food_intelligence is not None
+                    else "MEDIUM"
+                )
+                pack_sens = (
+                    grounded.food_intelligence.packaging_sensitivity
+                    if grounded.food_intelligence is not None
+                    else "MEDIUM"
+                )
+                env_eval = await environment_manager.evaluate_route(
+                    route_coords=grounded.route_coords,
+                    target_time=payload.target_time,
+                    temperature_sensitivity=temp_sens,
+                    packaging_sensitivity=pack_sens,
+                )
+                env_mults = env_eval.segment_multipliers
+                weather_unc = env_eval.weather_adjustment.uncertainty_factor
+            except Exception:
+                env_mults = None
+                weather_unc = 0.0
+
+        matched_rest_for_branch = rest_entry or catalogue_service.find_restaurant_by_name(resolved_restaurant)
+        canonical_branch_id = (
+            build_restaurant_branch_id(
+                restaurant_name=matched_rest_for_branch.name,
+                branch_hint=matched_rest_for_branch.address,
+                coords=matched_rest_for_branch.coords,
+            )
+            if matched_rest_for_branch is not None
+            else (grounded.restaurant_branch_id or None)
+        )
+
+        order = await engine.create_order(
+            restaurant=resolved_restaurant,
+            food_item=resolved_food_item,
+            location=resolved_location,
+            target_time=payload.target_time,
+            route_coords=grounded.route_coords,
+            segment_distances_m=grounded.segment_distances_m,
+            segment_durations_s=grounded.segment_durations_s,
+            kpt_mins=kpt,
+            freshness_limit_mins=freshness,
+            food_intelligence=grounded.food_intelligence,
+            prep_time_estimate=grounded.prep_time_estimate,
+            restaurant_branch_id=canonical_branch_id,
+            live_pulse_score=grounded.live_pulse_score,
+            review_tags=grounded.review_tags,
+            initial_traffic_multipliers=env_mults,
+            weather_uncertainty_factor=weather_unc,
+        )
+        rec = engine.orders.get(order["order_id"])
+        if rec is not None:
+            matched_rest = rest_entry or catalogue_service.find_restaurant_by_name(resolved_restaurant)
+            matched_item = item_entry or catalogue_service.find_menu_item_by_name(
+                resolved_food_item, restaurant_id=(matched_rest.restaurant_id if matched_rest else None)
+            )
+            matched_loc = loc_entry or catalogue_service.find_location_by_name(resolved_location)
+            rec.restaurant_id = matched_rest.restaurant_id if matched_rest else None
+            rec.menu_item_id = matched_item.item_id if matched_item else None
+            rec.location_id = matched_loc.location_id if matched_loc else None
+            rec.campus_zone_id = (
+                matched_loc.campus_zone_id
+                if matched_loc
+                else catalogue_service.resolve_zone_for_coords(rec.route_coords[-1])
+            )
+            rec.price_inr = matched_item.price_inr if matched_item else None
+            rec.dietary_type = matched_item.dietary_type if matched_item else None
+    except AmbiguousLocationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"message": str(exc), "candidates": exc.candidates},
+        ) from exc
+    except CapacityConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(exc), "alternative_slots": exc.alternative_slots},
+        ) from exc
+    except (
+        InvalidLocationInputError,
+        InvalidRouteCoordinatesError,
+        ValidationDomainError,
+    ) as exc:
+        alt_slots = getattr(exc, "alternative_slots", [])
+        detail: Any = (
+            {"message": str(exc), "alternative_slots": alt_slots}
+            if alt_slots
+            else str(exc)
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail
+        ) from exc
+    except (LocationNotFoundError, UnreachableRouteError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except (GeocodingProviderError, RoutingProviderError) as exc:
+        logger.warning("External map provider failure: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+    logger.info(
+        "order_created order_id=%s restaurant=%s state=%s rider_id=%s is_pooled=%s offline_demo=%s",
+        order.get("order_id"),
+        resolved_restaurant,
+        order.get("state"),
+        order.get("rider_id"),
+        order.get("is_pooled"),
+        settings.offline_demo_mode,
+    )
+    await manager.broadcast(engine.get_snapshot())
+    return order
+
+
+@app.get("/health", response_model=HealthResponse)
 async def health() -> dict[str, Any]:
     snapshot = engine.get_snapshot()
     return {
         "status": "ok",
+        "running": engine.running,
+        "demo_mode": engine.demo_mode,
         "sim_time": snapshot["sim_time"],
         "active_algorithm": snapshot["active_algorithm"],
-        "active_orders": len(snapshot["orders"]),
+        "active_orders": sum(
+            1
+            for order in snapshot["orders"]
+            if order["state"] not in ("DELIVERED", "CANCELLED")
+        ),
         "riders": len(snapshot["riders"]),
     }
 
 
-@app.post("/orders/create")
-async def create_order(payload: CreateOrderRequest) -> dict[str, Any]:
-    route = (
-        payload.route_coords
-        if payload.route_coords and len(payload.route_coords) >= 2
-        else DEFAULT_CAMPUS_ROUTE
-    )
-    order = await engine.create_order(
-        restaurant_name=payload.restaurant_name,
-        customer_name=payload.customer_name,
-        items=payload.items,
-        route_coords=route,
-        kpt_mins=payload.kpt_mins,
-        freshness_limit_mins=payload.freshness_limit_mins,
-        target_delivery_mins=payload.target_delivery_mins,
-        buffer_mins=payload.buffer_mins,
-    )
-    return {"order": order, "active_algorithm": engine.active_algorithm}
+@app.get("/simulation/state", response_model=SimulationSnapshot)
+async def get_simulation_state() -> dict[str, Any]:
+    return engine.get_snapshot()
 
 
-@app.post("/chaos/traffic")
+@app.post("/simulation/start", response_model=SimulationControlResponse)
+async def start_simulation(
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _enforce_chaos_guard(x_admin_key)
+    _ensure_single_simulation_task()
+    return await engine.start()
+
+
+@app.post("/simulation/pause", response_model=SimulationControlResponse)
+async def pause_simulation(
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _enforce_chaos_guard(x_admin_key)
+    return await engine.pause()
+
+
+@app.post("/simulation/reset", response_model=SimulationControlResponse)
+async def reset_simulation(
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _enforce_chaos_guard(x_admin_key)
+    _ensure_single_simulation_task()
+    _idempotency_cache.clear()
+    result = await engine.reset()
+    await manager.broadcast(engine.get_snapshot())
+    return result
+
+
+@app.post(
+    "/orders/create",
+    response_model=CreateOrderResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_order(
+    payload: CreateOrderRequest,
+    response: Response,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
+    x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
+) -> dict[str, Any]:
+    cached = _check_idempotency(x_idempotency_key)
+    if cached is not None:
+        tok = engine.get_order_review_token(cached["order_id"])
+        if tok:
+            response.headers["X-Review-Token"] = tok
+        return cached
+    order = await _ground_and_create_order(payload)
+    rec = engine.orders.get(order["order_id"])
+    if rec is not None and x_customer_session:
+        rec.customer_session_id = x_customer_session.strip()[:128]
+    tok = engine.get_order_review_token(order["order_id"])
+    if tok:
+        response.headers["X-Review-Token"] = tok
+    res = {
+        "success": True,
+        "order_id": order["order_id"],
+        "state": order["state"],
+    }
+    _store_idempotency(x_idempotency_key, res)
+    return res
+
+
+@app.post("/chaos/traffic", response_model=ChaosSuccessResponse)
 async def chaos_traffic(
-    payload: Optional[TrafficChaosRequest] = Body(default=None),
+    payload: TrafficChaosRequest,
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
 ) -> dict[str, Any]:
-    req = payload or TrafficChaosRequest()
-    return await engine.inject_traffic_jam(
-        multiplier=req.multiplier,
-        segment_idx=req.segment_idx,
-        rider_id=req.rider_id,
+    _enforce_chaos_guard(x_admin_key)
+    try:
+        result = await engine.inject_traffic_jam(
+            rider_id=payload.rider_id,
+            route_version=payload.route_version,
+            segment_index=payload.segment_index,
+            traffic_multiplier=payload.traffic_multiplier,
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValidationDomainError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+
+    logger.info(
+        "chaos_traffic rider_id=%s route_version=%s segment_index=%s mult=%.2f",
+        payload.rider_id,
+        payload.route_version,
+        payload.segment_index,
+        payload.traffic_multiplier,
     )
+    await manager.broadcast(engine.get_snapshot())
+    return result
 
 
-@app.post("/chaos/kitchen-delay")
+@app.post("/chaos/kitchen-delay", response_model=ChaosSuccessResponse)
 async def chaos_kitchen_delay(
-    payload: Optional[KitchenDelayRequest] = Body(default=None),
+    payload: KitchenDelayRequest,
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
 ) -> dict[str, Any]:
-    req = payload or KitchenDelayRequest()
-    return await engine.inject_kitchen_delay(
-        extra_mins=req.extra_mins,
-        order_id=req.order_id,
+    _enforce_chaos_guard(x_admin_key)
+    try:
+        result = await engine.inject_kitchen_delay(
+            order_id=payload.order_id,
+            delay_minutes=payload.delay_minutes,
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    logger.info(
+        "chaos_kitchen_delay order_id=%s delay_minutes=%.2f",
+        payload.order_id,
+        payload.delay_minutes,
     )
+    await manager.broadcast(engine.get_snapshot())
+    return result
 
 
-@app.post("/chaos/spawn-pool-order")
+@app.post("/chaos/spawn-pool-order", response_model=SpawnPoolOrderResponse)
 async def chaos_spawn_pool_order(
-    payload: Optional[SpawnPoolOrderRequest] = Body(default=None),
+    payload: SpawnPoolOrderRequest,
+    x_idempotency_key: Optional[str] = Header(default=None, alias="X-Idempotency-Key"),
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
 ) -> dict[str, Any]:
-    req = payload or SpawnPoolOrderRequest()
-    route = (
-        req.route_coords
-        if req.route_coords and len(req.route_coords) >= 2
-        else DEFAULT_CAMPUS_ROUTE
+    _enforce_chaos_guard(x_admin_key)
+    cached = _check_idempotency(x_idempotency_key)
+    if cached is not None:
+        return cached
+    order = await _ground_and_create_order(payload)
+    res = {
+        "success": True,
+        "order_id": order["order_id"],
+        "state": order["state"],
+        "rider_id": order["rider_id"],
+        "is_pooled": order["is_pooled"],
+    }
+    _store_idempotency(x_idempotency_key, res)
+    return res
+
+
+def _resolve_branch_id_for_query(
+    restaurant: str,
+    location: Optional[str],
+    restaurant_branch_id: Optional[str],
+) -> str:
+    if restaurant_branch_id and restaurant_branch_id.strip():
+        return restaurant_branch_id.strip()
+    if location and location.strip():
+        return build_restaurant_branch_id(restaurant_name=restaurant, branch_hint=location.strip())
+    for order in reversed(list(engine.orders.values())):
+        if (
+            order.restaurant.strip().lower() == restaurant.strip().lower()
+            and order.restaurant_branch_id
+        ):
+            return order.restaurant_branch_id
+    return build_restaurant_branch_id(restaurant_name=restaurant)
+
+
+@app.get("/reviews/pulse", response_model=PulseEndpointResponse)
+async def get_reviews_pulse(
+    restaurant: str = Query(..., min_length=1, max_length=120),
+    food_item: Optional[str] = Query(default=None, max_length=120),
+    location: Optional[str] = Query(default=None, max_length=160),
+    restaurant_branch_id: Optional[str] = Query(default=None, max_length=160),
+    include_demo: bool = Query(default=False),
+) -> PulseEndpointResponse:
+    branch_id = _resolve_branch_id_for_query(restaurant, location, restaurant_branch_id)
+    rest_pulse, _ = await review_engine.get_pulse(
+        restaurant_name=restaurant,
+        restaurant_branch_id=branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=None,
+        include_demo=include_demo,
     )
-    order = await engine.create_order(
-        restaurant_name=req.restaurant_name,
-        customer_name=req.customer_name,
-        items=req.items,
-        route_coords=route,
-        kpt_mins=req.kpt_mins,
-        freshness_limit_mins=max(20.0, req.freshness_limit_mins),
+    dish_pulse = None
+    if food_item and food_item.strip():
+        dish_pulse, _ = await review_engine.get_pulse(
+            restaurant_name=restaurant,
+            restaurant_branch_id=branch_id,
+            sim_eval_time=engine.sim_clock,
+            food_item=food_item.strip(),
+            include_demo=include_demo,
+        )
+    active = dish_pulse if dish_pulse is not None else rest_pulse
+    telemetry = await review_repository.get_operational_metrics(
+        normalize_restaurant_slug(restaurant)
     )
-    return {"order": order, "active_algorithm": engine.active_algorithm}
+    return PulseEndpointResponse(
+        dish_pulse=dish_pulse,
+        restaurant_pulse=rest_pulse,
+        live_pulse_score=active.live_pulse_score,
+        review_tags=active.review_tags,
+        operational_reliability=telemetry,
+    )
+
+
+@app.get("/reviews/restaurant", response_model=RestaurantReviewsResponse)
+async def get_restaurant_reviews(
+    restaurant: str = Query(..., min_length=1, max_length=120),
+    food_item: Optional[str] = Query(default=None, max_length=120),
+    location: Optional[str] = Query(default=None, max_length=160),
+    restaurant_branch_id: Optional[str] = Query(default=None, max_length=160),
+    include_demo: bool = Query(default=False),
+) -> RestaurantReviewsResponse:
+    branch_id = _resolve_branch_id_for_query(restaurant, location, restaurant_branch_id)
+    pulse, records = await review_engine.get_pulse(
+        restaurant_name=restaurant,
+        restaurant_branch_id=branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=food_item.strip() if food_item else None,
+        include_demo=include_demo,
+    )
+    return RestaurantReviewsResponse(
+        restaurant_branch_id=branch_id,
+        restaurant_name=restaurant,
+        food_item=food_item.strip() if food_item else None,
+        pulse=pulse,
+        reviews=records,
+    )
+
+
+@app.post(
+    "/reviews/submit",
+    response_model=SubmitReviewResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_verified_review(
+    payload: SubmitReviewRequest,
+    x_review_token: Optional[str] = Header(default=None, alias="X-Review-Token"),
+) -> SubmitReviewResponse:
+    order = engine.orders.get(payload.order_id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown order_id: {payload.order_id}",
+        )
+
+    if order.state != OrderState.DELIVERED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order {payload.order_id} is in state {order.state.value}; reviews require DELIVERED state",
+        )
+
+    provided_token = x_review_token or payload.review_token
+    if not provided_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing order review authorization token (X-Review-Token header required)",
+        )
+
+    try:
+        record = await review_engine.submit_verified_order_review(
+            order_id=order.order_id,
+            restaurant_name=order.restaurant,
+            restaurant_branch_id=order.restaurant_branch_id,
+            food_item=order.food_item,
+            rating=payload.rating,
+            review_text=payload.review_text,
+            provided_token=provided_token,
+            sim_now=engine.sim_clock,
+            created_at=payload.created_at,
+            actor_key=f"order:{order.order_id}",
+        )
+    except ReviewAuthorizationError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except (DuplicateOrderReviewError, DuplicateExternalReviewError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ReviewRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
+        ) from exc
+    except ReviewValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+
+    pulse, _ = await review_engine.get_pulse(
+        restaurant_name=order.restaurant,
+        restaurant_branch_id=order.restaurant_branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=order.food_item,
+        bypass_cache=True,
+        restaurant_id=order.restaurant_id,
+    )
+    # Also refresh restaurant-level pulse cache immediately after review submission.
+    await review_engine.get_pulse(
+        restaurant_name=order.restaurant,
+        restaurant_branch_id=order.restaurant_branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=None,
+        bypass_cache=True,
+        restaurant_id=order.restaurant_id,
+    )
+    await engine.update_order_live_pulse(
+        restaurant_branch_id=order.restaurant_branch_id,
+        food_item=order.food_item,
+        live_pulse_score=pulse.live_pulse_score,
+        review_tags=pulse.review_tags,
+    )
+    await manager.broadcast(engine.get_snapshot())
+
+    return SubmitReviewResponse(
+        success=True,
+        review_id=record.review_id,
+        order_id=record.order_id or order.order_id,
+        restaurant_branch_id=record.restaurant_branch_id,
+        food_item=record.food_item,
+        verified_order=record.verified_order,
+        verification_status=record.verification_status,
+        sentiment_score=record.sentiment_score,
+        aspect_tags=record.aspect_tags,
+        updated_live_pulse_score=pulse.live_pulse_score,
+        updated_review_tags=pulse.review_tags,
+    )
+
+
+def _authorize_order_review(
+    order: Any,
+    *,
+    x_review_token: Optional[str],
+    body_token: Optional[str],
+    x_customer_session: Optional[str],
+) -> tuple[Optional[str], bool]:
+    """
+    Verify order ownership using either an HMAC order-scoped review token or the
+    trusted X-Customer-Session recorded at order creation. Never trusts order_id alone.
+    """
+    provided_token = (x_review_token or body_token or "").strip()
+    if provided_token:
+        if not review_integrity.verify_order_review_token(order.order_id, provided_token):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid order review authorization token",
+            )
+        return provided_token, False
+
+    provided_session = (x_customer_session or "").strip()
+    if provided_session:
+        if not order.customer_session_id or not hmac.compare_digest(
+            provided_session, order.customer_session_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Customer session is not authorized to review this order",
+            )
+        return None, True
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Missing order review authorization (X-Review-Token or matching X-Customer-Session required)",
+    )
+
+
+@app.get(
+    "/orders/{order_id}/review-eligibility",
+    response_model=OrderReviewEligibilityResponse,
+)
+async def get_order_review_eligibility(
+    order_id: str,
+    x_review_token: Optional[str] = Header(default=None, alias="X-Review-Token"),
+    x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
+) -> OrderReviewEligibilityResponse:
+    order = engine.orders.get(order_id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown order_id: {order_id}",
+        )
+    _authorize_order_review(
+        order,
+        x_review_token=x_review_token,
+        body_token=None,
+        x_customer_session=x_customer_session,
+    )
+    existing = await review_repository.get_order_reviews_by_scope(
+        order_id, order_uid=order.order_uid
+    )
+    rest_rev = existing.get("RESTAURANT")
+    food_rev = existing.get("FOOD_ITEM")
+
+    if order.state != OrderState.DELIVERED:
+        return OrderReviewEligibilityResponse(
+            order_id=order.order_id,
+            order_state=order.state.value,
+            can_review_restaurant=False,
+            can_review_food_item=False,
+            restaurant_review_submitted=rest_rev is not None,
+            food_item_review_submitted=food_rev is not None,
+            eligibility_block_reason=(
+                f"Order is {order.state.value}; reviews are only allowed after delivery (DELIVERED)"
+            ),
+            restaurant_review_id=rest_rev.review_id if rest_rev else None,
+            food_item_review_id=food_rev.review_id if food_rev else None,
+        )
+
+    can_rest = rest_rev is None
+    can_food = food_rev is None
+    block_reason: Optional[str] = None
+    if not can_rest and not can_food:
+        block_reason = "Both restaurant and food item reviews have already been submitted for this order"
+
+    return OrderReviewEligibilityResponse(
+        order_id=order.order_id,
+        order_state=order.state.value,
+        can_review_restaurant=can_rest,
+        can_review_food_item=can_food,
+        restaurant_review_submitted=rest_rev is not None,
+        food_item_review_submitted=food_rev is not None,
+        eligibility_block_reason=block_reason,
+        restaurant_review_id=rest_rev.review_id if rest_rev else None,
+        food_item_review_id=food_rev.review_id if food_rev else None,
+    )
+
+
+@app.post(
+    "/orders/{order_id}/reviews",
+    response_model=CreateOrderReviewResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_order_review(
+    order_id: str,
+    payload: CreateOrderReviewRequest,
+    x_review_token: Optional[str] = Header(default=None, alias="X-Review-Token"),
+    x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
+) -> CreateOrderReviewResponse:
+    order = engine.orders.get(order_id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown order_id: {order_id}",
+        )
+
+    provided_token, verified_by_session = _authorize_order_review(
+        order,
+        x_review_token=x_review_token,
+        body_token=payload.review_token,
+        x_customer_session=x_customer_session,
+    )
+
+    if order.state != OrderState.DELIVERED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order {order_id} is in state {order.state.value}; reviews require DELIVERED state",
+        )
+
+    rest_id = order.restaurant_id or normalize_restaurant_slug(order.restaurant)
+    menu_id = order.menu_item_id if payload.review_scope == "FOOD_ITEM" else None
+    wall_now = datetime.now(settings.timezone)
+    eval_now = max(engine.sim_clock, wall_now)
+
+    try:
+        record = await review_engine.submit_verified_order_review(
+            order_id=order.order_id,
+            restaurant_name=order.restaurant,
+            restaurant_branch_id=order.restaurant_branch_id,
+            food_item=order.food_item,
+            rating=float(payload.rating),
+            review_text=payload.review_text,
+            provided_token=provided_token,
+            sim_now=eval_now,
+            created_at=payload.created_at or eval_now,
+            actor_key=f"order:{order.order_uid}:{payload.review_scope}",
+            restaurant_id=rest_id,
+            menu_item_id=menu_id,
+            review_scope=payload.review_scope,
+            quality_tags=payload.quality_tags,
+            structured_ratings=payload.structured_ratings,
+            reviewer_display_name=payload.reviewer_display_name,
+            customer_session_id=order.customer_session_id,
+            order_uid=order.order_uid,
+            skip_token_check=verified_by_session,
+        )
+    except ReviewAuthorizationError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except (DuplicateOrderReviewError, DuplicateExternalReviewError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ReviewRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
+        ) from exc
+    except ReviewValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+
+    pulse, _ = await review_engine.get_pulse(
+        restaurant_name=order.restaurant,
+        restaurant_branch_id=order.restaurant_branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=order.food_item,
+        bypass_cache=True,
+        restaurant_id=order.restaurant_id,
+    )
+    # Also refresh restaurant-level pulse cache immediately after review submission.
+    await review_engine.get_pulse(
+        restaurant_name=order.restaurant,
+        restaurant_branch_id=order.restaurant_branch_id,
+        sim_eval_time=engine.sim_clock,
+        food_item=None,
+        bypass_cache=True,
+        restaurant_id=order.restaurant_id,
+    )
+    await engine.update_order_live_pulse(
+        restaurant_branch_id=order.restaurant_branch_id,
+        food_item=order.food_item,
+        live_pulse_score=pulse.live_pulse_score,
+        review_tags=pulse.review_tags,
+    )
+    await manager.broadcast(engine.get_snapshot())
+
+    return CreateOrderReviewResponse(
+        success=True,
+        review_id=record.review_id,
+        order_id=order.order_id,
+        restaurant_id=record.restaurant_id,
+        menu_item_id=record.menu_item_id,
+        review_scope=record.review_scope,
+        rating=int(round(record.rating)),
+        quality_tags=list(record.quality_tags),
+        verified_order=record.verified_order,
+        is_demo_review=record.is_demo,
+        created_at=record.created_at,
+        updated_live_pulse_score=pulse.live_pulse_score,
+    )
+
+
+@app.get("/restaurants/{restaurant_id}/reviews", response_model=ReviewListResponse)
+async def list_restaurant_reviews(
+    restaurant_id: str,
+    sort: ReviewSortOption = Query(default="latest"),
+    rating: Optional[int] = Query(default=None, ge=1, le=5),
+    sentiment: ReviewSentimentFilter = Query(default="all"),
+    window_hours: Optional[float] = Query(default=None, gt=0.0, le=720.0),
+    review_scope: Optional[ReviewScope] = Query(default=None),
+    verified_only: bool = Query(default=True),
+    include_demo: bool = Query(default=False),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> ReviewListResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    eval_dt = max(engine.sim_clock, datetime.now(settings.timezone))
+    eval_ts = eval_dt.timestamp()
+    start_ts = eval_ts - (window_hours * 3600.0) if window_hours is not None else None
+
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        verified_only=verified_only,
+        include_demo=include_demo,
+    )
+    summary = build_review_summary_from_records(
+        all_rows,
+        restaurant_id=r.restaurant_id,
+        menu_item_id=None,
+        eval_time=eval_dt,
+    )
+    rows, total = await review_repository.query_customer_reviews(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        review_scope=review_scope,
+        sort=sort,
+        rating=rating,
+        sentiment=sentiment,
+        start_ts=start_ts,
+        verified_only=verified_only,
+        include_demo=include_demo,
+        limit=limit,
+        offset=offset,
+    )
+    return ReviewListResponse(
+        restaurant_id=r.restaurant_id,
+        restaurant_name=r.name,
+        menu_item_id=None,
+        food_item=None,
+        historical_average_rating=summary.average_rating,
+        total_review_count=summary.total_review_count,
+        recent_48h_average_rating=summary.recent_average_rating,
+        recent_48h_review_count=summary.recent_review_count,
+        live_pulse_score=summary.live_pulse_score,
+        confidence=summary.confidence,
+        rating_distribution=summary.rating_distribution,
+        positive_tags=summary.positive_tags,
+        critical_tags=summary.critical_tags,
+        reviews=[to_public_review_item(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=(offset + len(rows)) < total,
+        data_status=summary.data_status,
+    )
+
+
+@app.get(
+    "/restaurants/{restaurant_id}/reviews/summary",
+    response_model=ReviewSummaryResponse,
+)
+async def get_restaurant_review_summary(
+    restaurant_id: str,
+    verified_only: bool = Query(default=True),
+    include_demo: bool = Query(default=False),
+) -> ReviewSummaryResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        verified_only=verified_only,
+        include_demo=include_demo,
+    )
+    return build_review_summary_from_records(
+        all_rows,
+        restaurant_id=r.restaurant_id,
+        menu_item_id=None,
+        eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
+    )
+
+
+@app.get(
+    "/restaurants/{restaurant_id}/menu/{menu_item_id}/reviews",
+    response_model=ReviewListResponse,
+)
+async def list_menu_item_reviews(
+    restaurant_id: str,
+    menu_item_id: str,
+    sort: ReviewSortOption = Query(default="latest"),
+    rating: Optional[int] = Query(default=None, ge=1, le=5),
+    sentiment: ReviewSentimentFilter = Query(default="all"),
+    window_hours: Optional[float] = Query(default=None, gt=0.0, le=720.0),
+    verified_only: bool = Query(default=True),
+    include_demo: bool = Query(default=False),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> ReviewListResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    item = catalogue_service.get_menu_item(menu_item_id)
+    if item is None or item.restaurant_id != r.restaurant_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Menu item {menu_item_id} not found for restaurant {restaurant_id}",
+        )
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    eval_dt = max(engine.sim_clock, datetime.now(settings.timezone))
+    eval_ts = eval_dt.timestamp()
+    start_ts = eval_ts - (window_hours * 3600.0) if window_hours is not None else None
+
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        menu_item_id=item.item_id,
+        verified_only=verified_only,
+        include_demo=include_demo,
+    )
+    summary = build_review_summary_from_records(
+        all_rows,
+        restaurant_id=r.restaurant_id,
+        menu_item_id=item.item_id,
+        eval_time=eval_dt,
+    )
+    rows, total = await review_repository.query_customer_reviews(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        menu_item_id=item.item_id,
+        review_scope="FOOD_ITEM",
+        sort=sort,
+        rating=rating,
+        sentiment=sentiment,
+        start_ts=start_ts,
+        verified_only=verified_only,
+        include_demo=include_demo,
+        limit=limit,
+        offset=offset,
+    )
+    return ReviewListResponse(
+        restaurant_id=r.restaurant_id,
+        restaurant_name=r.name,
+        menu_item_id=item.item_id,
+        food_item=item.name,
+        historical_average_rating=summary.average_rating,
+        total_review_count=summary.total_review_count,
+        recent_48h_average_rating=summary.recent_average_rating,
+        recent_48h_review_count=summary.recent_review_count,
+        live_pulse_score=summary.live_pulse_score,
+        confidence=summary.confidence,
+        rating_distribution=summary.rating_distribution,
+        positive_tags=summary.positive_tags,
+        critical_tags=summary.critical_tags,
+        reviews=[to_public_review_item(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=(offset + len(rows)) < total,
+        data_status=summary.data_status,
+    )
+
+
+@app.get(
+    "/restaurants/{restaurant_id}/menu/{menu_item_id}/reviews/summary",
+    response_model=ReviewSummaryResponse,
+)
+async def get_menu_item_review_summary(
+    restaurant_id: str,
+    menu_item_id: str,
+    verified_only: bool = Query(default=True),
+    include_demo: bool = Query(default=False),
+) -> ReviewSummaryResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    item = catalogue_service.get_menu_item(menu_item_id)
+    if item is None or item.restaurant_id != r.restaurant_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Menu item {menu_item_id} not found for restaurant {restaurant_id}",
+        )
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        menu_item_id=item.item_id,
+        verified_only=verified_only,
+        include_demo=include_demo,
+    )
+    return build_review_summary_from_records(
+        all_rows,
+        restaurant_id=r.restaurant_id,
+        menu_item_id=item.item_id,
+        eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
+    )
+
+
+@app.get("/scheduling/slots", response_model=SlotsResponse)
+async def get_scheduling_slots(
+    restaurant: str = Query(..., min_length=1, max_length=120),
+    horizon_hours: int = Query(default=4, ge=1, le=24),
+    estimated_lead_mins: float = Query(default=15.0, ge=0.0, le=120.0),
+) -> SlotsResponse:
+    slots = engine.timely_ordering.delivery_slots.get_available_slots(
+        restaurant=restaurant,
+        start_dt=engine.sim_clock,
+        horizon_hours=horizon_hours,
+        estimated_lead_mins=estimated_lead_mins,
+    )
+    return SlotsResponse(
+        restaurant=restaurant,
+        slot_minutes=engine.timely_ordering.delivery_slots.slot_minutes,
+        sim_time=engine.sim_clock.isoformat(),
+        slots=slots,
+    )
+
+
+@app.get("/scheduling/kitchen-capacity", response_model=KitchenCapacityResponse)
+async def get_kitchen_capacity(
+    restaurant: str = Query(..., min_length=1, max_length=120),
+    slot_time: Optional[datetime] = Query(default=None),
+) -> KitchenCapacityResponse:
+    target_dt = slot_time.astimezone(settings.timezone) if slot_time else engine.sim_clock
+    return engine.timely_ordering.kitchen_capacity.get_status(restaurant, target_dt)
+
+
+@app.get("/scheduling/orders/{order_id}", response_model=ScheduledOrderDetailResponse)
+async def get_scheduled_order(order_id: str) -> ScheduledOrderDetailResponse:
+    try:
+        plan, meta = engine.get_scheduled_order_detail(order_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return ScheduledOrderDetailResponse(
+        plan=plan,
+        eta=meta["eta"],
+        prediction=meta["prediction"],
+    )
+
+
+@app.post("/scheduling/estimate", response_model=ScheduleEstimateResponse)
+async def estimate_schedule(payload: ScheduleEstimateRequest) -> ScheduleEstimateResponse:
+    restaurant_name = payload.restaurant
+    food_name = payload.food_item
+    location_name = payload.location
+    kpt_override = payload.kpt_mins
+
+    if payload.restaurant_id:
+        rest_item = catalogue_service.get_restaurant(payload.restaurant_id)
+        if rest_item is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown restaurant_id: {payload.restaurant_id}",
+            )
+        if restaurant_name and restaurant_name.strip().lower() != rest_item.name.strip().lower():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"restaurant '{restaurant_name}' does not match restaurant_id '{payload.restaurant_id}'",
+            )
+        restaurant_name = rest_item.name
+        if kpt_override is None and not payload.menu_item_id:
+            kpt_override = rest_item.estimated_kpt_mins
+
+    if payload.menu_item_id:
+        menu_item = catalogue_service.get_menu_item(payload.menu_item_id)
+        if menu_item is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown menu_item_id: {payload.menu_item_id}",
+            )
+        if payload.restaurant_id and menu_item.restaurant_id != payload.restaurant_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"menu_item_id '{payload.menu_item_id}' does not belong to restaurant_id '{payload.restaurant_id}'",
+            )
+        if food_name and food_name.strip().lower() != menu_item.name.strip().lower():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"food_item '{food_name}' does not match menu_item_id '{payload.menu_item_id}'",
+            )
+        food_name = menu_item.name
+        if kpt_override is None:
+            kpt_override = menu_item.estimated_kpt_mins
+
+    if payload.location_id:
+        loc_item = catalogue_service.get_location(payload.location_id)
+        if loc_item is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown location_id: {payload.location_id}",
+            )
+        if location_name and location_name.strip().lower() != loc_item.gate_name.strip().lower():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"location '{location_name}' does not match location_id '{payload.location_id}'",
+            )
+        location_name = loc_item.gate_name
+
+    assert restaurant_name is not None and food_name is not None and location_name is not None
+    intel = build_rule_based_food_intelligence(
+        restaurant=restaurant_name,
+        food_item=food_name,
+        campus_location=location_name,
+    )
+    kpt = kpt_override if kpt_override is not None else intel.estimated_kpt_mins
+    transit = payload.transit_mins if payload.transit_mins is not None else 5.0
+    target_dt = payload.target_time.astimezone(settings.timezone) if payload.target_time else None
+    est = engine.timely_ordering.estimate_schedule(
+        restaurant=restaurant_name,
+        food_item=food_name,
+        sim_now=engine.sim_clock,
+        target_dt=target_dt,
+        kpt_mins=kpt,
+        min_kpt_mins=intel.minimum_kpt_mins,
+        max_kpt_mins=intel.maximum_kpt_mins,
+        transit_mins=transit,
+    )
+    return est.model_copy(update={"freshness_limit_mins": intel.freshness_limit_mins})
+
+
+@app.post("/scheduling/reschedule", response_model=ScheduleActionResponse)
+async def reschedule_order(payload: RescheduleOrderRequest) -> ScheduleActionResponse:
+    try:
+        plan = await engine.reschedule_scheduled_order(
+            order_id=payload.order_id,
+            new_target_time=payload.new_target_time,
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CapacityConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(exc), "alternative_slots": exc.alternative_slots},
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValidationDomainError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"message": str(exc), "alternative_slots": exc.alternative_slots},
+        ) from exc
+
+    await manager.broadcast(engine.get_snapshot())
+    return ScheduleActionResponse(
+        success=True,
+        order_id=plan.order_id,
+        schedule_status=plan.schedule_status,
+        message=f"Rescheduled {plan.order_id} to target {plan.target_time}",
+        plan=plan,
+    )
+
+
+def _enforce_order_cancellation_auth(
+    order_id: str,
+    x_customer_session: Optional[str],
+    x_admin_key: Optional[str],
+) -> None:
+    """Enforce strict customer session (or admin) ownership before cancellation."""
+    existing = engine.orders.get(order_id)
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Order '{order_id}' not found",
+        )
+    if settings.admin_api_key and x_admin_key and hmac.compare_digest(
+        x_admin_key.strip(), settings.admin_api_key
+    ):
+        return
+    if x_customer_session is None or not x_customer_session.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="X-Customer-Session header is required to cancel an order.",
+        )
+    cleaned = x_customer_session.strip()[:128]
+    if not existing.customer_session_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Order has no customer session ownership and cannot be cancelled via public endpoints.",
+        )
+    if not hmac.compare_digest(cleaned, existing.customer_session_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Order belongs to a different customer session.",
+        )
+
+
+@app.post("/scheduling/cancel", response_model=ScheduleActionResponse)
+async def cancel_scheduled_order(
+    payload: CancelScheduledOrderRequest,
+    x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> ScheduleActionResponse:
+    _enforce_order_cancellation_auth(payload.order_id, x_customer_session, x_admin_key)
+    try:
+        plan = await engine.cancel_scheduled_order(payload.order_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    await manager.broadcast(engine.get_snapshot())
+    return ScheduleActionResponse(
+        success=True,
+        order_id=plan.order_id,
+        schedule_status=plan.schedule_status,
+        message=f"Cancelled scheduled order {plan.order_id} and released slot reservations",
+        plan=plan,
+    )
+
+
+@app.get("/environment/status", response_model=EnvironmentStatusResponse)
+async def get_environment_status() -> EnvironmentStatusResponse:
+    stats = await cache_manager.get_stats()
+    return await environment_manager.get_status_payload(cache_stats=stats)
+
+
+@app.get("/environment/traffic", response_model=TrafficEndpointResponse)
+async def get_environment_traffic(
+    lat: float = Query(default=17.5165, ge=-90.0, le=90.0),
+    lon: float = Query(default=78.6272, ge=-180.0, le=180.0),
+) -> TrafficEndpointResponse:
+    return await environment_manager.get_traffic_payload(lat=lat, lon=lon)
+
+
+@app.get("/environment/weather", response_model=WeatherEndpointResponse)
+async def get_environment_weather(
+    lat: float = Query(default=17.5205, ge=-90.0, le=90.0),
+    lon: float = Query(default=78.6312, ge=-180.0, le=180.0),
+    target_time: Optional[datetime] = Query(default=None),
+) -> WeatherEndpointResponse:
+    return await environment_manager.get_weather_payload(
+        lat=lat, lon=lon, target_time=target_time
+    )
+
+
+async def _compute_restaurant_pulse_payload(
+    restaurant_id: str,
+    restaurant_name: str,
+    restaurant_address: str,
+    coords: list[float],
+    include_demo: bool = False,
+) -> RestaurantPulseResponse:
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=restaurant_name,
+        branch_hint=restaurant_address,
+        coords=coords,
+    )
+    pulse_agg, _ = await review_engine.get_pulse(
+        restaurant_name=restaurant_name,
+        restaurant_branch_id=branch_id,
+        sim_eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
+        food_item=None,
+        include_demo=include_demo,
+        restaurant_id=restaurant_id,
+    )
+    telemetry = await review_repository.get_operational_metrics(
+        normalize_restaurant_slug(restaurant_name)
+    )
+    return RestaurantPulseResponse(
+        restaurant_id=restaurant_id,
+        restaurant_name=restaurant_name,
+        live_pulse_score=pulse_agg.live_pulse_score,
+        lifetime_avg_rating=pulse_agg.lifetime_avg_rating,
+        review_tags=pulse_agg.review_tags,
+        eligible_count=pulse_agg.eligible_count,
+        confidence=pulse_agg.confidence,
+        preparation_performance=(
+            telemetry
+            if isinstance(telemetry, dict)
+            else telemetry.model_dump(mode="json")
+        ),
+        contains_demo_data=pulse_agg.contains_demo_data,
+    )
+
+
+def _to_order_detail_view(rec: Any) -> OrderDetailView:
+    base = rec.to_dict(engine.sim_clock)
+    rider = engine.riders.get(rec.rider_id) if rec.rider_id else None
+    return OrderDetailView(
+        **base,
+        kpt_total_mins=round(rec.kpt_total_mins, 2),
+        freshness_violated=rec.freshness_violated,
+        pool_id=rec.pool_id,
+        executed_algorithm=rec.executed_algorithm,
+        rider_coords=(
+            [round(rider.lat, 6), round(rider.lon, 6)]
+            if rider is not None
+            else None
+        ),
+        route_coords=[list(pt) for pt in rec.route_coords],
+        restaurant_id=rec.restaurant_id,
+        menu_item_id=rec.menu_item_id,
+        location_id=rec.location_id,
+        campus_zone_id=rec.campus_zone_id,
+        price_inr=rec.price_inr,
+        dietary_type=rec.dietary_type,  # type: ignore[arg-type]
+    )
+
+
+@app.get("/restaurants", response_model=RestaurantsListResponse)
+async def list_restaurants(
+    cuisine: Optional[str] = Query(default=None, max_length=64),
+    available_only: bool = Query(default=True),
+    include_demo_pulse: bool = Query(default=False),
+) -> RestaurantsListResponse:
+    entries = catalogue_service.list_restaurants(cuisine=cuisine, available_only=available_only)
+    all_reviews = await review_repository.list_all_reviews_for_summary(
+        verified_only=True,
+        include_demo=include_demo_pulse,
+    )
+    by_rest: dict[str, list[Any]] = {}
+    for rev in all_reviews:
+        by_rest.setdefault(rev.restaurant_id, []).append(rev)
+        by_rest.setdefault(rev.restaurant_branch_id, []).append(rev)
+
+    enriched = []
+    for r in entries:
+        pulse = await _compute_restaurant_pulse_payload(
+            restaurant_id=r.restaurant_id,
+            restaurant_name=r.name,
+            restaurant_address=r.address,
+            coords=r.coords,
+            include_demo=include_demo_pulse,
+        )
+        branch_id = build_restaurant_branch_id(
+            restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+        )
+        seen_ids: set[str] = set()
+        rest_rows = []
+        for row in by_rest.get(r.restaurant_id, []) + by_rest.get(branch_id, []):
+            if row.review_id not in seen_ids:
+                seen_ids.add(row.review_id)
+                rest_rows.append(row)
+        rev_summary = build_review_summary_from_records(
+            rest_rows,
+            restaurant_id=r.restaurant_id,
+            menu_item_id=None,
+            eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
+        )
+        enriched.append(
+            r.model_copy(
+                update={
+                    "live_pulse_score": pulse.live_pulse_score,
+                    "review_tags": pulse.review_tags,
+                    "review_summary": rev_summary,
+                }
+            )
+        )
+    return RestaurantsListResponse(restaurants=enriched, total=len(enriched))
+
+
+@app.get("/restaurants/{restaurant_id}", response_model=RestaurantDetailResponse)
+async def get_restaurant_detail(
+    restaurant_id: str,
+    include_demo_pulse: bool = Query(default=False),
+) -> RestaurantDetailResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    menu = catalogue_service.get_menu(r.restaurant_id, available_only=False)
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        verified_only=True,
+        include_demo=include_demo_pulse,
+    )
+    rest_summary = build_review_summary_from_records(
+        all_rows,
+        restaurant_id=r.restaurant_id,
+        menu_item_id=None,
+        eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
+    )
+    by_item: dict[str, list[Any]] = {}
+    for row in all_rows:
+        if row.menu_item_id:
+            by_item.setdefault(row.menu_item_id, []).append(row)
+    enriched_menu = [
+        item.model_copy(
+            update={
+                "review_summary": build_review_summary_from_records(
+                    by_item.get(item.item_id, []),
+                    restaurant_id=r.restaurant_id,
+                    menu_item_id=item.item_id,
+                    eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
+                )
+            }
+        )
+        for item in menu
+    ]
+    pulse = await _compute_restaurant_pulse_payload(
+        restaurant_id=r.restaurant_id,
+        restaurant_name=r.name,
+        restaurant_address=r.address,
+        coords=r.coords,
+        include_demo=include_demo_pulse,
+    )
+    summary = r.model_copy(
+        update={
+            "live_pulse_score": pulse.live_pulse_score,
+            "review_tags": pulse.review_tags,
+            "review_summary": rest_summary,
+        }
+    )
+    return RestaurantDetailResponse(restaurant=summary, menu=enriched_menu, pulse=pulse)
+
+
+@app.get("/restaurants/{restaurant_id}/menu", response_model=RestaurantMenuResponse)
+async def get_restaurant_menu(
+    restaurant_id: str,
+    category: Optional[str] = Query(default=None, max_length=64),
+    dietary_type: Optional[DietaryType] = Query(default=None),
+    available_only: bool = Query(default=True),
+) -> RestaurantMenuResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    items = catalogue_service.get_menu(
+        r.restaurant_id,
+        category=category,
+        dietary_type=dietary_type,
+        available_only=available_only,
+    )
+    branch_id = build_restaurant_branch_id(
+        restaurant_name=r.name, branch_hint=r.address, coords=r.coords
+    )
+    all_rows = await review_repository.list_all_reviews_for_summary(
+        restaurant_id=r.restaurant_id,
+        restaurant_branch_id=branch_id,
+        verified_only=True,
+        include_demo=False,
+    )
+    by_item: dict[str, list[Any]] = {}
+    for row in all_rows:
+        if row.menu_item_id:
+            by_item.setdefault(row.menu_item_id, []).append(row)
+    enriched_items = [
+        item.model_copy(
+            update={
+                "review_summary": build_review_summary_from_records(
+                    by_item.get(item.item_id, []),
+                    restaurant_id=r.restaurant_id,
+                    menu_item_id=item.item_id,
+                    eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
+                )
+            }
+        )
+        for item in items
+    ]
+    return RestaurantMenuResponse(
+        restaurant_id=r.restaurant_id,
+        restaurant_name=r.name,
+        items=enriched_items,
+        total=len(enriched_items),
+    )
+
+
+@app.get("/categories", response_model=CategoriesListResponse)
+async def list_categories(available_only: bool = Query(default=True)) -> CategoriesListResponse:
+    cats = catalogue_service.list_categories(available_only=available_only)
+    return CategoriesListResponse(categories=cats, total=len(cats))
+
+
+@app.get("/search", response_model=SearchResponse)
+async def search_catalogue(
+    q: str = Query(default="", max_length=120),
+    cuisine: Optional[str] = Query(default=None, max_length=64),
+    category: Optional[str] = Query(default=None, max_length=64),
+    available_only: bool = Query(default=True),
+) -> SearchResponse:
+    restaurants, items = catalogue_service.search(
+        q=q,
+        cuisine=cuisine,
+        category=category,
+        available_only=available_only,
+    )
+    return SearchResponse(
+        query=q.strip(),
+        restaurants=restaurants,
+        items=items,
+        total_restaurants=len(restaurants),
+        total_items=len(items),
+    )
+
+
+@app.get("/locations", response_model=CampusLocationsResponse)
+async def list_locations(
+    zone_id: Optional[str] = Query(default=None, max_length=64),
+) -> CampusLocationsResponse:
+    locs = catalogue_service.list_locations(zone_id=zone_id)
+    return CampusLocationsResponse(locations=locs, total=len(locs))
+
+
+@app.post("/orders/{order_id}/cancel", response_model=CancelOrderResponse)
+async def cancel_order(
+    order_id: str,
+    x_customer_session: Optional[str] = Header(default=None, alias="X-Customer-Session"),
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+) -> CancelOrderResponse:
+    _enforce_order_cancellation_auth(order_id, x_customer_session, x_admin_key)
+    try:
+        order, _ = await engine.cancel_order(order_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    await manager.broadcast(engine.get_snapshot())
+    return CancelOrderResponse(
+        success=True,
+        order_id=order.order_id,
+        state=order.state,
+        cancelled_at=order.cancelled_dt.isoformat() if order.cancelled_dt else None,
+        message=f"Cancelled scheduled order {order.order_id} and released slot reservations",
+    )
+
+
+@app.get("/orders", response_model=OrderListResponse)
+async def list_orders(
+    status_group: Optional[str] = Query(
+        default="all", pattern="^(all|active|scheduled|completed|cancelled)$"
+    ),
+    state: Optional[OrderState] = Query(default=None),
+) -> OrderListResponse:
+    all_orders = list(engine.orders.values())
+    counts = {
+        "total": len(all_orders),
+        "active": sum(
+            1
+            for o in all_orders
+            if o.state
+            in (
+                OrderState.KOT_FIRED_PREPARING,
+                OrderState.RIDER_WAITING_AT_RESTAURANT,
+                OrderState.OUT_FOR_DELIVERY,
+            )
+        ),
+        "scheduled": sum(1 for o in all_orders if o.state == OrderState.SCHEDULED_HOLD),
+        "completed": sum(1 for o in all_orders if o.state == OrderState.DELIVERED),
+        "cancelled": sum(1 for o in all_orders if o.state == OrderState.CANCELLED),
+    }
+
+    filtered = all_orders
+    if state is not None:
+        filtered = [o for o in filtered if o.state == state]
+    elif status_group == "active":
+        filtered = [
+            o
+            for o in filtered
+            if o.state
+            in (
+                OrderState.KOT_FIRED_PREPARING,
+                OrderState.RIDER_WAITING_AT_RESTAURANT,
+                OrderState.OUT_FOR_DELIVERY,
+            )
+        ]
+    elif status_group == "scheduled":
+        filtered = [o for o in filtered if o.state == OrderState.SCHEDULED_HOLD]
+    elif status_group == "completed":
+        filtered = [o for o in filtered if o.state == OrderState.DELIVERED]
+    elif status_group == "cancelled":
+        filtered = [o for o in filtered if o.state == OrderState.CANCELLED]
+
+    views = [_to_order_detail_view(o) for o in reversed(filtered)]
+    return OrderListResponse(orders=views, total=len(views), counts=counts)
+
+
+@app.get("/orders/{order_id}", response_model=OrderDetailView)
+async def get_order_detail(order_id: str) -> OrderDetailView:
+    rec = engine.orders.get(order_id)
+    if rec is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown order_id: {order_id}",
+        )
+    return _to_order_detail_view(rec)
+
+
+@app.get("/restaurants/{restaurant_id}/pulse", response_model=RestaurantPulseResponse)
+async def get_restaurant_pulse(
+    restaurant_id: str,
+    include_demo: bool = Query(default=False),
+) -> RestaurantPulseResponse:
+    r = catalogue_service.get_restaurant(restaurant_id)
+    if r is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    return await _compute_restaurant_pulse_payload(
+        restaurant_id=r.restaurant_id,
+        restaurant_name=r.name,
+        restaurant_address=r.address,
+        coords=r.coords,
+        include_demo=include_demo,
+    )
+
+
+@app.get("/pooling/eligible", response_model=EligiblePoolingResponse)
+async def get_eligible_pooling_opportunities(
+    restaurant_id: Optional[str] = Query(default=None, max_length=64),
+    location_id: Optional[str] = Query(default=None, max_length=64),
+) -> EligiblePoolingResponse:
+    target_rest = catalogue_service.get_restaurant(restaurant_id) if restaurant_id else None
+    if restaurant_id is not None and target_rest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown restaurant_id: {restaurant_id}",
+        )
+    target_loc = catalogue_service.get_location(location_id) if location_id else None
+    if location_id is not None and target_loc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown location_id: {location_id}",
+        )
+
+    opportunities: list[EligiblePoolingOpportunity] = []
+    eligible_count = 0
+    cfg = ClusteringConfig()
+
+    for rider in engine.riders.values():
+        if rider.state == RiderState.IDLE or not rider.pooled_order_ids:
+            continue
+        batch = [
+            engine.orders[oid]
+            for oid in rider.pooled_order_ids
+            if oid in engine.orders and engine.orders[oid].state != OrderState.DELIVERED
+        ]
+        if not batch:
+            continue
+
+        rem_cap = max(0, rider.carrying_capacity - len(batch))
+        min_fresh = round(min(o.freshness_remaining_mins for o in batch), 2)
+        zones = sorted({o.campus_zone_id or "ZONE_CAMPUS_GENERAL" for o in batch})
+        pool_rec = engine.pool_manager.get_pool_for_rider(rider.rider_id)
+
+        eligible = rem_cap > 0 and min_fresh >= 10.0
+        reason = (
+            f"{rem_cap} slot(s) open with min freshness {min_fresh}m"
+            if eligible
+            else ("Rider at max carrying capacity" if rem_cap == 0 else f"Tight freshness remaining ({min_fresh}m)")
+        )
+
+        if eligible and target_rest is not None and target_loc is not None:
+            new_pt = ClusterOrderPoint(
+                order_id="CANDIDATE",
+                restaurant=target_rest.name,
+                location=target_loc.gate_name,
+                restaurant_coords=target_rest.coords,
+                drop_coords=target_loc.coords,
+            )
+            existing_pts = [
+                ClusterOrderPoint(
+                    order_id=o.order_id,
+                    restaurant=o.restaurant,
+                    location=o.location,
+                    restaurant_coords=o.route_coords[0],
+                    drop_coords=o.route_coords[-1],
+                )
+                for o in batch
+            ]
+            matches = find_geographic_pool_candidates(new_pt, existing_pts, config=cfg)
+            if not matches:
+                eligible = False
+                reason = "Outside campus gate/restaurant clustering radius"
+
+        if eligible:
+            eligible_count += 1
+
+        opportunities.append(
+            EligiblePoolingOpportunity(
+                rider_id=rider.rider_id,
+                pool_id=pool_rec.pool_id if pool_rec else None,
+                rider_state=rider.state.value,
+                current_order_ids=[o.order_id for o in batch],
+                restaurants=sorted({o.restaurant for o in batch}),
+                drop_locations=sorted({o.location for o in batch}),
+                campus_zone_ids=zones,
+                remaining_capacity=rem_cap,
+                min_freshness_remaining_mins=min_fresh,
+                eligible_for_pooling=eligible,
+                reason=reason,
+            )
+        )
+
+    return EligiblePoolingResponse(
+        active_algorithm=engine.active_algorithm.value,
+        opportunities=opportunities,
+        total_eligible_riders=eligible_count,
+    )
 
 
 @app.websocket("/ws/simulation")
 async def websocket_simulation(websocket: WebSocket) -> None:
+    origin = websocket.headers.get("origin")
+    if origin is not None and origin not in settings.frontend_origins:
+        logger.warning("Rejected WebSocket connection from unauthorized origin: %s", origin)
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
     await manager.connect(websocket)
     try:
         await websocket.send_json(engine.get_snapshot())
         while True:
             message = await websocket.receive_text()
             if message.strip().upper() == "RESET":
+                ws_admin_key = websocket.headers.get("x-admin-key") or websocket.query_params.get("admin_key")
+                try:
+                    _enforce_chaos_guard(ws_admin_key)
+                except HTTPException as exc:
+                    await websocket.send_json({"type": "error", "detail": exc.detail})
+                    continue
+                _idempotency_cache.clear()
                 await engine.reset()
                 await manager.broadcast(engine.get_snapshot())
     except WebSocketDisconnect:

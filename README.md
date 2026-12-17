@@ -1,91 +1,110 @@
-# ZestFlow
+# ZestFlow — Intelligent Campus Food Delivery & Logistics Simulator
 
-**ZestFlow** is an event-driven, real-time campus food delivery and logistics simulator built with **FastAPI** and **WebSockets** (with a **React-Leaflet** frontend developed independently against the shared contract).
+**Timely Ordering, Freshness-Constrained Food Pooling & Live Kitchen Quality Intelligence at ₹0 Hosting Cost**
 
----
-
-## Implementation Status (Phase 1)
-
-### Implemented (Verified in Phase 1)
-- **Standardized REST & WebSocket API:** `GET /health`, `GET /simulation/state`, `POST /simulation/start|pause|reset`, `POST /orders/create` (`HTTP 201`), `POST /chaos/traffic`, `POST /chaos/kitchen-delay`, `POST /chaos/spawn-pool-order`, and `WS /ws/simulation` (1000ms broadcast loop).
-- **Authoritative Shared Contract:** Strict JSON Schema ([contracts/simulation.schema.json](contracts/simulation.schema.json)) and API reference ([docs/API_CONTRACT.md](docs/API_CONTRACT.md)).
-- **Simulation State Machine:** `asyncio.Lock`-protected discrete-time engine with:
-  - Order states: `SCHEDULED_HOLD`, `KOT_FIRED_PREPARING`, `RIDER_WAITING_AT_RESTAURANT`, `OUT_FOR_DELIVERY`, `DELIVERED`.
-  - Rider states: `IDLE`, `EN_ROUTE_TO_PICKUP`, `RIDER_WAITING_AT_RESTAURANT`, `OUT_FOR_DELIVERY`.
-  - Reverse-scheduled KOT trigger (`T_trigger = T_target - (KPT + Transit + Buffer)`).
-  - Piecewise dynamic ETA calculation and smooth segment interpolation along `route_coords` divided by `segment_traffic_multipliers`.
-  - Strict Pydantic validation and explicit HTTP `404` / `409` / `422` error handling (`route_version` conflict checks, out-of-range `segment_index` rejection, state-transition guards).
-  - Configurable CORS (`http://localhost:5173`, `http://127.0.0.1:5173`), `Asia/Kolkata` timestamps, and explicit `SIM_DEMO_MODE` temporary route fixtures (`backend/sim/fixtures.py`).
-
-### Partial / Provisional (Phase 1 Placeholders)
-- **`active_algorithm` Enum (`A_STAR` / `GREEDY_BEST_FIRST`):** Preserved in the contract and toggled by active order threshold (`>= 4` orders), acting solely as a state-machine mode indicator in Phase 1. Genuine A* and GBFS graph search implementations are planned for Phase 2/3.
-- **Provisional Pooling:** Batches up to 3 orders only when `freshness_limit_mins >= 20` **and** pickup/drop-off coordinates are spatially compatible (preventing unrelated routes from pooling).
-- **Temporary Route Geometry:** Hardcoded campus demo fixtures in `backend/sim/fixtures.py` are used only when `SIM_DEMO_MODE=true` and explicit coordinates are omitted.
-- **Unavailable Review Signals:** `live_pulse_score` is always `null` and `review_tags` is always `[]` in Phase 1.
-
-### Planned (Phases 2–4)
-- OpenStreetMap Nominatim geocoding and OSRM street-level routing (`backend/agents/`).
-- Gemini Search Grounding for dish KPT & perishability estimation.
-- Genuine Freshness-Constrained A* and GBFS graph search + multi-order pooling optimizer (`backend/core/`).
-- Rolling 48-Hour Exponential Decay Live-Pulse review scoring and SQLite persistence (`backend/database/`).
-- React-Leaflet frontend integration (`frontend/`).
+- **Live Application:** [https://zestflow-frontend-lovat.vercel.app](https://zestflow-frontend-lovat.vercel.app)
+- **Live Backend API & Swagger:** [https://zestflow-backend-cz6m.onrender.com/docs](https://zestflow-backend-cz6m.onrender.com/docs)
+- **Live WebSocket Stream:** `wss://zestflow-backend-cz6m.onrender.com/ws/simulation`
+- **Integrated Release:** `251f615` (`integration/production`) | **Automated Tests:** `235 / 235` passing (`88` Frontend + `147` Backend)
 
 ---
 
-## Repository Structure
+## 1. Project Overview & Problem Statement
+
+Conventional food delivery platforms are built for immediate ("ASAP") dispatch. On college campuses, concentrated lecture breaks create sudden order spikes that cause:
+1. **Unpredictable Delivery Times:** Riders wait idle at kitchens or arrive while students are still in class.
+2. **Inefficient Coordination:** Orders going to adjacent hostel gates are dispatched separately instead of batched.
+3. **Freshness Degradation:** Temperature-sensitive dishes (ice cream `15m`, dosa `25m`, biryani `35m`) are treated identically.
+4. **Static Ratings:** Lifetime star averages mask real-time kitchen bottlenecks happening right now.
+
+**ZestFlow** solves these with a backend-authoritative, event-driven simulation and delivery platform running at `10x` simulation speed (`Asia/Kolkata`, `+05:30`) over a `1000ms` WebSocket loop.
+
+---
+
+## 2. Core Innovations
+
+1. **Timely Ordering & Reverse KOT Scheduling:** Students select *when* they want food delivered (`target_time` synced to `snapshot.sim_time`). `KOTScheduler` fires kitchen tickets backwards:
+   $$T_{\text{KOT}} = T_{\text{target}} - \left(\max(\text{KPT}, \text{Approach}) + \text{Transit} + 1.5\text{m Handover} + 2.5\text{m Buffer}\right)$$
+   Achieves `-2.50m` to `+0.50m` accuracy inside the `±5.0m` punctuality tolerance in controlled normal/moderate disruption tests without holding cooked food.
+2. **Freshness-Constrained Food Pooling:** Batches up to `3` compatible orders per rider by campus gate zone while enforcing per-dish perishability limits.
+3. **Dynamic A\* & GBFS Decision Strategies:** `backend/core/graph_search.py` implements `dijkstra`, `astar_search`, and `greedy_best_first_search` over the OSRM-backed **logistics stop graph**. `SimulationEngine` switches `A_STAR` → `GREEDY_BEST_FIRST` at `>= 4` active zone orders and recovers automatically when load drops.
+4. **48-Hour Exponentially Time-Decayed Kitchen Pulse:** Verified delivery reviews in SQLite (`zestflow_reviews.db`) are weighted by `exp(-lambda * age_hours)` with a 6-hour half-life (`INSUFFICIENT_DATA` when empty—no fabricated ratings).
+5. **Piecewise Dynamic ETA & Real-World Routing:** Combines OpenStreetMap Nominatim geocoding, OSRM road-following polylines, Open-Meteo weather multipliers, and simulated `1.5m` gate handover.
+
+---
+
+## 3. System Architecture
+
+![ZestFlow System Architecture](docs/presentation/diagrams/01_system_architecture.png)
+
+- **Frontend (`frontend/`):** React 19, TypeScript, Vite, Tailwind CSS, Zustand, Zod runtime validation, React-Leaflet (`Vercel Hobby`, `$0/month`).
+- **Backend (`backend/`):** Python 3, FastAPI, single-worker Uvicorn (`--workers 1`), `asyncio.Lock` `SimulationEngine`, `aiosqlite` (`zestflow_reviews.db`, `zestflow_schedules.db`, `zestflow_cache.db`) (`Render Free`, `$0/month`).
+- **External APIs:** OpenStreetMap Nominatim, OSRM Driving Routes, Open-Meteo Weather (optional feature-flagged Gemini & TomTom).
+
+---
+
+## 4. Repository Structure
 
 ```text
 ZestFlow/
-├── backend/
-│   ├── main.py                 # FastAPI app, single simulation loop task, REST & WS endpoints
-│   ├── config.py               # Environment configuration (CORS, port, time scale, demo mode)
-│   ├── models/
-│   │   ├── requests.py         # Strict Pydantic request validators
-│   │   └── responses.py        # Contract response models & state enums
-│   ├── sim/
-│   │   ├── fixtures.py         # Explicit Phase 1 temporary demo route fixtures
-│   │   └── state_machine.py    # SimulationEngine, state transitions, piecewise ETA
-│   ├── agents/                 # Reserved for Phase 2 map & AI grounding agents
-│   ├── core/                   # Reserved for Phase 2/3 graph search & pooling algorithms
-│   ├── database/               # Reserved for Phase 2/3 SQLite persistence
-│   ├── tests/                  # Automated pytest suite
-│   ├── requirements.txt
-│   └── .env.example
-├── frontend/                   # React-Leaflet UI workspace (Person 2)
-├── contracts/
-│   └── simulation.schema.json  # Authoritative JSON Schema for WebSocket & state snapshots
+├── backend/                  # FastAPI, SimulationEngine, algorithms, SQLite, pytest (147 tests)
+├── frontend/                 # React 19 + TypeScript + React-Leaflet + Vitest (88 tests)
+├── contracts/                # Shared JSON schemas (simulation.schema.json)
 ├── docs/
-│   ├── API_CONTRACT.md
-│   ├── ARCHITECTURE.md
-│   ├── DEVELOPMENT_PHASES.md
-│   ├── PROJECT_PLAN.md
-│   └── TEAM_RESPONSIBILITIES.md
-├── .gitignore
+│   ├── presentation/         # 15-slide PPTX, PDF, speaker notes, 8 SVG/PNG diagrams
+│   ├── submission/           # Hackathon abstract, innovation summary, contributions, checklist
+│   ├── API_CONTRACT.md       # REST & WebSocket contract
+│   ├── FINAL_RELEASE_REPORT.md
+│   └── PROJECT_COMPLETION_REPORT.md
 └── README.md
 ```
 
 ---
 
-## Running the Backend Locally
+## 5. Local Installation & Running
 
-1. **Install dependencies:**
-   ```bash
-   pip install -r backend/requirements.txt
-   ```
+### Backend
+```bash
+cd backend
+pip install -r requirements.txt
+# Copy .env.example to .env and adjust if needed
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1
+```
 
-2. **Optional environment configuration:**
-   ```bash
-   cp backend/.env.example backend/.env
-   ```
+### Frontend
+```bash
+cd frontend
+npm ci
+# Copy .env.example to .env.local (VITE_API_BASE_URL=http://localhost:8000, VITE_WS_URL=ws://localhost:8000/ws/simulation)
+npm run dev
+```
 
-3. **Start the FastAPI server** (from inside `backend/`):
-   ```bash
-   cd backend
-   uvicorn main:app --reload --port 8000
-   ```
+### Environment Variables
+- **Backend (`backend/.env.example`):** `PORT`, `FRONTEND_ORIGINS`, `ADMIN_API_KEY`, `CHAOS_ENABLED`, `DATABASE_PATH`, `MAX_REQUEST_BODY_BYTES`, `GEMINI_ENABLED`, `TOMTOM_ENABLED`, `OFFLINE_DEMO_MODE`.
+- **Frontend (`frontend/.env.example`):** `VITE_API_BASE_URL`, `VITE_WS_URL`. *(Never expose `ADMIN_API_KEY` in `VITE_*` variables.)*
 
-4. **Run the automated test suite** (from inside `backend/`):
-   ```bash
-   cd backend
-   pytest -v
-   ```
+---
+
+## 6. Testing & Verification Results (`235 / 235` Passed)
+
+- **Backend (`cd backend && python -m pytest -q --tb=short`):** **`147 passed, 3 warnings`**
+- **Frontend (`cd frontend && npm run lint && npm run typecheck && npm run test && npm run build && npm run format:check`):** **`88 / 88 passed`** (`15` test files), `0` lint/typecheck/format errors.
+
+---
+
+## 7. Security & Known Limitations
+
+- **Security:** `X-Customer-Session` ownership checks (`401`/`403`/`404`) on cancellation & verified reviews, `CHAOS_ENABLED=false` + `ADMIN_API_KEY` on operator controls, explicit `FRONTEND_ORIGINS` CORS & `WS 1008` origin guard, `256 KiB` body limit (`413`).
+- **Known Limitations:**
+  - Simulation platform rather than live commercial rider fleet.
+  - Render Free spins down after 15 minutes idle (~30–35s cold start) and uses ephemeral SQLite storage (resets on spin-down/redeploy).
+  - Public chaos controls are disabled in production (`CHAOS_ENABLED=false`); use local mode for surge/chaos demos.
+
+---
+
+## 8. Presentation, Submission & Team Placeholders
+
+- **Presentation:** [ZestFlow_Hackathon_Presentation.pptx](docs/presentation/ZestFlow_Hackathon_Presentation.pptx) | [ZestFlow_Hackathon_Presentation.pdf](docs/presentation/ZestFlow_Hackathon_Presentation.pdf)
+- **Live Demo & Contingency:** [LIVE_DEMO_SCRIPT.md](docs/LIVE_DEMO_SCRIPT.md) | [DEMO_CONTINGENCY_PLAN.md](docs/DEMO_CONTINGENCY_PLAN.md)
+- **Submission & Handover:** [HACKATHON_SUBMISSION.md](docs/submission/HACKATHON_SUBMISSION.md) | [FINAL_RELEASE_REPORT.md](docs/FINAL_RELEASE_REPORT.md) | [PROJECT_COMPLETION_REPORT.md](docs/PROJECT_COMPLETION_REPORT.md)
+- **Team:** `[Team Name Placeholder]` — **Person 1:** Saravana *(Backend, Algorithms, Scheduling, Security)* | **Person 2:** Nallu Venkata Dheeraj *(Frontend, UI/UX, WebSocket, Integration)*
