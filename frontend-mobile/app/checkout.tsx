@@ -1,0 +1,660 @@
+import { customerOrders } from '@/services/repositories/customerOrders';
+import { Redirect as ConnectedRedirect } from 'expo-router';
+import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
+import {AppText as ConnectedText} from '@/components/common/AppText';
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
+
+import {
+  AnimatedPressable,
+  AppButton,
+  AppText,
+  BillDetails,
+  CampusPoolInfoSheet,
+  CheckoutHeader,
+  CheckoutOrderSummary,
+  CookingInstructions,
+  CouponCard,
+  CouponSelectionSheet,
+  DeliveryAddressCard,
+  DeliveryEstimateCard,
+  DeliveryInstructions,
+  DeliveryPreferenceCard,
+  DeliveryTimingCard,
+  PaymentMethodCard,
+  PaymentSelectionSheet,
+  PlaceOrderBar,
+  PoolingEligibilityMessage,
+  PoolingETAComparison,
+  PoolingSavingsBanner,
+  SavingsCelebration,
+  SavingsSummaryBanner,
+  ScheduleDeliverySheet,
+  SchedulingEligibilityMessage,
+  ScreenContainer,
+  TimelyOrderingInfoSheet,
+} from '@/components';
+import { useAppTheme, useHaptics } from '@/hooks';
+import {
+  calculateCartBill,
+  demoPoolingService,
+  demoRepository,
+  demoSchedulingService,
+  placeSimulatedOrder,
+  validateCheckout,
+} from '@/services';
+import {
+  useCartStore,
+  useCheckoutStore,
+  useConnectionStore,
+  useLocationStore,
+  useOrderStore,
+} from '@/stores';
+import { colors, radius, spacing } from '@/theme';
+
+export default function CheckoutScreen() {
+  const connected = useCheckoutMode(s=>s.operatingMode==='connected');
+  
+  if (connected) return <ConnectedCheckoutEntry/>;
+  return <LegacyScreen />;
+}
+
+function LegacyScreen() {
+  const { success } = useHaptics();
+  const { palette } = useAppTheme();
+  const [couponSheetVisible, setCouponSheetVisible] = useState(false);
+  const [paymentSheetVisible, setPaymentSheetVisible] = useState(false);
+  const [poolInfoVisible, setPoolInfoVisible] = useState(false);
+  const [scheduleSheetVisible, setScheduleSheetVisible] = useState(false);
+  const [timelyInfoVisible, setTimelyInfoVisible] = useState(false);
+  const [celebrationDismissed, setCelebrationDismissed] = useState(false);
+
+  const operatingMode = useConnectionStore((s) => s.operatingMode);
+  const items = useCartStore((s) => s.items);
+  const activeRestaurantId = useCartStore((s) => s.activeRestaurantId);
+  const appliedCoupon = useCartStore((s) => s.appliedCoupon);
+  const cookingInstructions = useCartStore((s) => s.cookingInstructions);
+  const deliveryDraft = useCartStore((s) => s.deliveryDraft);
+  const applyCoupon = useCartStore((s) => s.applyCoupon);
+  const removeCoupon = useCartStore((s) => s.removeCoupon);
+  const setCookingInstructions = useCartStore((s) => s.setCookingInstructions);
+  const updateDeliveryDraft = useCartStore((s) => s.updateDeliveryDraft);
+  const clearCart = useCartStore((s) => s.clearCart);
+
+  const selectedLocation = useLocationStore((s) => s.selectedLocation);
+  const deliveryPreference = useLocationStore((s) => s.deliveryPreference);
+
+  const selectedPaymentMethod = useCheckoutStore((s) => s.selectedPaymentMethod);
+  const deliveryMode = useCheckoutStore((s) => s.deliveryMode);
+  const deliveryTiming = useCheckoutStore((s) => s.deliveryTiming);
+  const checkoutStatus = useCheckoutStore((s) => s.checkoutStatus);
+  const lastError = useCheckoutStore((s) => s.lastError);
+  const simulationScenario = useCheckoutStore((s) => s.simulationScenario);
+  const poolingQuote = useCheckoutStore((s) => s.poolingQuote);
+  const poolingScenarioOverride = useCheckoutStore((s) => s.poolingScenarioOverride);
+  const needsPoolingReview = useCheckoutStore((s) => s.needsPoolingReview);
+  const selectedDateKey = useCheckoutStore((s) => s.selectedDateKey);
+  const selectedSlotId = useCheckoutStore((s) => s.selectedSlotId);
+  const requestedDeliveryIso = useCheckoutStore((s) => s.requestedDeliveryIso);
+  const lunchBreakPresetId = useCheckoutStore((s) => s.lunchBreakPresetId);
+  const schedulingQuote = useCheckoutStore((s) => s.schedulingQuote);
+  const schedulingScenarioOverride = useCheckoutStore((s) => s.schedulingScenarioOverride);
+  const needsSchedulingReview = useCheckoutStore((s) => s.needsSchedulingReview);
+  const setPaymentMethod = useCheckoutStore((s) => s.setPaymentMethod);
+  const setDeliveryMode = useCheckoutStore((s) => s.setDeliveryMode);
+  const setDeliveryTiming = useCheckoutStore((s) => s.setDeliveryTiming);
+  const setScheduledSlot = useCheckoutStore((s) => s.setScheduledSlot);
+  const setCheckoutStatus = useCheckoutStore((s) => s.setCheckoutStatus);
+  const setSimulationScenario = useCheckoutStore((s) => s.setSimulationScenario);
+  const setLastError = useCheckoutStore((s) => s.setLastError);
+  const setPoolingQuote = useCheckoutStore((s) => s.setPoolingQuote);
+  const setSchedulingQuote = useCheckoutStore((s) => s.setSchedulingQuote);
+  const confirmSchedulingReview = useCheckoutStore((s) => s.confirmSchedulingReview);
+  const confirmPoolingReview = useCheckoutStore((s) => s.confirmPoolingReview);
+  const beginAttempt = useCheckoutStore((s) => s.beginAttempt);
+  const startNewAttempt = useCheckoutStore((s) => s.startNewAttempt);
+  const resetAttempt = useCheckoutStore((s) => s.resetAttempt);
+
+  const addOrder = useOrderStore((s) => s.addOrder);
+  const hasOrderForAttempt = useOrderStore((s) => s.hasOrderForAttempt);
+  const getBookedSlotCount = useOrderStore((s) => s.getBookedSlotCount);
+
+  const restaurant = useMemo(
+    () => (activeRestaurantId ? demoRepository.getRestaurantById(activeRestaurantId) : undefined),
+    [activeRestaurantId],
+  );
+
+  // Ensure stale completed/failed checkout status resets cleanly when entering Checkout
+  useEffect(() => {
+    if (checkoutStatus === 'completed' || checkoutStatus === 'failed') {
+      resetAttempt();
+    }
+    // Run only on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Recalculate pooling quote whenever cart items, restaurant, location, timing, or scenario change
+  useEffect(() => {
+    if (!restaurant || !selectedLocation || items.length === 0) {
+      setPoolingQuote(null, false);
+      return;
+    }
+
+    const nextQuote = demoPoolingService.generateQuote({
+      restaurant,
+      items,
+      deliveryLocation: selectedLocation,
+      deliveryTiming,
+      requestedDeliveryIso: requestedDeliveryIso ?? undefined,
+      scenarioOverride: poolingScenarioOverride,
+    });
+    setPoolingQuote(nextQuote, false);
+  }, [
+    deliveryTiming,
+    items,
+    poolingScenarioOverride,
+    requestedDeliveryIso,
+    restaurant,
+    selectedLocation,
+    setPoolingQuote,
+  ]);
+
+  // Recalculate scheduling quote when scheduled timing is active
+  useEffect(() => {
+    if (
+      deliveryTiming !== 'SCHEDULED' ||
+      !restaurant ||
+      !selectedLocation ||
+      items.length === 0 ||
+      !requestedDeliveryIso
+    ) {
+      setSchedulingQuote(null, false);
+      return;
+    }
+
+    const bookedCount = selectedSlotId
+      ? getBookedSlotCount(restaurant.id, selectedSlotId)
+      : 0;
+    const nextSchedQuote = demoSchedulingService.generateQuote(
+      {
+        restaurant,
+        items,
+        deliveryLocation: selectedLocation,
+        deliveryMode: deliveryMode === 'campus_pool' ? 'CAMPUS_POOL' : 'STANDARD',
+        requestedDeliveryIso,
+        slotId: selectedSlotId ?? undefined,
+        scenarioOverride: schedulingScenarioOverride,
+      },
+      undefined,
+      bookedCount,
+    );
+    setSchedulingQuote(nextSchedQuote, false);
+  }, [
+    deliveryMode,
+    deliveryTiming,
+    getBookedSlotCount,
+    items,
+    requestedDeliveryIso,
+    restaurant,
+    schedulingScenarioOverride,
+    selectedLocation,
+    selectedSlotId,
+    setSchedulingQuote,
+  ]);
+
+  const isPoolActiveAndEligible =
+    deliveryMode === 'campus_pool' &&
+    poolingQuote?.eligibility === 'ELIGIBLE';
+
+  const bill = useMemo(
+    () =>
+      calculateCartBill(
+        items,
+        appliedCoupon,
+        activeRestaurantId,
+        isPoolActiveAndEligible && poolingQuote
+          ? { deliveryChargePaiseOverride: poolingQuote.pooledDeliveryFeePaise }
+          : undefined,
+      ),
+    [activeRestaurantId, appliedCoupon, isPoolActiveAndEligible, items, poolingQuote],
+  );
+
+  const validation = useMemo(
+    () =>
+      validateCheckout({
+        items,
+        activeRestaurantId,
+        appliedCoupon,
+        deliveryLocation: selectedLocation,
+        paymentMethod: selectedPaymentMethod,
+        deliveryMode,
+        deliveryTiming,
+        poolingQuote,
+        schedulingQuote,
+      }),
+    [
+      activeRestaurantId,
+      appliedCoupon,
+      deliveryMode,
+      deliveryTiming,
+      items,
+      poolingQuote,
+      schedulingQuote,
+      selectedLocation,
+      selectedPaymentMethod,
+    ],
+  );
+
+  const isBusy =
+    checkoutStatus === 'validating' ||
+    checkoutStatus === 'processing_payment' ||
+    checkoutStatus === 'creating_order';
+
+  const handlePlaceOrder = async () => {
+    if (isBusy) return;
+
+    if (operatingMode === 'connected') {
+      setLastError(
+        'Use your connected cart to order from the server.',
+      );
+      return;
+    }
+
+    if (deliveryMode === 'campus_pool' && needsPoolingReview) {
+      setLastError('Your Campus Pool estimate changed. Please review and confirm before placing your order.');
+      return;
+    }
+
+    setLastError(null);
+    setCheckoutStatus('validating');
+    const attemptId = beginAttempt();
+
+    setCheckoutStatus('processing_payment');
+    const outcome = await placeSimulatedOrder({
+      submissionAttemptId: attemptId,
+      items,
+      activeRestaurantId,
+      appliedCoupon,
+      deliveryLocation: selectedLocation,
+      deliveryPreference: {
+        ...deliveryPreference,
+        mode: deliveryMode === 'campus_pool' ? 'campus_pool' : 'standard',
+        deliveryInstructions: deliveryDraft.deliveryInstructions,
+        campusLocationId: selectedLocation?.id,
+      },
+      deliveryInstructions: deliveryDraft.deliveryInstructions,
+      cookingInstructions,
+      paymentMethod: selectedPaymentMethod,
+      scenario: simulationScenario,
+      deliveryMode,
+      deliveryTiming,
+      poolingQuote,
+      schedulingQuote,
+      existingOrderForAttempt: hasOrderForAttempt(attemptId),
+      persistOrder: addOrder,
+      clearCartAfterOrder: clearCart,
+    });
+
+    if (outcome.ok) {
+      setCheckoutStatus('completed');
+      success();
+      resetAttempt();
+      router.replace(`/order-confirmation/${outcome.order.id}`);
+      return;
+    }
+
+    setCheckoutStatus('failed');
+    setLastError(outcome.errors[0] ?? 'Unable to place simulated order.');
+    if (outcome.stage === 'payment') {
+      startNewAttempt();
+      setCheckoutStatus('failed');
+      setLastError(outcome.errors[0] ?? 'Simulated payment did not complete.');
+    }
+  };
+
+  if (items.length === 0) {
+    if (checkoutStatus === 'completed') {
+      return (
+        <ScreenContainer edges={['top', 'bottom']} style={styles.root}>
+          <View />
+        </ScreenContainer>
+      );
+    }
+    return (
+      <ScreenContainer edges={['top', 'bottom']} style={styles.root}>
+        <CheckoutHeader onBack={() => router.back()} />
+        <View style={styles.emptyState}>
+          <Ionicons name="bag-outline" size={48} color={colors.text.tertiary} />
+          <AppText variant="h3" align="center">
+            Your cart is empty
+          </AppText>
+          <AppText variant="bodySmall" color={colors.text.secondary} align="center">
+            Add dishes from a restaurant menu before proceeding to checkout.
+          </AppText>
+          <AppButton
+            label="Browse Restaurants"
+            onPress={() => router.replace('/(tabs)/food')}
+          />
+        </View>
+      </ScreenContainer>
+    );
+  }
+
+  return (
+    <ScreenContainer
+      edges={['top']}
+      horizontalPadding={false}
+      backgroundColor={palette.background.canvas}
+      style={styles.root}
+    >
+      <CheckoutHeader
+        restaurantName={restaurant?.name}
+        itemCount={items.reduce((sum, line) => sum + line.quantity, 0)}
+        onBack={() => router.back()}
+        disabled={isBusy}
+      />
+
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.scrollContent}
+        >
+          {appliedCoupon && bill.couponDiscount > 0 && !celebrationDismissed ? (
+            <SavingsCelebration
+              visible
+              savingsAmount={bill.couponDiscount}
+              couponCode={appliedCoupon.code}
+              onDismiss={() => setCelebrationDismissed(true)}
+            />
+          ) : (
+            <SavingsSummaryBanner
+              couponSavings={bill.couponDiscount}
+              poolingSavings={
+                isPoolActiveAndEligible && poolingQuote
+                  ? Math.round(poolingQuote.estimatedSavingsPaise / 100)
+                  : 0
+              }
+            />
+          )}
+
+          <DeliveryAddressCard
+            location={selectedLocation}
+            onChangeLocation={() => router.push('/location')}
+            disabled={isBusy}
+          />
+
+          {restaurant ? (
+            <DeliveryEstimateCard
+              etaMinutes={
+                isPoolActiveAndEligible && poolingQuote
+                  ? poolingQuote.pooledEtaMax
+                  : restaurant.etaMinutesMax
+              }
+              etaRangeLabel={
+                isPoolActiveAndEligible && poolingQuote
+                  ? `${poolingQuote.pooledEtaMin}–${poolingQuote.pooledEtaMax} mins (Campus Pool)`
+                  : `${restaurant.etaMinutesMin}–${restaurant.etaMinutesMax} mins`
+              }
+              restaurantName={restaurant.name}
+              destinationName={selectedLocation?.label}
+            />
+          ) : null}
+
+          <DeliveryPreferenceCard
+            selectedMode={deliveryMode}
+            onSelectMode={setDeliveryMode}
+            poolingQuote={poolingQuote}
+            standardEtaLabel={
+              restaurant
+                ? `${restaurant.etaMinutesMin}–${restaurant.etaMinutesMax} mins`
+                : undefined
+            }
+            pickupLocationLabel={selectedLocation?.label}
+            onOpenPoolInfo={() => setPoolInfoVisible(true)}
+          />
+
+          <DeliveryTimingCard
+            deliveryTiming={deliveryTiming}
+            schedulingQuote={schedulingQuote}
+            requestedDeliveryIso={requestedDeliveryIso}
+            onSelectImmediate={() => setDeliveryTiming('IMMEDIATE')}
+            onOpenScheduleSheet={() => setScheduleSheetVisible(true)}
+            onOpenInfo={() => setTimelyInfoVisible(true)}
+          />
+
+          {deliveryTiming === 'SCHEDULED' && schedulingQuote ? (
+            <SchedulingEligibilityMessage
+              quote={schedulingQuote}
+              needsReview={needsSchedulingReview}
+              onConfirmReview={confirmSchedulingReview}
+              onChangeTime={() => setScheduleSheetVisible(true)}
+            />
+          ) : null}
+
+          <PoolingSavingsBanner
+            visible={isPoolActiveAndEligible}
+            savingsPaise={poolingQuote?.estimatedSavingsPaise ?? 0}
+          />
+
+          {poolingQuote && deliveryMode === 'campus_pool' ? (
+            <>
+              <PoolingETAComparison quote={poolingQuote} />
+              <PoolingEligibilityMessage
+                quote={poolingQuote}
+                needsReview={needsPoolingReview}
+                onConfirmReview={confirmPoolingReview}
+              />
+            </>
+          ) : poolingQuote && poolingQuote.eligibility !== 'ELIGIBLE' ? (
+            <PoolingEligibilityMessage quote={poolingQuote} />
+          ) : null}
+
+          <CheckoutOrderSummary
+            restaurantName={restaurant?.name ?? 'Selected Restaurant'}
+            items={items}
+            onEditCart={() => router.back()}
+            disabled={isBusy}
+          />
+
+          <DeliveryInstructions
+            value={deliveryDraft.deliveryInstructions ?? ''}
+            onChangeText={(text) =>
+              updateDeliveryDraft({ deliveryInstructions: text })
+            }
+          />
+
+          <CookingInstructions
+            value={cookingInstructions}
+            onChangeText={setCookingInstructions}
+          />
+
+          <CouponCard
+            appliedCoupon={appliedCoupon}
+            discountAmount={bill.couponDiscount}
+            onOpenCoupons={() => setCouponSheetVisible(true)}
+            onRemoveCoupon={removeCoupon}
+          />
+
+          <PaymentMethodCard
+            selectedMethod={selectedPaymentMethod}
+            onChangePress={() => setPaymentSheetVisible(true)}
+            disabled={isBusy}
+          />
+
+          <BillDetails bill={bill} />
+
+          {lastError ? (
+            <View style={styles.errorCard} testID="checkout-error-banner">
+              <Ionicons name="alert-circle" size={20} color={colors.status.error} />
+              <View style={styles.errorContent}>
+                <AppText variant="bodySmall" color={colors.status.error}>
+                  {lastError}
+                </AppText>
+                <View style={styles.errorActions}>
+                  <AnimatedPressable
+                    onPress={() => setPaymentSheetVisible(true)}
+                    style={styles.errorActionBtn}
+                  >
+                    <AppText variant="captionBold" color={colors.brand.primary}>
+                      Change Payment
+                    </AppText>
+                  </AnimatedPressable>
+                  <AnimatedPressable
+                    onPress={handlePlaceOrder}
+                    style={styles.errorActionBtn}
+                    testID="checkout-retry-button"
+                  >
+                    <AppText variant="captionBold" color={colors.status.error}>
+                      Retry
+                    </AppText>
+                  </AnimatedPressable>
+                </View>
+              </View>
+            </View>
+          ) : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      <PlaceOrderBar
+        totalPayable={bill.totalPayable}
+        paymentMethod={selectedPaymentMethod}
+        checkoutStatus={checkoutStatus}
+        disabled={
+          !validation.valid ||
+          needsPoolingReview ||
+          needsSchedulingReview ||
+          isBusy
+        }
+        onPlaceOrder={handlePlaceOrder}
+      />
+
+      <CouponSelectionSheet
+        visible={couponSheetVisible}
+        subtotal={bill.itemSubtotal + bill.customizationTotal}
+        restaurantId={activeRestaurantId}
+        appliedCoupon={appliedCoupon}
+        onClose={() => setCouponSheetVisible(false)}
+        onApplyCoupon={(coupon) => {
+          applyCoupon(coupon);
+          setCouponSheetVisible(false);
+        }}
+      />
+
+      <PaymentSelectionSheet
+        visible={paymentSheetVisible}
+        selectedMethod={selectedPaymentMethod}
+        scenario={simulationScenario}
+        onSelectMethod={setPaymentMethod}
+        onSelectScenario={setSimulationScenario}
+        onClose={() => setPaymentSheetVisible(false)}
+      />
+
+      <CampusPoolInfoSheet
+        visible={poolInfoVisible}
+        onClose={() => setPoolInfoVisible(false)}
+      />
+
+      <ScheduleDeliverySheet
+        visible={scheduleSheetVisible}
+        restaurant={restaurant ?? null}
+        items={items}
+        deliveryLocation={selectedLocation}
+        deliveryMode={deliveryMode === 'campus_pool' ? 'CAMPUS_POOL' : 'STANDARD'}
+        initialDateKey={selectedDateKey}
+        initialSlotId={selectedSlotId}
+        initialPresetId={lunchBreakPresetId}
+        onConfirm={({
+          dateKey,
+          slotId,
+          requestedDeliveryIso: nextIso,
+          lunchBreakPresetId: nextPresetId,
+        }) => {
+          setDeliveryTiming('SCHEDULED');
+          setScheduledSlot({
+            dateKey,
+            slotId,
+            requestedDeliveryIso: nextIso,
+            lunchBreakPresetId: nextPresetId,
+          });
+          setScheduleSheetVisible(false);
+        }}
+        onClose={() => setScheduleSheetVisible(false)}
+      />
+
+      <TimelyOrderingInfoSheet
+        visible={timelyInfoVisible}
+        onClose={() => setTimelyInfoVisible(false)}
+      />
+    </ScreenContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: colors.background.secondary,
+  },
+  flex: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: spacing.lg,
+    gap: spacing.md,
+    paddingBottom: spacing.xxxl,
+  },
+  emptyState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xxl,
+    gap: spacing.md,
+  },
+  errorCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.status.errorBg,
+    borderWidth: 1,
+    borderColor: colors.status.error,
+  },
+  errorContent: {
+    flex: 1,
+    gap: spacing.xs,
+  },
+  errorActions: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginTop: spacing.xs,
+  },
+  errorActionBtn: {
+    paddingVertical: 2,
+  },
+});
+
+function ConnectedCheckoutEntry() {
+  const [empty, setEmpty] = React.useState<boolean>();
+  React.useEffect(() => {
+    let active = true;
+    customerOrders.load().then(
+      saved => { if (active) setEmpty(!saved?.cart.items.length); },
+      () => { if (active) setEmpty(false); }
+    );
+    return () => { active = false; };
+  }, []);
+  if (empty === false) return <ConnectedRedirect href="/connected?screen=cart" />;
+  return <ConnectedText>{empty ? 'Your cart is empty' : 'Loading connected cart...'}</ConnectedText>;
+}
