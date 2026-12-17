@@ -48,3 +48,6 @@ example
 *.apk
 *.aab
 *.keystore
+
+!data/
+!data/**/*.ts
