@@ -1,0 +1,102 @@
+import React from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { AppText } from '@/components/common/AppText';
+import { AnimatedNumber, MorphButtonState, MorphingProgressButton } from '@/components/motion';
+import { CheckoutStatus, DemoPaymentMethod } from '@/models';
+import { colors, shadows, spacing } from '@/theme';
+import { formatINR } from '@/utils';
+
+export interface PlaceOrderBarProps {
+  totalPayable: number;
+  paymentMethod: DemoPaymentMethod | null;
+  checkoutStatus: CheckoutStatus;
+  disabled?: boolean;
+  onPlaceOrder: () => void;
+}
+
+export function PlaceOrderBar({
+  totalPayable,
+  paymentMethod,
+  checkoutStatus,
+  disabled = false,
+  onPlaceOrder,
+}: PlaceOrderBarProps) {
+  const insets = useSafeAreaInsets();
+
+  const isBusy =
+    checkoutStatus === 'validating' ||
+    checkoutStatus === 'processing_payment' ||
+    checkoutStatus === 'creating_order';
+
+  const morphState: MorphButtonState = disabled
+    ? 'disabled'
+    : isBusy
+      ? 'processing'
+      : checkoutStatus === 'completed'
+        ? 'success'
+        : checkoutStatus === 'failed'
+          ? 'failure'
+          : 'idle';
+
+  const processingLabel =
+    checkoutStatus === 'processing_payment'
+      ? 'Simulating Payment...'
+      : 'Placing Demo Order...';
+
+  return (
+    <View
+      style={[
+        styles.wrapper,
+        { paddingBottom: Math.max(insets.bottom, spacing.md) },
+      ]}
+      testID="place-order-bar"
+    >
+      <View style={styles.metaColumn}>
+        <AppText variant="caption" color={colors.text.secondary} numberOfLines={1}>
+          {paymentMethod ? paymentMethod.title : 'No payment selected'}
+        </AppText>
+        <AnimatedNumber
+          value={totalPayable}
+          formatter={formatINR}
+          variant="title"
+          testID="checkout-payable-total"
+        />
+      </View>
+
+      <View style={styles.buttonSlot}>
+        <MorphingProgressButton
+          label={`Place Demo Order • ${formatINR(totalPayable)}`}
+          processingLabel={processingLabel}
+          successLabel="Order Confirmed"
+          failureLabel="Retry Demo Order"
+          state={morphState}
+          onPress={onPlaceOrder}
+          testID="place-order-button"
+        />
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    backgroundColor: colors.background.primary,
+    borderTopWidth: 1,
+    borderTopColor: colors.border.subtle,
+    ...shadows.lg,
+  },
+  metaColumn: {
+    flex: 0.7,
+    gap: 2,
+  },
+  buttonSlot: {
+    flex: 1.3,
+  },
+});

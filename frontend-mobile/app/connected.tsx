@@ -1,0 +1,575 @@
+import { ConfirmationBadge } from "@/components/orders/OrderConfirmationCard";
+import React, { useState, useEffect, useRef } from "react";
+import {
+  View,
+  Text,
+  Pressable,
+  ScrollView,
+  TextInput,
+  StyleSheet,
+  ActivityIndicator,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { router, useLocalSearchParams } from "expo-router";
+import { StickyActionBar } from "@/components/common/StickyActionBar";
+import {
+  Pulse,
+  TrackingMap,
+  useOrderUpdates,
+} from "@/components/orders/ConnectedUpdates";
+import { useConnectionStore } from "@/stores/useConnectionStore";
+import {
+  customerOrders as api,
+  Cart,
+  Receipt,
+  Quote,
+  Attempt,
+  payments,
+  Price,
+} from "@/services/repositories/customerOrders";
+import {
+  BackendMenuItem,
+  BackendRestaurantSummary,
+  BackendCampusLocation,
+} from "@/services/api/apiTypes";
+import { BackendApiError } from "@/services/api/apiErrors";
+
+const empty: Cart = { restaurant_id: "", location_id: "", items: [] };
+const money = (p: number) => "₹" + (p / 100).toFixed(2);
+function Action({
+  label,
+  on,
+  selected = false,
+}: {
+  label: string;
+  on: () => void;
+  selected?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={on}
+      style={[s.action, selected && s.selected]}
+    >
+      <Text
+        style={{ color: selected ? "white" : "#b4380b", fontWeight: "700" }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+function Bill({ bill: b }: { bill: Price }) {
+  return (
+    <View style={s.card}>
+      <Text style={s.title}>{b.restaurant}</Text>
+      <Text>Deliver to {b.location}</Text>
+      {b.items.map((i) => (
+        <Text key={i.menu_item_id}>
+          {i.quantity} × {i.name} · {money(i.amount_paise)}
+        </Text>
+      ))}
+      <Text>
+        Subtotal {money(b.subtotal_paise)} · Delivery {money(b.delivery_paise)}{" "}
+        · Tax {money(b.tax_paise)}
+      </Text>
+      <Text style={s.title}>Total {money(b.total_paise)}</Text>
+    </View>
+  );
+}
+export default function Connected() {
+  const { screen } = useLocalSearchParams<{ screen: string }>();
+  const mode = useConnectionStore((x) => x.operatingMode);
+  const [page, setPage] = useState(screen || "shop");
+  const [stores, setStores] = useState<BackendRestaurantSummary[]>([]);
+  const [places, setPlaces] = useState<BackendCampusLocation[]>([]);
+  const [menu, setMenu] = useState<BackendMenuItem[]>([]);
+  const [cart, setCart] = useState<Cart>(empty);
+  const [undo, setUndo] = useState<Cart>();
+  const [pending, setPending] = useState<Attempt>();
+  const [quote, setQuote] = useState<Quote>();
+  const [payment, pay] = useState("");
+  const [history, setHistory] = useState<Receipt[]>([]);
+  const [order, show] = useState<Receipt>();
+  const [busy, loading] = useState(false);
+  const [error, warn] = useState("");
+  const [query, search] = useState("");
+  const [confirm, ask] = useState(false);
+  const stale = useOrderUpdates(
+    order,
+    mode === "connected" &&
+      (page === "detail" || page === "confirmed") &&
+      !busy,
+    show,
+  );
+  const lock = useRef(false);
+  async function run(job: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true;
+    loading(true);
+    warn("");
+    try {
+      await job();
+    } catch (e) {
+      const status = e instanceof BackendApiError ? e.statusCode : 0;
+      warn(
+        status === 409 && !order
+          ? "Cart or quote changed. Check Orders before requesting another quote."
+          : status === 409 && order
+            ? "The backend rejected this change. Immediate orders cannot be cancelled after kitchen preparation starts."
+            : status === 410
+              ? "Quote expired. Review a new total."
+              : status === 422
+                ? "This cart is unavailable. Check items and quantities."
+                : "Could not verify with the server. Your cart is saved. Retry or check Orders.",
+      );
+    } finally {
+      lock.current = false;
+      loading(false);
+    }
+  }
+  async function orders() {
+    setHistory([]);
+    setPage("orders");
+    show(undefined);
+    ask(false);
+    setHistory(await api.history());
+  }
+  async function init(first = false) {
+    if (mode !== "connected") return;
+    const saved = await api.load();
+    if (saved) {
+      setCart(saved.cart);
+      setPending(saved.pending);
+    }
+    if (first && screen === "orders") return orders();
+    if (saved?.pending) {
+      setPage("cart");
+      return;
+    }
+    if (!(await useConnectionStore.getState().verifyConnection()))
+      throw Error();
+    const [r, l] = await Promise.all([api.restaurants(), api.locations()]);
+    setStores(r);
+    setPlaces(l);
+    if (saved?.cart.restaurant_id)
+      setMenu(await api.menu(saved.cart.restaurant_id));
+  }
+  useEffect(() => {
+    void run(() => init(true));
+  }, [mode]);
+  async function change(next: Cart) {
+    if (pending) return;
+    await api.save(next);
+    setCart(next);
+    setQuote(undefined);
+    pay("");
+  }
+  async function choose(id: string) {
+    if (cart.items.length && cart.restaurant_id !== id) {
+      warn("Remove your current items before switching restaurants.");
+      return;
+    }
+    const items = await api.menu(id);
+    await change({ ...cart, restaurant_id: id });
+    setMenu(items);
+    search("");
+    setUndo(undefined);
+    setPage("menu");
+  }
+  function adjust(id: string, n: number) {
+    void run(async () => {
+      if (
+        n > 10 ||
+        cart.items.reduce(
+          (a, i) => a + (i.menu_item_id === id ? 0 : i.quantity),
+          n,
+        ) > 20
+      ) {
+        warn("Limit of 10 per item and 20 portions per order.");
+        return;
+      }
+      const items = cart.items.filter((i) => i.menu_item_id !== id);
+      if (n) items.push({ menu_item_id: id, quantity: n });
+      await change({ ...cart, items });
+      setUndo(n ? undefined : cart);
+    });
+  }
+  async function submit() {
+    const attempt = pending || api.attempt(cart, quote!, payment);
+    await api.save(cart, attempt);
+    setPending(attempt);
+    try {
+      const result = await api.submit(attempt);
+      await api.save(empty);
+      ask(false);
+      setCart(empty);
+      setPending(undefined);
+      setUndo(undefined);
+      setQuote(undefined);
+      pay("");
+      setMenu([]);
+      show(result);
+      setPage("confirmed");
+    } catch (e) {
+      if (
+        e instanceof BackendApiError &&
+        [409, 410, 422].includes(e.statusCode || 0)
+      ) {
+        await api.save(cart);
+        setPending(undefined);
+        setQuote(undefined);
+        setPage("cart");
+      }
+      throw e;
+    }
+  }
+  const count = cart.items.reduce((n, i) => n + i.quantity, 0);
+  const preview = cart.items.reduce(
+    (n, i) =>
+      n +
+      i.quantity *
+        (menu.find((m) => m.item_id === i.menu_item_id)?.price_inr || 0),
+    0,
+  );
+  const match = (n: string) =>
+    n.toLowerCase().includes(query.trim().toLowerCase());
+  if (mode !== "connected")
+    return (
+      <SafeAreaView>
+        <Action
+          label="Enable Connected Mode"
+          on={() => useConnectionStore.getState().setOperatingMode("connected")}
+        />
+        <Action label="Back to demo" on={() => router.replace("/home")} />
+      </SafeAreaView>
+    );
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: "#fff9f3" }}>
+      <View style={s.row}>
+        <Action
+          label="Restaurants"
+          on={() =>
+            run(async () => {
+              setPage("shop");
+              search("");
+              if (!stores.length) await init();
+            })
+          }
+        />
+        <Action
+          label={"Cart · " + count}
+          on={() =>
+            run(async () => {
+              search("");
+              setPage("cart");
+              if (!places.length && !pending) await init();
+            })
+          }
+        />
+        <Action label="Orders" on={() => run(orders)} />
+        <Action label="Settings" on={() => router.replace("/settings")} />
+      </View>
+      <ScrollView contentContainerStyle={s.body} key={page}>
+        <Text style={s.tag}>ZESTFLOW / CONNECTED SIMULATION</Text>
+        <Text style={s.heading}>
+          {
+            (
+              {
+                shop: "Campus restaurants",
+                menu: "Choose your dishes",
+                cart: "Your cart",
+                quote: "Review your total",
+                orders: "Your orders",
+                confirmed: "Order confirmed ✓",
+                detail: "Order details",
+              } as Record<string, string>
+            )[page]
+          }
+        </Text>
+        {busy && <ActivityIndicator color="#ea520f" />}
+        {!!error && (
+          <View style={s.card}>
+            <Text accessibilityRole="alert">{error}</Text>
+            <Action
+              label="Retry"
+              on={() =>
+                run(pending ? submit : page === "orders" ? orders : init)
+              }
+            />
+          </View>
+        )}
+        {pending && (
+          <Action label="Recover submitted order" on={() => run(submit)} />
+        )}
+        {page === "shop" && (
+          <>
+            <TextInput
+              style={s.card}
+              placeholder="Search restaurants"
+              value={query}
+              onChangeText={search}
+            />
+            {stores
+              .filter((r) => match(r.name))
+              .map((r) => (
+                <View style={s.card} key={r.restaurant_id}>
+                  <Text style={s.title}>{r.name}</Text>
+                  <Text>{r.cuisine_categories.join(" · ")}</Text>
+                  {r.available && !pending ? (
+                    <Action
+                      label="View menu"
+                      on={() => run(() => choose(r.restaurant_id))}
+                    />
+                  ) : (
+                    <Text>Unavailable</Text>
+                  )}
+                </View>
+              ))}
+          </>
+        )}
+        {page === "menu" && <Pulse id={cart.restaurant_id} />}
+        {page === "menu" && (
+          <TextInput
+            style={s.card}
+            value={query}
+            onChangeText={search}
+            placeholder="Search menu"
+          />
+        )}
+        {(page === "menu" || page === "cart") && !pending && (
+          <>
+            <Text>
+              Immediate standard delivery · The simulator assigns riders
+              automatically. Pool selection, savings, scheduling, coupons and
+              customizations are unavailable here.
+            </Text>
+            {menu.map((i) => {
+              const n =
+                cart.items.find((x) => x.menu_item_id === i.item_id)
+                  ?.quantity || 0;
+              if (page === "cart" ? !n : !match(i.name)) return null;
+              return (
+                <View style={s.card} key={i.item_id}>
+                  <Text style={s.title}>{i.name}</Text>
+                  <Text>{money(100 * i.price_inr)}</Text>
+                  <View style={s.row}>
+                    {!!n && (
+                      <>
+                        <Action label="−" on={() => adjust(i.item_id, n - 1)} />
+                        <Text>{n}</Text>
+                      </>
+                    )}
+                    {i.available && (
+                      <Action
+                        label={n ? "+" : "ADD"}
+                        on={() => adjust(i.item_id, n + 1)}
+                      />
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+            {undo && (
+              <Action
+                label="Undo removal"
+                on={() =>
+                  run(async () => {
+                    await change(undo);
+                    setUndo(undefined);
+                  })
+                }
+              />
+            )}
+            {page === "cart" &&
+              (count ? (
+                <>
+                  <Action label="Add more dishes" on={() => setPage("menu")} />
+                  <Text style={s.title}>Delivery location</Text>
+                  {places.map((l) => (
+                    <Action
+                      key={l.location_id}
+                      label={l.name}
+                      selected={cart.location_id === l.location_id}
+                      on={() =>
+                        run(() =>
+                          change({ ...cart, location_id: l.location_id }),
+                        )
+                      }
+                    />
+                  ))}
+                </>
+              ) : (
+                <Text>Your cart is empty</Text>
+              ))}
+          </>
+        )}
+        {page === "quote" && quote && (
+          <>
+            <Bill bill={quote} />
+            <Text>
+              Valid until{" "}
+              {new Date(quote.expires_at * 1000).toLocaleTimeString()} · No real
+              payment
+            </Text>
+            {payments.map((p) => (
+              <Action
+                key={p}
+                label={p}
+                selected={payment === p}
+                on={() => {
+                  if (!pending) pay(p);
+                }}
+              />
+            ))}
+          </>
+        )}
+        {page === "orders" && (
+          <>
+            <Action label="Refresh orders" on={() => run(orders)} />
+            {!history.length && !busy && !error && (
+              <Text>No connected orders yet.</Text>
+            )}
+            {history.map((o) => (
+              <View style={s.card} key={o.order_id}>
+                <Text style={s.title}>
+                  {o.restaurant} · {money(o.total_paise)}
+                </Text>
+                <Text>{o.order_id}</Text>
+                <Text>{o.state}</Text>
+                <Action
+                  label="View details"
+                  on={() =>
+                    run(async () => {
+                      show(await api.detail(o.order_id));
+                      setPage("detail");
+                    })
+                  }
+                />
+              </View>
+            ))}
+          </>
+        )}
+        {(page === "detail" || page === "confirmed") && order && (
+          <>
+            {page === "confirmed" && <ConfirmationBadge />}
+            <Text selectable>{order.order_id}</Text>
+            <Text style={s.title}>
+              {order.live ? "" : "Last recorded · "}
+              {order.state}
+            </Text>
+            <Bill bill={order} />
+            <Text>
+              {order.payment} ·{" "}
+              {new Date(order.created_at * 1000).toLocaleString()}
+            </Text>
+            {stale && (
+              <Text accessibilityRole="alert">
+                Connection lost. Showing last known status and retrying.
+              </Text>
+            )}
+            {!stale &&
+              order.live &&
+              !["DELIVERED", "CANCELLED"].includes(order.state) &&
+              !!order.eta_mins && (
+                <Text>Estimated {Math.ceil(order.eta_mins)} min</Text>
+              )}
+            <Action
+              label="Refresh status"
+              on={() => run(async () => show(await api.detail(order.order_id)))}
+            />
+            {order.live &&
+              !["DELIVERED", "CANCELLED"].includes(order.state) && (
+                <Action
+                  label={confirm ? "Confirm cancellation" : "Cancel order"}
+                  on={() =>
+                    confirm
+                      ? run(async () => {
+                          ask(false);
+                          show(await api.cancel(order.order_id));
+                        })
+                      : ask(true)
+                  }
+                />
+              )}
+            {confirm && <Action label="Keep order" on={() => ask(false)} />}
+            {page === "confirmed" ? (
+              <Action label="Track delivery" on={() => setPage("detail")} />
+            ) : (
+              <TrackingMap order={order} />
+            )}
+            {order.state === "DELIVERED" && (
+              <>
+                <Pulse id={order.restaurant_id} />
+                <Text>
+                  Review submission is unavailable for connected orders.
+                </Text>
+              </>
+            )}
+          </>
+        )}
+      </ScrollView>
+      {page === "menu" && !!count && (
+        <StickyActionBar
+          primaryLabel="View cart"
+          priceLabel={"~ " + money(preview * 100)}
+          onPrimaryPress={() => setPage("cart")}
+        />
+      )}
+      {page === "cart" && !!count && !pending && (
+        <StickyActionBar
+          primaryLabel="Get quote"
+          primaryDisabled={!cart.location_id}
+          priceLabel={"~ " + money(preview * 100)}
+          primaryLoading={busy}
+          onPrimaryPress={() =>
+            run(async () => {
+              setQuote(await api.quote(cart));
+              pay("");
+              setPage("quote");
+            })
+          }
+        />
+      )}
+      {page === "quote" && quote && (
+        <StickyActionBar
+          primaryLabel={pending ? "Recover order" : "Place Order"}
+          priceLabel={money(quote.total_paise)}
+          primaryDisabled={!payment}
+          primaryLoading={busy}
+          onPrimaryPress={() => run(submit)}
+        />
+      )}
+    </SafeAreaView>
+  );
+}
+const s = StyleSheet.create({
+  body: { padding: 20, gap: 14, paddingBottom: 80 },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    paddingVertical: 5,
+  },
+  card: {
+    padding: 16,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: "#efe2d7",
+    borderRadius: 18,
+    backgroundColor: "white",
+  },
+  heading: { fontSize: 27, fontWeight: "800", color: "#242021" },
+  title: { fontSize: 17, fontWeight: "700", color: "#302625" },
+  tag: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: "#ab360f" },
+  action: {
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+    backgroundColor: "#ffeadd",
+    borderRadius: 14,
+    alignItems: "center",
+  },
+  selected: { backgroundColor: "#b4380b" },
+});

@@ -1,77 +1,54 @@
-# ZestFlow — Phase 10A.5C Final Release Report
+# ZestFlow release candidate 2.3.0 (23)
 
-## 1. Release Identification & Deployment Status
-- **Repository:** `Saravana65/ZestFlow`
-- **Production Branch:** `integration/production`
-- **Integrated Release Commit (tested live):** `251f6156f43281965bc17d3c8b741c87317cfbc7` (`251f615`)
-  - Ancestor of frontend corrective commit: `02d16f7` (`ANCESTOR_02d16f7=0`)
-  - Ancestor of backend corrective commit: `74bd3b0` (`ANCESTOR_74bd3b0=0`)
-- **Frontend Deployment (Vercel Hobby, `$0/month`):** **LIVE** at `https://zestflow-frontend-lovat.vercel.app`
-- **Backend Deployment (Render Free, `$0/month`, Singapore):** **LIVE** at `https://zestflow-backend-cz6m.onrender.com` (deploy `dep-dcg1tlg473hc73adi8gg`, `51.9s` build/start)
-- **Production WebSocket:** `wss://zestflow-backend-cz6m.onrender.com/ws/simulation`
+**Restricted local demonstration only.** Tested on Windows with the original engine and a separate SQLite journal. No production order, deployment, APK build, signing operation, paid API or EAS quota use.
 
----
+## Verified scope
 
-## 2. Shared Scheduling Contract Verification
-- **Authoritative Clock:** WebSocket `snapshot.sim_time` (`Asia/Kolkata`, `+05:30`, `10x` simulation speed).
-- **Reverse KOT Parameters:** `operational_buffer_mins = 2.5`, `handover_buffer_mins = 1.5` (simulated at `DROP` stop), punctuality tolerance `±5.0` minutes.
-- **Frontend Contract:** `defaultScheduleSelection` and `Schedule Delivery` UI read `snapshot.sim_time` directly (rolling over midnight IST cleanly, displaying the `10x` clock notice, and showing `"Syncing simulation clock..."` when `snapshot` is unavailable). No frontend file assumes the legacy `5`-minute operational buffer.
+| Phase | Result | Evidence and limits |
+| --- | --- | --- |
+| 17D Campus Pool | Partial | The engineering API grouped legacy ORD_103 with a pool scenario. Customer v1 exposes neither allocation nor savings. No pool selector, shared route, explicit capacity or discount is claimed in Connected Mode. |
+| 17E Timely Ordering | Customer integration blocked | A past target returned 422. An accepted future order ORD_102 reached SCHEDULED_HOLD and authorized cancellation returned 200. The v1 cart accepts IMMEDIATE only. Scheduled pooling is unavailable to customers. |
+| 17F Live-Pulse | Read path verified | The app showed insufficient data and later 4.8/5 from a backend score of 4.79 with five eligible simulation reviews. A delivered engineering order rejected another session with 403, accepted the owner with 201 and rejected a repeat with 422. No customer v1 write or eligibility endpoint exists. |
+| 17G Tracking | Partial | Private polling of owned orders every six seconds, ETA, pickup and drop markers in the Keesara area, retry and terminal state. The customer API lacks rider coordinates, remaining distance, geometry and scoped sockets. Nine distinct simulated rider positions were observed via the engineering interface during OUT_FOR_DELIVERY on ORD_103. No connected scooter or road route is claimed. |
+| 17H Integration | Verified within these limits | The customer created ORD_65e7399822775af9e7551bd9 with two Chicken Dum Biryani portions and one Paneer Dum Biryani, Demo Wallet, ₹727. Edge showed the same ID in Simulation Lab, then OUT_FOR_DELIVERY and DELIVERED through customer polling and history. Another customer's detail returned 404. |
+| 17I Deployment | Prepared only | Existing Render health and Vercel root returned 200. The historical endpoints do not establish v1 compatibility. Keep the original Procfile and Vercel deployment unchanged. See README for isolated startup, build and rollback. |
+| 17J Android | Export verified | Preserved icon, com.zestflow.campus.mobile and project 5c0881a8-f5a5-477b-a545-962a22ea173d. Existing internal EAS preview profile produces an APK. Physical WebView, TLS connectivity and signing still require verification. |
 
----
+## Protection and security
 
-## 3. Complete Regression Test Results (`235 / 235` Passed)
-- **Frontend (`integration/production`, `frontend/`):**
-  - `npm run lint`: **PASS** (`0` errors, `0` warnings)
-  - `npm run typecheck`: **PASS** (`0` errors)
-  - `npm run test`: **PASS** (`15` test files, **`88 / 88` passed**)
-  - `npm run build`: **PASS** (`2.93s`, main bundle `dist/assets/index-CcSMnqe1.js` `496.20 kB` / gzip `151.64 kB`, map chunk `171.59 kB`, CSS `50.66 kB`)
-  - `npm run format:check`: **PASS** (`All matched files use Prettier code style!`)
-- **Backend (`integration/production`, `backend/`):**
-  - `python -m pytest -q --tb=short`: **PASS** (**`147 / 147` passed**, `3` warnings in `42.21s`: `1` `anyio` pytest-10 deprecation warning, `2` `aiosqlite` teardown thread warnings).
+The original production baseline was e0f1aa2c10ae83264d8b3fba224fe1970d5a3dbd. Frontend tree c61a25adb7c92531830fbc775f49159bd9c6dde1 is identical. Backend tree 52e49bb3fc1f88459bbc50b1361bf7f27a0f2e9a became 2bbdaf844aa07dc4602ff4fd7b76e089c3f66e3c solely through the pre-existing Phase 17C compatibility layer. Its previously observed remote commit 65ed078 includes opt-in unique order IDs in state_machine.py. Four remaining files were compared byte-for-byte with the Phase 17C checkout and preserved at 3d92e0c. No new protected backend edits, scheduler, algorithms or dashboard changes were made.
 
----
+The browser uses an HttpOnly same-site session cookie. Native storage uses SecureStore. The customer listener denies global orders, simulation state, pooling queries, scheduling queries, review writes and WebSockets. Customer routes enforce ownership. The private listener must stay isolated. Local processes can reach engineering controls, and there is no production account recovery, anti-abuse layer or distributed transaction across the in-memory engine and SQLite. Interrupted reservations may need reconciliation. Public release is blocked pending authorized server work. Review installed dependency advisories before distribution.
 
-## 4. Production Acceptance Results (`251f615` Live)
-1. **Header Search & Catalogue:** Header search `"Biryani"` returned `200 OK` with both restaurant (`Mehfil Biryani`) and dish results (`Chicken Dum Biryani`, `Paneer Dum Biryani`, `Mutton Biryani`); `/restaurants` inline filter `"Pista"` filtered to `Pista House`.
-2. **Immediate Ordering (`ORD_103`):** Created via `POST /orders/create` (`201`), assigned rider `R2`, progressed `Rider at Restaurant` → `Out for Delivery` → `Delivered` on `/tracking/ORD_103`.
-3. **Timely Ordering (`ORD_104`):** Scheduled `25` minutes ahead of `snapshot.sim_time` (`created_at: 2026-12-14T23:36:13.773872+05:30`, `target_time: 2026-12-15T00:00:00+05:30`, `kot_trigger_time: 2026-12-14T23:39:04.700000+05:30`). Progressed through `KOT_FIRED_PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED` with `25.7 min / 30.0 min` freshness remaining. *(Note: `GET /orders` does not expose an explicit `delivered_at` field; exact local controlled simulation deviations measured in `test_phase10a5a_pulse_timely_surge.py` were `-2.50m` normal, `-2.50m` 2.5x traffic, `+0.33m` 3m kitchen delay, `-2.50m` early arrival, `+7.33m` severe 10m delay, and `+0.50m` / `-1.00m` multi-scheduled.)*
-4. **Food Pooling (`ORD_108`, `ORD_109`):** Two compatible immediate orders (`Mehfil Biryani` → `Boys Hostel Gate 2`) pooled onto shared rider `R2` (`1` open slot, `30.0m` min freshness).
-5. **Reviews & Kitchen Pulse:** Submitted both Food Item (`REV_E6C72F2562AE`, `201`) and Restaurant (`201`) reviews for `ORD_103`. Reloading `/orders` preserved locked `"Reviewed"` state. `/pulse` (`GET /restaurants/REST_MEHFIL/pulse`) showed **`Eligible reviews: 2`**, **`48h Live-Pulse Score: 5.00/5`**, and **`Lifetime Avg Rating: 5.00/5`**.
-6. **Security & CORS:**
-   - `OPTIONS /orders/create` & `/orders/ORD_101/cancel` returned `Access-Control-Allow-Origin: https://zestflow-frontend-lovat.vercel.app` (no `*` wildcard); disallowed origin omitted header.
-   - `WSS` connected cleanly (`3` live frames, reconnect succeeded); disallowed origin rejected (`InvalidStatus`).
-   - `POST /orders/{id}/cancel` rejected missing session (`401`), wrong session (`403`), and allowed owner (`200`).
-   - Unauthenticated `/simulation/reset`, `/simulation/start`, `/simulation/pause`, `/chaos/traffic` returned **`403`** (`CHAOS_ENABLED=false`).
-   - `0` CORS errors, `0` mixed-content requests, `0` localhost requests, and no `ADMIN_API_KEY` or `customer_session_id` leaked.
-7. **Responsive UI:** `0px` horizontal overflow across all 9 routes on Mobile (`390×844`) and Tablet (`768×1024`), and on 8/9 routes on Desktop (`1440×900`).
+SHA-256 verification covered 842 baseline files. Prior recovery directories were left alone. Original 2.1 APK SHA-256 is 023d330501dd4059f4132872d5afe2c6da5f261d36827f102b6a28b874eb0619. Compare the preview signing SHA-1 with 35:FE:8F:84:FF:58:9B:06:E1:64:7C:2E:B6:03:62:21:FB:64:90:4C before distribution. No signing credentials were inspected. Source and filename scans found no credentials in the publication set. A synthetic test key was checked separately. Local paths were sanitized in the import.
 
----
+## Commands and results
 
-## 5. Local vs. Live Algorithm Verification Distinction
-- **Live Production:** Verified `A_STAR` active routing over `36`-waypoint OSRM road-following polylines, Open-Meteo `1.00x (CLEAR)` weather multipliers, and multi-order pooling (`R1`, `R2`). Note that `g_cost` and `h_cost` in WebSocket snapshots reflect ETA/freshness-derived heuristic costs over OSRM routes rather than street-level graph node expansions.
-- **Controlled Local Suite (`test_phase10a5a_pulse_timely_surge.py`):** Verified `A_STAR` → `GREEDY_BEST_FIRST` surge switch at `>= 4` active zone orders and automatic recovery back to `A_STAR` upon completion.
+| Check | Result |
+| --- | --- |
+| Mobile tsc --noEmit | Exit 0 after fixing a polling callback type |
+| Jest --maxWorkers=2 --testTimeout=30000 --ci --silent | Exit 0, 223/223 across 41 suites. Temporary timeout accounts for the baseline cold-render timeout. |
+| Expo Doctor | Exit 0, 20/20 |
+| Expo export Android and web | Both exit 0. Verification bundles point to localhost, never distribute these as device builds. |
+| Dashboard tsc --noEmit, Vite build, Vitest run --maxWorkers=1 | Each exit 0, 88/88 across 15 files. No Playwright test files present in configured tests/e2e directory. |
+| Backend offline combined, excluding mock-only AI case | Exit 1, 166 passed and two Phase 10A.5A failures with closed event loops. Reproduced on clean archive. |
+| Backend split by process | 164 core + 4 Phase 10A.5A + 1 mocked AI test, all exit 0. No assertions changed. |
+| Edge integration | Exit 0 on both connected checkout and launch through location, Demo home, Settings and connected Live-Pulse. |
 
----
+To reproduce the backend split, use a disposable data directory and run from backend in PowerShell.
 
-## 6. Evidence (Host-Verified Browser Artifacts)
-- Render `251f615` Live Deploy: `C:/Users/ssana/.gemini/antigravity/brain/1bda559e-4240-4789-ba82-9fee2e8b5892/browser_evidence/a115b8aa-d1d0-4e30-a692-e8716c43e344/final_step_10.png`
-- Live Production Full QA (`251f615`): `C:/Users/ssana/.gemini/antigravity/brain/1bda559e-4240-4789-ba82-9fee2e8b5892/browser_evidence/5d9d2458-f639-4638-81bc-643235ddfa31/final_step_94.png`
+```powershell
+$env:OFFLINE_DEMO_MODE='true'
+python -m pytest -q --tb=short --ignore=tests/test_phase10a5a_pulse_timely_surge.py -k 'not test_scheduled_order_uses_ai_kpt_and_freezes_accepted_profile'
+python -m pytest -q --tb=short tests/test_phase10a5a_pulse_timely_surge.py
+$env:OFFLINE_DEMO_MODE='false'
+python -m pytest -q --tb=short tests/test_ai_integration.py::test_scheduled_order_uses_ai_kpt_and_freezes_accepted_profile
+```
 
----
+## Hackathon walkthrough
 
-## 7. Remaining Limitations
-1. **Render Free Ephemeral Storage & Cold Starts:** Render Free spins down after 15 minutes of inactivity (~30–35s cold start) and clears in-memory orders/riders and local SQLite files (`zestflow_reviews.db`, `zestflow_schedules.db`, `zestflow_cache.db`) on restart/spin-down.
-2. **Minor UI Polish Items (Non-Blocking):** `/simulation-lab` exhibits a `68px` horizontal overflow on Desktop (`1440×900`), and `ReviewSummary` slightly clips `5.0` to `5.` at `1036×694` viewport widths.
-3. **Public Chaos Controls Disabled:** `CHAOS_ENABLED=false` in production (intentional security control).
-
----
-
-## 8. Deployment & Rollback Instructions
-- **Deploy Integrated Release:** Push to `integration/production` (Vercel auto-deploys `frontend/`), then click **Manual Deploy → Deploy latest commit** on Render (`zestflow-backend`).
-- **Rollback:**
-  - **Vercel:** Promote the previous known-good deployment (`ff343e1` / `02d16f7`) in Vercel **Deployments → Promote to Production**.
-  - **Render:** Trigger **Rollback** to prior deploy (`dep-dcg0rmfb9u1s73d805sg`) in Render **Events / Deploys**.
-
----
-
-**FINAL RELEASE VERDICT: READY WITH DOCUMENTED LIMITATIONS**
+1. Launch Demo Mode, choose Central Quad and show the local Campus Pool and Schedule options. Explain that the local catalogue and animations use demo data.
+2. In Settings select Connected Mode and open the connected restaurants. Show the restaurant pulse, add two dishes and adjust quantity. Choose a gate and confirm the server quote with a simulated wallet.
+3. Open Simulation Lab beside the receipt and match the order ID. Show order state, rider assignment and the selected algorithm. Explain A* travel cost, greedy best-first search during surge and the Dijkstra reference baseline.
+4. Use the customer tracking view for markers and ETA. Keep actual simulation telemetry on the engineering side. Follow delivery to completion and check history.
+5. Demonstrate pooling and scheduled holds separately on the trusted engineering side. Use only the owner of a delivered legacy simulation order for a review. Refresh Live-Pulse in the customer app. Do not present these as connected checkout options.

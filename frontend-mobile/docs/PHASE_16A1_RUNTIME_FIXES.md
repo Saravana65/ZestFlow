@@ -1,0 +1,5 @@
+# Phase 16A.1 — Runtime Fixes, Savings Celebration & Checkout Refinement
+
+- **Web Server Fix (`app.json`)**: Switched `"web.output"` from `"static"` to `"single"` to eliminate the Windows `EMFILE: too many open files` SSR bundler crash (`HTTP 500 Project is not setup correctly for static rendering`) during Expo web preview navigation.
+- **Checkout Lifecycle Fix (`app/checkout.tsx`)**: Added mount-time reset when `checkoutStatus === 'completed' || checkoutStatus === 'failed'` so returning to Checkout never leaves `PlaceOrderBar` stuck on `"Order Confirmed"` or `"Retry Demo Order"`, and guarded `items.length === 0 && checkoutStatus === 'completed'` so `"Your cart is empty"` does not flash during `router.replace` to Order Confirmation.
+- **Savings Celebration**: Created `SavingsCelebration.tsx`, `SavingsSummaryBanner.tsx`, and `CouponAppliedBadge.tsx`, integrated into `app/cart.tsx`, `app/checkout.tsx`, and `OrderConfirmationCard.tsx`, plus Best Offer highlighting and unlock-gap messaging in `CouponSelectionSheet.tsx`.
