@@ -113,7 +113,7 @@ export default function LocationSelectionScreen() {
         onPress={() => router.push('/location/picker')}
         hapticFeedback
         accessibilityRole="button"
-        accessibilityLabel="Pin exact delivery location on Google Maps"
+        accessibilityLabel="Find delivery location"
         style={styles.campusBanner}
         testID="open-map-picker-btn"
       >
@@ -121,9 +121,9 @@ export default function LocationSelectionScreen() {
           <Ionicons name="map" size={iconSizes.md} color={colors.brand.primary} />
         </View>
         <View style={styles.campusBannerText}>
-          <AppText variant="subtitle">Pin Location on Google Maps</AppText>
+          <AppText variant="subtitle">Find a delivery address</AppText>
           <AppText variant="caption" color={colors.text.tertiary}>
-            Move map pin, search real addresses & confirm coordinates
+            Search addresses or use your current location
           </AppText>
         </View>
         <Ionicons name="chevron-forward" size={iconSizes.sm} color={colors.text.secondary} />

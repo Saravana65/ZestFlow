@@ -2,7 +2,7 @@
   "expo": {
     "name": "ZestFlow",
     "slug": "zestflow-mobile",
-    "version": "1.0.0",
+    "version": "2.3.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "zestflowmobile",
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.zestflow.campus.mobile",
-      "versionCode": 1,
+      "versionCode": 23,
       "adaptiveIcon": {
         "backgroundColor": "#FC8019",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

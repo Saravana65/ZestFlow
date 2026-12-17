@@ -7,7 +7,7 @@ import {
   AnimatedPressable,
   AppText,
   LocationHeader,
-  LocationPickerMap,
+  AppButton,
   LocationSearchBar,
   ScreenContainer,
   StickyActionBar,
@@ -169,11 +169,11 @@ export default function RealLocationPickerScreen() {
         ? `${addressLabel} • ${houseFlat.trim()}`
         : `${addressLabel} Pin Location`,
       category: 'device_gps',
-      categoryLabel: resolvedAddress ? 'Verified Map Pin' : 'Map Pin Coordinates',
+      categoryLabel: resolvedAddress ? 'Selected address' : 'Selected coordinates',
       campusId: 'map-pin',
       campusName: resolvedAddress ?? `Lat ${center.latitude}, Lng ${center.longitude}`,
       buildingOrGate: houseFlat.trim() || `Lat ${center.latitude}, Lng ${center.longitude}`,
-      landmark: landmark.trim() || reverseGeoNotice || 'Pinned on ZestFlow delivery map',
+      landmark: landmark.trim() || reverseGeoNotice || 'Selected delivery point',
       latitude: center.latitude,
       longitude: center.longitude,
       isDemoData: !resolvedAddress,
@@ -187,8 +187,8 @@ export default function RealLocationPickerScreen() {
   return (
     <ScreenContainer edges={['top', 'bottom']} backgroundColor={palette.background.primary}>
       <LocationHeader
-        title="Pin delivery location"
-        subtitle="Move map pin or use current GPS"
+        title="Choose delivery location"
+        subtitle="Search an address or use current GPS"
         showBackButton
         onBackPress={() => router.back()}
       />
@@ -277,12 +277,8 @@ export default function RealLocationPickerScreen() {
           </View>
         ) : null}
 
-        <LocationPickerMap
-          center={center}
-          onCenterChangeComplete={(coord) => setCenter(coord)}
-          onUseCurrentLocation={handleUseCurrentLocation}
-          locating={locating}
-        />
+        <AppButton label="Use current location" variant="secondary" loading={locating} onPress={handleUseCurrentLocation} />
+
 
         {gpsStatusMessage ? (
           <AppText

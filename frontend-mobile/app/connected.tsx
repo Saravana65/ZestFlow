@@ -12,7 +12,11 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import { StickyActionBar } from "@/components/common/StickyActionBar";
-import { GeographicMapView } from "@/components/maps/GeographicMapView";
+import {
+  Pulse,
+  TrackingMap,
+  useOrderUpdates,
+} from "@/components/orders/ConnectedUpdates";
 import { useConnectionStore } from "@/stores/useConnectionStore";
 import {
   customerOrders as api,
@@ -73,25 +77,6 @@ function Bill({ bill: b }: { bill: Price }) {
     </View>
   );
 }
-function Map({ order: o }: { order: Receipt }) {
-  const coords = [o.pickup, o.drop].map(([latitude, longitude]) => ({
-    latitude,
-    longitude,
-  }));
-  return (
-    <GeographicMapView
-      center={coords[0]}
-      markers={coords.map((coordinate, i) => ({
-        id: String(i),
-        coordinate,
-        kind: i ? "customer" : "restaurant",
-        title: i ? o.location : o.restaurant,
-      }))}
-      fitCoordinates={coords}
-      style={{ height: 200, width: "100%" }}
-    />
-  );
-}
 export default function Connected() {
   const { screen } = useLocalSearchParams<{ screen: string }>();
   const mode = useConnectionStore((x) => x.operatingMode);
@@ -110,6 +95,13 @@ export default function Connected() {
   const [error, warn] = useState("");
   const [query, search] = useState("");
   const [confirm, ask] = useState(false);
+  const stale = useOrderUpdates(
+    order,
+    mode === "connected" &&
+      (page === "detail" || page === "confirmed") &&
+      !busy,
+    show,
+  );
   const lock = useRef(false);
   async function run(job: () => Promise<void>) {
     if (lock.current) return;
@@ -210,6 +202,7 @@ export default function Connected() {
     try {
       const result = await api.submit(attempt);
       await api.save(empty);
+      ask(false);
       setCart(empty);
       setPending(undefined);
       setUndo(undefined);
@@ -335,6 +328,7 @@ export default function Connected() {
               ))}
           </>
         )}
+        {page === "menu" && <Pulse id={cart.restaurant_id} />}
         {page === "menu" && (
           <TextInput
             style={s.card}
@@ -346,7 +340,9 @@ export default function Connected() {
         {(page === "menu" || page === "cart") && !pending && (
           <>
             <Text>
-              Standard delivery now · No coupons or customizations on this menu.
+              Immediate standard delivery · The simulator assigns riders
+              automatically. Pool selection, savings, scheduling, coupons and
+              customizations are unavailable here.
             </Text>
             {menu.map((i) => {
               const n =
@@ -467,9 +463,17 @@ export default function Connected() {
               {order.payment} ·{" "}
               {new Date(order.created_at * 1000).toLocaleString()}
             </Text>
-            {!!order.eta_mins && (
-              <Text>Estimated {Math.ceil(order.eta_mins)} min</Text>
+            {stale && (
+              <Text accessibilityRole="alert">
+                Connection lost. Showing last known status and retrying.
+              </Text>
             )}
+            {!stale &&
+              order.live &&
+              !["DELIVERED", "CANCELLED"].includes(order.state) &&
+              !!order.eta_mins && (
+                <Text>Estimated {Math.ceil(order.eta_mins)} min</Text>
+              )}
             <Action
               label="Refresh status"
               on={() => run(async () => show(await api.detail(order.order_id)))}
@@ -489,8 +493,19 @@ export default function Connected() {
                 />
               )}
             {confirm && <Action label="Keep order" on={() => ask(false)} />}
-            <Text>Pickup and drop-off · Live rider tracking unavailable</Text>
-            <Map order={order} />
+            {page === "confirmed" ? (
+              <Action label="Track delivery" on={() => setPage("detail")} />
+            ) : (
+              <TrackingMap order={order} />
+            )}
+            {order.state === "DELIVERED" && (
+              <>
+                <Pulse id={order.restaurant_id} />
+                <Text>
+                  Review submission is unavailable for connected orders.
+                </Text>
+              </>
+            )}
           </>
         )}
       </ScrollView>

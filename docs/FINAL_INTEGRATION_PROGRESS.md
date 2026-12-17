@@ -5,3 +5,6 @@
 - Published customer import 7fc6f4a and catalogue inclusion 39db29c. Verified the latter on GitHub. Merged into integration/zestflow2 at bce5cbc.
 - Restored the four remaining Phase 17C files byte-for-byte from the prior checkout. No new engine edits.
 - Phase 17D and E contract inspection found no customer pooling fields, preference or scheduling routes. Quotes enforce STANDARD and IMMEDIATE. Preserve the original demonstrations and disclose limitations.
+- Phase 17F read-only customer pulse fetched from /restaurants/{id}/pulse. Missing ratings explicitly displayed. No customer review write route.
+- Phase 17G and H verified customer-scoped polling in Edge for ORD_65e7399822775af9e7551bd9 through delivery, then history. Dashboard showed same ID. The geographic map is restricted to delivery tracking. No rider telemetry or route supplied by the scoped API.
+- Release candidate 2.3.0 (23). TypeScript and targeted status tests passed. No signing or build quota used.
