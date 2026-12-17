@@ -1,0 +1,30 @@
+"""Run shared simulator on two loopback interfaces. Never publish the dashboard port."""
+import asyncio
+import uvicorn
+from main import app, settings
+from starlette.responses import JSONResponse
+from starlette.datastructures import Headers
+
+
+async def customer(scope, receive, send):
+    path = scope["path"]
+    if scope["type"] == "websocket":
+        return await send({"type":"websocket.close","code":1008})
+    allowed = path.startswith("/v1/customer/") or (
+        scope["method"] in {"GET","OPTIONS"} and
+        (path in {"/health","/restaurants","/categories","/locations","/search"} or path.startswith("/restaurants/")))
+    origin = Headers(scope=scope).get("origin")
+    if not allowed or (origin and origin not in settings.frontend_origins):
+        return await JSONResponse({"detail":"Access denied"},403)(scope,receive,send)
+    await app(scope,receive,send)
+
+
+async def run():
+    async with app.router.lifespan_context(app):
+        await asyncio.gather(*(uvicorn.Server(uvicorn.Config(
+            endpoint,host="127.0.0.1",port=port,lifespan="off",access_log=False)).serve()
+            for endpoint,port in [(customer,8173),(app,8174)]))
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

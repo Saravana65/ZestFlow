@@ -443,7 +443,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.frontend_origins,
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
@@ -491,7 +491,7 @@ def _enforce_chaos_guard(x_admin_key: Optional[str]) -> None:
 
 
 async def _ground_and_create_order(
-    payload: CreateOrderRequest | SpawnPoolOrderRequest,
+    payload: CreateOrderRequest | SpawnPoolOrderRequest, *, customer: str | None = None,
 ) -> dict[str, Any]:
     rest_entry = None
     item_entry = None
@@ -636,6 +636,8 @@ async def _ground_and_create_order(
         )
 
         order = await engine.create_order(
+            customer_session_id=customer,
+            customer_checkout=customer is not None,
             restaurant=resolved_restaurant,
             food_item=resolved_food_item,
             location=resolved_location,
@@ -2228,3 +2230,6 @@ async def websocket_simulation(websocket: WebSocket) -> None:
         manager.disconnect(websocket)
     except Exception:
         manager.disconnect(websocket)
+
+from checkout import routes
+app.include_router(routes(engine, catalogue_service, _ground_and_create_order, cancel_order))

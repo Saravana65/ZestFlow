@@ -1,4 +1,5 @@
 from __future__ import annotations
+import secrets
 
 import asyncio
 from dataclasses import dataclass, field
@@ -1025,6 +1026,7 @@ class SimulationEngine:
         initial_traffic_multipliers: Optional[list[float]] = None,
         weather_uncertainty_factor: float = 0.0,
         customer_session_id: Optional[str] = None,
+        customer_checkout: bool = False,
     ) -> dict[str, Any]:
         async with self.lock:
             resolved_route, resolved_kpt, resolved_freshness = (
@@ -1053,7 +1055,7 @@ class SimulationEngine:
                 target_dt = target_time.astimezone(self.timezone)
 
             self._order_seq += 1
-            order_id = f"ORD_{self._order_seq}"
+            order_id = "ORD_" + secrets.token_hex(12) if customer_checkout else f"ORD_{self._order_seq}"
 
             transit_mins = (
                 sum(seg_durs_s[i] * max(1.0, env_mults[i]) for i in range(len(seg_durs_s)))
