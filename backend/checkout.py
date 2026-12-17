@@ -40,6 +40,51 @@ class Confirmation(Strict):
     payment: Literal["Demo UPI", "Demo Card", "Demo Wallet", "Demo Cash on Delivery"]
 
 
+class PricedLine(Line):
+    name: str
+    unit_paise: int
+    amount_paise: int
+    prep: float
+    freshness: float
+
+
+class Price(BaseModel):
+    restaurant_id: str
+    restaurant: str
+    pickup: list[float]
+    location_id: str
+    location: str
+    drop: list[float]
+    serviceable: bool
+    modes: list[str]
+    timing: str
+    coupons: list[str]
+    limitations: list[str]
+    items: list[PricedLine]
+    subtotal_paise: int
+    delivery_paise: int
+    tax_paise: int
+    discount_paise: int
+    total_paise: int
+    currency: str
+    prep: float
+    freshness: float
+
+
+class Quote(Price):
+    quote_id: str
+    expires_at: int
+
+
+class Receipt(Price):
+    order_id: str
+    payment: str
+    created_at: int
+    state: str
+    live: bool
+    eta_mins: float | None
+
+
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -88,6 +133,8 @@ def identity(request: Request):
     auth = request.headers.get("authorization", "")
     token = auth[7:] if auth.startswith("Bearer ") else request.cookies.get("zf_checkout", "")
     owner = digest(token)
+    if not token:
+        raise HTTPException(401,"Missing session")
     with closing(connect()) as db:
         if not db.execute("SELECT 1 FROM customer_sessions WHERE owner=? AND expires>?", (owner,time.time())).fetchone():
             raise HTTPException(401, "Session expired")
@@ -117,7 +164,7 @@ def routes(engine, catalogue, create, cancel):
                             samesite="strict",max_age=ttl,path="/v1/customer")
         return {"active": True}
 
-    @api.post("/quotes")
+    @api.post("/quotes", response_model=Quote)
     async def quote(cart: Cart, owner=Depends(identity)):
         snapshot = price(cart,catalogue)
         qid = secrets.token_hex(16)
@@ -136,7 +183,7 @@ def routes(engine, catalogue, create, cancel):
         db.execute("UPDATE submissions SET receipt=? WHERE oid=?", (json.dumps(receipt),row["oid"]))
         return receipt
 
-    @api.post("/orders")
+    @api.post("/orders", response_model=Receipt)
     async def submit(body: Confirmation, owner=Depends(identity),
                      idempotency_key: str = Header(min_length=16, max_length=100)):
         fingerprint = digest(body.model_dump_json())
@@ -184,18 +231,18 @@ def routes(engine, catalogue, create, cancel):
             raise HTTPException(404,"Order unavailable")
         return row
 
-    @api.get("/orders")
+    @api.get("/orders", response_model=list[Receipt])
     async def history(owner=Depends(identity)):
         with closing(connect()) as db:
             return [current(db,r) for r in db.execute(
                 "SELECT * FROM submissions WHERE owner=? AND receipt IS NOT NULL ORDER BY rowid DESC",(owner,)).fetchall()]
 
-    @api.get("/orders/{oid}")
+    @api.get("/orders/{oid}", response_model=Receipt)
     async def detail(oid: str, owner=Depends(identity)):
         with closing(connect()) as db:
             return current(db,owned(db,owner,oid))
 
-    @api.post("/orders/{oid}/cancel")
+    @api.post("/orders/{oid}/cancel", response_model=Receipt)
     async def stop(oid: str, owner=Depends(identity)):
         with closing(connect()) as db:
             row = owned(db,owner,oid)

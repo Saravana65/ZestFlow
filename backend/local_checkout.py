@@ -19,11 +19,20 @@ async def customer(scope, receive, send):
     await app(scope,receive,send)
 
 
+async def dashboard(scope, receive, send):
+    origin = Headers(scope=scope).get("origin")
+    if origin and origin not in {"http://localhost:5173", "http://127.0.0.1:5173"}:
+        if scope["type"] == "websocket":
+            return await send({"type":"websocket.close","code":1008})
+        return await JSONResponse({"detail":"Engineering only"},403)(scope,receive,send)
+    await app(scope,receive,send)
+
+
 async def run():
     async with app.router.lifespan_context(app):
         await asyncio.gather(*(uvicorn.Server(uvicorn.Config(
             endpoint,host="127.0.0.1",port=port,lifespan="off",access_log=False)).serve()
-            for endpoint,port in [(customer,8173),(app,8174)]))
+            for endpoint,port in [(customer,8173),(dashboard,8174)]))
 
 
 if __name__ == "__main__":
