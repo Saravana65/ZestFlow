@@ -8,3 +8,6 @@
 - Phase 17F read-only customer pulse fetched from /restaurants/{id}/pulse. Missing ratings explicitly displayed. No customer review write route.
 - Phase 17G and H verified customer-scoped polling in Edge for ORD_65e7399822775af9e7551bd9 through delivery, then history. Dashboard showed same ID. The geographic map is restricted to delivery tracking. No rider telemetry or route supplied by the scoped API.
 - Release candidate 2.3.0 (23). TypeScript and targeted status tests passed. No signing or build quota used.
+- a6bf88c added the customer read paths and tracking-only map. Demo launch, location, connected activation, rating and tracking were verified. Engineering order ORD_103 pooled, moved and was delivered. The owner submitted the review via the engineering contract.
+- 17I and J verified existing deployments read-only, both Expo exports, TypeScript, Expo Doctor, Jest and dashboard regression. All 169 backend cases passed in three processes. The combined offline run retains two event-loop failures. See FINAL_RELEASE_REPORT.md.
+- Rechecked the 842 baseline hashes, original APK checksum, tracked source parity and protected trees. The original branches and deployments remain unchanged.
