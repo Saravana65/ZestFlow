@@ -41,3 +41,12 @@ python local_checkout.py
 - Strict TLS and native-style bearer authentication passed over HTTPS and WSS with a replayed scheduled order and cancellation frame. Global orders were denied. ORD_d453336f24aa9a305f99c9a2 and ORD_169d623676ed24de33948676 both reported pooling, rider coordinates during delivery, then delivery without coordinates.
 - No guaranteed pool, discounts, connected customizations, paid transactions, road geometry or real rider GPS. Immediate cancellation is prohibited by the original engine. Verified restaurant ratings may be insufficient for a Pulse score. The connected checkout uses the existing single-ticket simulator for a multi-item cart. No physical device attached. Android WebView tiles, live USB transport, background recovery and upgrade still require device testing. Phase 18A dependency advisories remain open.
 - EAS account usage before submission showed 1 of 15 Android builds used. One preview submitted with frozen existing credentials and the original project. Build record https://expo.dev/accounts/saravana65/projects/zestflow-mobile/builds/4b4dcec7-aa61-4500-907b-85be5823ef86
+
+## Verified release
+
+[Download the preview APK](https://expo.dev/artifacts/eas/JO4khi5ABR2b45yWhkJf3Bf5YAkKIFlMMxVzRDwN5M0.apk). Save as ZestFlow-2.3-Integrated.apk.
+
+- 110,632,432 bytes. SHA-256 890456253a190cbae8122d32e5c0310a76f018991fdf34bcf7abaedbd4e5f5c6. Full and segmented downloads matched. CRC passed on all 1,440 entries.
+- Android com.zestflow.campus.mobile 2.3.0 (24), minimum API 24, target 36. APK Signature Scheme v2 verified. Signer SHA-1 35FE8F84FF589B06E1647C2EB6036221FB64904C and SHA-256 30CA50EDF2D49FD72B01836AC220D78F83F80EDFF2128C04C6EDD9553D398967 match EAS.
+- Inspected compiled manifest and resources. Cleartext disabled, USB CA scoped to localhost. Bundled public CA bytes and HTTPS URL verified. The staging certificate expires in December 2027.
+- Earlier 2.1 preview checksum unchanged. No production merge or deployment. No additional expenditure.
