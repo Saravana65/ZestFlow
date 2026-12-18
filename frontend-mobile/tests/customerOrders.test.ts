@@ -97,3 +97,54 @@ test("mode changes retain the separate connected cart", async () => {
     useConnectionStore.getState().setOperatingMode(mode);
   expect((await api.load())?.cart).toEqual(cart);
 });
+
+describe("Phase 18A connected checkout integrity", () => {
+  test.each(["{", "null", "{}", '{"cart":{"items":"bad"}}'])(
+    "rejects damaged saved state %s",
+    (raw) => {
+      const {
+        restoreCheckout,
+      } = require("@/services/repositories/customerOrders");
+      expect(() => restoreCheckout(raw)).toThrow("Saved checkout");
+    },
+  );
+  test("never replays an attempt attached to another cart", async () => {
+    const pending = api.attempt(cart, quote, payments[0]);
+    await api.save({ ...cart, restaurant_id: "other" }, pending);
+    await expect(api.load()).rejects.toThrow("Saved checkout");
+    await api.save(cart);
+  });
+  test("rejects a response with a different restaurant", async () => {
+    jest
+      .spyOn(apiClient, "post")
+      .mockResolvedValue({ ...quote, restaurant_id: "unknown" });
+    await expect(api.quote(cart)).rejects.toThrow();
+  });
+  test("rejects negative pricing even if the arithmetic balances", () => {
+    expect(() =>
+      validatePrice({ ...quote, delivery_paise: -1, total_paise: 39799 }),
+    ).toThrow();
+  });
+  test("rejects changed payable amount after acceptance", async () => {
+    jest
+      .spyOn(apiClient, "post")
+      .mockResolvedValue({ ...order, delivery_paise: 1, total_paise: 39801 });
+    await expect(
+      api.submit(api.attempt(cart, quote, payments[0])),
+    ).rejects.toThrow("differs");
+  });
+  test("rejects a mismatched status response", async () => {
+    jest.spyOn(apiClient, "get").mockResolvedValue(order);
+    await expect(api.detail("ORD_999")).rejects.toThrow();
+  });
+});
+
+test("rejects insecure remote addresses and backend URLs containing credentials or query parameters", () => {
+  const { isValidBackendHttpUrl } = jest.requireActual(
+    "@/services/api/apiConfig",
+  );
+  expect(isValidBackendHttpUrl("http://localhost:8173")).toBe(true);
+  expect(isValidBackendHttpUrl("http://example.org")).toBe(false);
+  expect(isValidBackendHttpUrl("https://user@example.org")).toBe(false);
+  expect(isValidBackendHttpUrl("https://example.org/?debug=true")).toBe(false);
+});

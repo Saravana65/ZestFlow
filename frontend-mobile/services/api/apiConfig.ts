@@ -26,7 +26,9 @@ export function isValidBackendHttpUrl(url: string): boolean {
   if (!trimmed) return false;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+    const local = ['localhost', '127.0.0.1', '[::1]', '10.0.2.2'].includes(parsed.hostname);
+    return parsed.protocol === 'https:' || (local && parsed.protocol === 'http:');
   } catch {
     return false;
   }
@@ -52,7 +54,7 @@ export function getBackendApiConfig(override?: {
       websocketUrl: '',
       defaultMode,
       isValid: false,
-      validationReason: 'EXPO_PUBLIC_ZESTFLOW_BACKEND_URL must be a valid http(s) URL.',
+      validationReason: 'EXPO_PUBLIC_ZESTFLOW_BACKEND_URL requires HTTPS or a local development URL without credentials, query or fragment.',
     };
   }
 

@@ -20,6 +20,7 @@ import {
 import { useConnectionStore } from "@/stores/useConnectionStore";
 import {
   customerOrders as api,
+  DamagedCheckout,
   Cart,
   Receipt,
   Quote,
@@ -80,7 +81,9 @@ function Bill({ bill: b }: { bill: Price }) {
 export default function Connected() {
   const { screen } = useLocalSearchParams<{ screen: string }>();
   const mode = useConnectionStore((x) => x.operatingMode);
-  const [page, setPage] = useState(screen || "shop");
+  const [page, setPage] = useState(
+    ["cart", "orders"].includes(screen) ? screen : "shop",
+  );
   const [stores, setStores] = useState<BackendRestaurantSummary[]>([]);
   const [places, setPlaces] = useState<BackendCampusLocation[]>([]);
   const [menu, setMenu] = useState<BackendMenuItem[]>([]);
@@ -102,20 +105,28 @@ export default function Connected() {
       !busy,
     show,
   );
+  const [damaged, setDamaged] = useState(false);
+  const retryRead = useRef<(() => Promise<void>) | undefined>(undefined);
   const lock = useRef(false);
   async function run(job: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
     loading(true);
     warn("");
+    retryRead.current = undefined;
     try {
       await job();
     } catch (e) {
+      if (e instanceof DamagedCheckout) {
+        setDamaged(true);
+        warn(e.message);
+        return;
+      }
       const status = e instanceof BackendApiError ? e.statusCode : 0;
       warn(
-        status === 409 && !order
+        status === 409 && page !== "detail" && page !== "confirmed"
           ? "Cart or quote changed. Check Orders before requesting another quote."
-          : status === 409 && order
+          : status === 409
             ? "The backend rejected this change. Immediate orders cannot be cancelled after kitchen preparation starts."
             : status === 410
               ? "Quote expired. Review a new total."
@@ -129,6 +140,7 @@ export default function Connected() {
     }
   }
   async function orders() {
+    retryRead.current = undefined;
     setHistory([]);
     setPage("orders");
     show(undefined);
@@ -137,12 +149,12 @@ export default function Connected() {
   }
   async function init(first = false) {
     if (mode !== "connected") return;
+    if (first && screen === "orders") return orders();
     const saved = await api.load();
     if (saved) {
       setCart(saved.cart);
       setPending(saved.pending);
     }
-    if (first && screen === "orders") return orders();
     if (saved?.pending) {
       setPage("cart");
       return;
@@ -159,18 +171,21 @@ export default function Connected() {
     void run(() => init(true));
   }, [mode]);
   async function change(next: Cart) {
-    if (pending) return;
+    if (pending || damaged) return;
     await api.save(next);
     setCart(next);
     setQuote(undefined);
     pay("");
   }
   async function choose(id: string) {
+    if (damaged || pending) return;
     if (cart.items.length && cart.restaurant_id !== id) {
       warn("Remove your current items before switching restaurants.");
       return;
     }
+    retryRead.current = () => choose(id);
     const items = await api.menu(id);
+    retryRead.current = undefined;
     await change({ ...cart, restaurant_id: id });
     setMenu(items);
     search("");
@@ -196,6 +211,13 @@ export default function Connected() {
     });
   }
   async function submit() {
+    if (!pending && (!quote || quote.expires_at * 1000 <= Date.now())) {
+      setQuote(undefined);
+      pay("");
+      setPage("cart");
+      warn("Quote expired. Review a new total.");
+      return;
+    }
     const attempt = pending || api.attempt(cart, quote!, payment);
     await api.save(cart, attempt);
     setPending(attempt);
@@ -294,12 +316,36 @@ export default function Connected() {
             <Action
               label="Retry"
               on={() =>
-                run(pending ? submit : page === "orders" ? orders : init)
+                run(
+                  retryRead.current ??
+                    (page === "orders"
+                      ? orders
+                      : order && (page === "detail" || page === "confirmed")
+                        ? async () => show(await api.detail(order.order_id))
+                        : pending
+                          ? submit
+                          : init),
+                )
               }
             />
           </View>
         )}
-        {pending && (
+        {damaged && (
+          <Action
+            label="Discard unreadable cart"
+            on={() =>
+              run(async () => {
+                await api.save(empty);
+                setDamaged(false);
+                setCart(empty);
+                setPending(undefined);
+                setPage("shop");
+                await init();
+              })
+            }
+          />
+        )}
+        {pending && !busy && (
           <Action label="Recover submitted order" on={() => run(submit)} />
         )}
         {page === "shop" && (
@@ -441,7 +487,13 @@ export default function Connected() {
                   label="View details"
                   on={() =>
                     run(async () => {
+                      retryRead.current = async () => {
+                        show(await api.detail(o.order_id));
+                        setPage("detail");
+                        retryRead.current = undefined;
+                      };
                       show(await api.detail(o.order_id));
+                      retryRead.current = undefined;
                       setPage("detail");
                     })
                   }

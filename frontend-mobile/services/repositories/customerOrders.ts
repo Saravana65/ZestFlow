@@ -51,6 +51,7 @@ export type Attempt = {
   quote_id: string;
   payment: string;
   key: string;
+  acceptedTotal?: number;
 };
 export const payments = [
   "Demo UPI",
@@ -63,11 +64,89 @@ const prefix = "/v1/customer";
 const web = Platform.OS === "web";
 const storage = "checkout.v1." + url;
 const tokenKey = "checkout." + url.replace(/[^a-zA-Z0-9]/g, "_");
+const identifier = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(value);
+function validCart(cart: Cart) {
+  return (
+    !!cart &&
+    (cart.restaurant_id === "" || identifier(cart.restaurant_id)) &&
+    (cart.location_id === "" || identifier(cart.location_id)) &&
+    Array.isArray(cart.items) &&
+    cart.items.length <= 10 &&
+    (!cart.items.length || !!cart.restaurant_id) &&
+    cart.items.every(
+      (i) =>
+        identifier(i?.menu_item_id) &&
+        Number.isInteger(i.quantity) &&
+        i.quantity > 0 &&
+        i.quantity <= 10,
+    ) &&
+    new Set(cart.items.map((i) => i.menu_item_id)).size === cart.items.length &&
+    cart.items.reduce((sum, i) => sum + i.quantity, 0) <= 20
+  );
+}
+function matches(a: Cart, b: Cart) {
+  return (
+    a.restaurant_id === b.restaurant_id &&
+    a.location_id === b.location_id &&
+    a.items.length === b.items.length &&
+    a.items.every(
+      (i, k) =>
+        i.menu_item_id === b.items[k].menu_item_id &&
+        i.quantity === b.items[k].quantity,
+    )
+  );
+}
+export class DamagedCheckout extends Error {}
+export function restoreCheckout(
+  raw: string | null,
+): { cart: Cart; pending?: Attempt } | null {
+  if (raw === null) return null;
+  try {
+    const { cart, pending } = JSON.parse(raw);
+    if (!validCart(cart)) throw Error();
+    if (
+      pending &&
+      (!cart.items.length ||
+        !cart.location_id ||
+        !validCart(pending.cart) ||
+        !matches(cart, pending.cart) ||
+        !identifier(pending.key) ||
+        pending.key.length < 16 ||
+        !identifier(pending.quote_id) ||
+        !payments.includes(pending.payment) ||
+        (pending.acceptedTotal !== undefined &&
+          (!Number.isSafeInteger(pending.acceptedTotal) ||
+            pending.acceptedTotal <= 0)))
+    )
+      throw Error();
+    return { cart, pending: pending || undefined };
+  } catch {
+    throw new DamagedCheckout(
+      "Saved checkout is unreadable. Check Orders before starting another cart.",
+    );
+  }
+}
 export function validatePrice<T extends Price>(data: T) {
   if (
-    !data?.items?.length ||
+    !validCart(data) ||
+    !data.items.length ||
+    !data.location_id ||
+    typeof data.restaurant !== "string" ||
+    typeof data.location !== "string" ||
+    ![
+      data.subtotal_paise,
+      data.discount_paise,
+      data.delivery_paise,
+      data.tax_paise,
+      data.total_paise,
+    ].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+    data.discount_paise > data.subtotal_paise ||
     !data.items.every(
       (i) =>
+        typeof i.name === "string" &&
+        Number.isSafeInteger(i.amount_paise) &&
+        i.unit_paise > 0 &&
         Number.isSafeInteger(i.unit_paise) &&
         i.quantity > 0 &&
         i.unit_paise * i.quantity === i.amount_paise,
@@ -84,14 +163,24 @@ export function validatePrice<T extends Price>(data: T) {
     throw new Error("Invalid price response");
   return data;
 }
-function receipt(r: Receipt) {
-  if (!r?.order_id || !r.state) throw new Error("Missing order confirmation");
+function receipt(r: Receipt, id?: string) {
+  if (
+    !identifier(r?.order_id) ||
+    (id && id !== r.order_id) ||
+    typeof r.state !== "string" ||
+    !r.state ||
+    (r.eta_mins != null && (!Number.isFinite(r.eta_mins) || r.eta_mins < 0))
+  )
+    throw new Error("Missing order confirmation");
   return validatePrice(r);
 }
 const options = { includeSessionHeader: false, customer: true };
 let opening: Promise<string> | undefined;
 async function open() {
-  if (url === PRODUCTION_BACKEND_URL || !url)
+  if (
+    !url ||
+    new URL(url).hostname === new URL(PRODUCTION_BACKEND_URL).hostname
+  )
     throw new Error("Select the integration server");
   if (web) {
     await apiClient.post(prefix + "/session", {}, options);
@@ -144,34 +233,46 @@ export const customerOrders = {
     ).items,
   async quote(cart: Cart) {
     const q = validatePrice(await request<Quote>("/quotes", cart));
-    if (!q.quote_id || !(q.expires_at > Date.now() / 1000))
-      throw new Error("Expired quote");
+    if (
+      !matches(cart, q) ||
+      !identifier(q.quote_id) ||
+      !Number.isFinite(q.expires_at) ||
+      !(q.expires_at > Date.now() / 1000)
+    )
+      throw new Error("Invalid or expired quote");
     return q;
   },
-  history: async () => (await request<Receipt[]>("/orders")).map(receipt),
+  history: async () =>
+    (await request<Receipt[]>("/orders")).map((o) => receipt(o)),
   detail: async (id: string) =>
-    receipt(await request<Receipt>("/orders/" + encodeURIComponent(id))),
+    receipt(await request<Receipt>("/orders/" + encodeURIComponent(id)), id),
   cancel: async (id: string) =>
     receipt(
       await request<Receipt>(
         "/orders/" + encodeURIComponent(id) + "/cancel",
         {},
       ),
+      id,
     ),
   attempt: (cart: Cart, q: Quote, payment: string): Attempt => ({
     cart,
     quote_id: q.quote_id,
     key: Crypto.randomUUID(),
+    acceptedTotal: q.total_paise,
     payment,
   }),
-  async submit({ key, ...body }: Attempt) {
-    return receipt(await request<Receipt>("/orders", body, key));
+  async submit({ key, acceptedTotal, cart, quote_id, payment }: Attempt) {
+    const result = receipt(
+      await request<Receipt>("/orders", { cart, quote_id, payment }, key),
+    );
+    if (
+      !matches(cart, result) ||
+      (acceptedTotal !== undefined && result.total_paise !== acceptedTotal)
+    )
+      throw Error("Order differs from accepted quote");
+    return result;
   },
-  load: async () =>
-    JSON.parse((await AsyncStorage.getItem(storage)) || "null") as {
-      cart: Cart;
-      pending?: Attempt;
-    } | null,
+  load: async () => restoreCheckout(await AsyncStorage.getItem(storage)),
   save: (cart: Cart, pending?: Attempt) =>
     AsyncStorage.setItem(storage, JSON.stringify({ cart, pending })),
 };
