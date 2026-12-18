@@ -129,3 +129,27 @@ def test_replay_after_engine_restart(client):
         assert client.post(BASE+"/orders/"+oid+"/cancel").status_code==409
     finally:
         main.engine.orders[oid]=rec
+
+
+def test_scheduled_hold_and_customer_stream(client):
+    cart = dict(CART, delivery_timing="SCHEDULED", delay_minutes=90)
+    quote = client.post(BASE+"/quotes", json=cart).json()
+    assert quote["target_time"]
+    body = dict(cart=cart, quote_id=quote["quote_id"], payment="Demo Wallet")
+    receipt = post(client, body).json()
+    assert receipt["state"] == "SCHEDULED_HOLD"
+    assert post(client, body).json()["order_id"] == receipt["order_id"]
+    path = BASE+"/orders/"+receipt["order_id"]
+    with client.websocket_connect(path+"/events") as ws:
+        assert ws.receive_json()["order_id"] == receipt["order_id"]
+    review = {"rating": 5, "review_text": "Very fresh"}
+    assert client.post(path+"/reviews", json=review).status_code == 409
+    assert client.post(path+"/reviews", json=dict(review,rating=True)).status_code == 422
+    other = client.post(BASE+"/session?native=true").json()["token"]
+    headers = {"Authorization": "Bearer "+other}
+    assert client.post(path+"/reviews", headers=headers,json=review).status_code == 404
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect(path+"/events",headers=headers):
+        pytest.fail("Foreign session received a stream")
+    assert client.post(path+"/cancel").json()["state"] == "CANCELLED"
+    assert client.get(BASE+"/orders").json()[0]["state"] == "CANCELLED"

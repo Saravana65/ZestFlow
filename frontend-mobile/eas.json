@@ -16,6 +16,10 @@
       "developmentClient": false,
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_ZESTFLOW_BACKEND_URL": "https://localhost:8443",
+        "EXPO_PUBLIC_ZESTFLOW_DEFAULT_MODE": "connected"
       }
     },
     "production": {

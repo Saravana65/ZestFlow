@@ -2660,6 +2660,56 @@
           }
         }
       }
+    },
+    "/v1/customer/orders/{oid}/reviews": {
+      "post": {
+        "tags": [
+          "Customer checkout"
+        ],
+        "summary": "Rate",
+        "operationId": "rate_v1_customer_orders__oid__reviews_post",
+        "parameters": [
+          {
+            "name": "oid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Oid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Review"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2900,9 +2950,27 @@
           },
           "delivery_timing": {
             "type": "string",
-            "const": "IMMEDIATE",
+            "enum": [
+              "IMMEDIATE",
+              "SCHEDULED"
+            ],
             "title": "Delivery Timing",
             "default": "IMMEDIATE"
+          },
+          "delay_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  60,
+                  90
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Minutes"
           }
         },
         "additionalProperties": false,
@@ -5137,6 +5205,28 @@
             "type": "string",
             "title": "Timing"
           },
+          "delay_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Minutes"
+          },
+          "target_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Time"
+          },
           "coupons": {
             "items": {
               "type": "string"
@@ -5273,6 +5363,28 @@
             "type": "string",
             "title": "Timing"
           },
+          "delay_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Minutes"
+          },
+          "target_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Time"
+          },
           "coupons": {
             "items": {
               "type": "string"
@@ -5345,6 +5457,25 @@
           "live": {
             "type": "boolean",
             "title": "Live"
+          },
+          "is_pooled": {
+            "type": "boolean",
+            "title": "Is Pooled",
+            "default": false
+          },
+          "rider": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rider"
           },
           "eta_mins": {
             "anyOf": [
@@ -5705,6 +5836,29 @@
           "total"
         ],
         "title": "RestaurantsListResponse"
+      },
+      "Review": {
+        "properties": {
+          "rating": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Rating"
+          },
+          "review_text": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Review Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rating",
+          "review_text"
+        ],
+        "title": "Review"
       },
       "ReviewListResponse": {
         "properties": {

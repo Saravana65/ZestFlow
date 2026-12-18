@@ -11,3 +11,11 @@ coverage/
 .env.local
 .env*.local
 *.log
+
+releases/
+*.apk
+*.aab
+*.key
+*.jks
+*.keystore
+credentials.json

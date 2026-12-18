@@ -2232,4 +2232,4 @@ async def websocket_simulation(websocket: WebSocket) -> None:
         manager.disconnect(websocket)
 
 from checkout import routes
-app.include_router(routes(engine, catalogue_service, _ground_and_create_order, cancel_order))
+app.include_router(routes(engine, catalogue_service, _ground_and_create_order, cancel_order, create_order_review, settings))

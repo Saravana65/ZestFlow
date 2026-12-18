@@ -148,3 +148,16 @@ test("rejects insecure remote addresses and backend URLs containing credentials 
   expect(isValidBackendHttpUrl("https://user@example.org")).toBe(false);
   expect(isValidBackendHttpUrl("https://example.org/?debug=true")).toBe(false);
 });
+
+test("scheduled quote uses server timing and requires a target", async () => {
+  const scheduled = {
+    ...quote,
+    timing: "SCHEDULED" as const,
+    delay_minutes: 90 as const,
+    target_time: "2026-12-19T12:00:00+05:30",
+  };
+  jest.spyOn(apiClient, "post").mockResolvedValue(scheduled);
+  expect(await api.quote({ ...cart, delivery_timing: "SCHEDULED", delay_minutes: 90 })).toEqual(scheduled);
+  expect(() => validatePrice({ ...scheduled, target_time: null })).toThrow();
+  await expect(api.quote(cart)).rejects.toThrow();
+});

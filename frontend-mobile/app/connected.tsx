@@ -98,6 +98,14 @@ export default function Connected() {
   const [error, warn] = useState("");
   const [query, search] = useState("");
   const [confirm, ask] = useState(false);
+  const [rating, rate] = useState(5);
+  const [comment, write] = useState("");
+  const [reviewed, mark] = useState<string[]>([]);
+  useEffect(() => {
+    write("");
+    rate(5);
+    ask(false);
+  }, [order?.order_id]);
   const stale = useOrderUpdates(
     order,
     mode === "connected" &&
@@ -386,9 +394,8 @@ export default function Connected() {
         {(page === "menu" || page === "cart") && !pending && (
           <>
             <Text>
-              Immediate standard delivery · The simulator assigns riders
-              automatically. Pool selection, savings, scheduling, coupons and
-              customizations are unavailable here.
+              Campus Food Pooling is automatic when compatible orders match. No
+              guaranteed savings, coupons or customizations.
             </Text>
             {menu.map((i) => {
               const n =
@@ -431,6 +438,28 @@ export default function Connected() {
               (count ? (
                 <>
                   <Action label="Add more dishes" on={() => setPage("menu")} />
+                  <Text style={s.title}>Timely Ordering</Text>
+                  {([null, 60, 90] as const).map((delay) => (
+                    <Action
+                      key={String(delay)}
+                      label={
+                        delay
+                          ? "In " + delay + " simulation minutes"
+                          : "Order now"
+                      }
+                      selected={(cart.delay_minutes ?? null) === delay}
+                      on={() =>
+                        run(() =>
+                          change({
+                            ...cart,
+                            delivery_timing: delay ? "SCHEDULED" : "IMMEDIATE",
+                            delay_minutes: delay,
+                          }),
+                        )
+                      }
+                    />
+                  ))}
+                  <Text>Only scheduled orders on hold can be cancelled.</Text>
                   <Text style={s.title}>Delivery location</Text>
                   {places.map((l) => (
                     <Action
@@ -453,6 +482,9 @@ export default function Connected() {
         {page === "quote" && quote && (
           <>
             <Bill bill={quote} />
+            {quote.target_time && (
+              <Text>Simulation target {quote.target_time}</Text>
+            )}
             <Text>
               Valid until{" "}
               {new Date(quote.expires_at * 1000).toLocaleTimeString()} · No real
@@ -511,6 +543,13 @@ export default function Connected() {
               {order.state}
             </Text>
             <Bill bill={order} />
+            {order.target_time && (
+              <Text>Simulation target {order.target_time}</Text>
+            )}
+            <Text>
+              Campus Food Pooling{" "}
+              {order.is_pooled ? "- Matched" : "- No match recorded"}
+            </Text>
             <Text>
               {order.payment} ·{" "}
               {new Date(order.created_at * 1000).toLocaleString()}
@@ -530,20 +569,19 @@ export default function Connected() {
               label="Refresh status"
               on={() => run(async () => show(await api.detail(order.order_id)))}
             />
-            {order.live &&
-              !["DELIVERED", "CANCELLED"].includes(order.state) && (
-                <Action
-                  label={confirm ? "Confirm cancellation" : "Cancel order"}
-                  on={() =>
-                    confirm
-                      ? run(async () => {
-                          ask(false);
-                          show(await api.cancel(order.order_id));
-                        })
-                      : ask(true)
-                  }
-                />
-              )}
+            {order.live && order.state === "SCHEDULED_HOLD" && (
+              <Action
+                label={confirm ? "Confirm cancellation" : "Cancel order"}
+                on={() =>
+                  confirm
+                    ? run(async () => {
+                        ask(false);
+                        show(await api.cancel(order.order_id));
+                      })
+                    : ask(true)
+                }
+              />
+            )}
             {confirm && <Action label="Keep order" on={() => ask(false)} />}
             {page === "confirmed" ? (
               <Action label="Track delivery" on={() => setPage("detail")} />
@@ -552,10 +590,47 @@ export default function Connected() {
             )}
             {order.state === "DELIVERED" && (
               <>
-                <Pulse id={order.restaurant_id} />
-                <Text>
-                  Review submission is unavailable for connected orders.
-                </Text>
+                <Pulse key={reviewed.length} id={order.restaurant_id} />
+                {reviewed.includes(order.order_id) ? (
+                  <Text>Review submitted</Text>
+                ) : (
+                  order.live && (
+                    <>
+                      <Text style={s.title}>Rate the restaurant</Text>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Action
+                          key={n}
+                          label={n + " / 5"}
+                          selected={rating === n}
+                          on={() => rate(n)}
+                        />
+                      ))}
+                      <TextInput
+                        style={s.card}
+                        placeholder="Write a review"
+                        value={comment}
+                        maxLength={500}
+                        onChangeText={write}
+                      />
+                      {comment.trim().length >= 3 && (
+                        <Action
+                          label="Submit review"
+                          on={() =>
+                            run(async () => {
+                              await api.review(
+                                order.order_id,
+                                rating,
+                                comment.trim(),
+                              );
+                              mark((list) => [...list, order.order_id]);
+                              write("");
+                            })
+                          }
+                        />
+                      )}
+                    </>
+                  )
+                )}
               </>
             )}
           </>

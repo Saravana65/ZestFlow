@@ -65,14 +65,33 @@ export function useOrderUpdates(
     const orderId = id;
     let closed = false;
     let timer: ReturnType<typeof setTimeout>;
+    let socket: WebSocket | undefined;
+    let revision = 0;
+    async function connect() {
+      try {
+        socket = await customerOrders.watch(orderId, (next) => {
+          if (!closed && AppState.currentState !== "background") {
+            revision++;
+            update(next);
+            setStale(false);
+          }
+        });
+        if (closed) socket.close();
+      } catch {
+        /* Polling remains available. */
+      }
+    }
+    void connect();
     async function poll() {
       if (closed) return;
       if (AppState.currentState !== "background") {
         try {
+          if (!socket || socket.readyState === WebSocket.CLOSED) void connect();
+          const before = revision;
           const next = await customerOrders.detail(orderId);
           if (closed) return;
           if (next.order_id !== id) throw Error();
-          update(next);
+          if (before === revision) update(next);
           setStale(false);
           if (!trackingActive(next)) return;
         } catch {
@@ -84,64 +103,77 @@ export function useOrderUpdates(
     timer = setTimeout(poll, 6000);
     return () => {
       closed = true;
+      socket?.close();
       clearTimeout(timer);
     };
   }, [active, id, update]);
   return stale;
 }
 
-export const TrackingMap = React.memo(
-  function TrackingMap({ order }: { order: Receipt }) {
-    const { isDark } = useAppTheme();
-    const [key, reset] = useState(0);
-    const [failed, fail] = useState(false);
-    const points = coordinates(order);
-    return (
-      <View style={styles.panel}>
-        <Text style={styles.title}>Delivery tracking</Text>
-        <Text>
-          {order.restaurant} → {order.location}
-        </Text>
-        {points && !failed ? (
-          <GeographicMapView
-            key={key}
-            darkMode={isDark}
-            interactive
-            onMapError={() => fail(true)}
-            center={points[0]}
-            fitCoordinates={points}
-            markers={points.map((coordinate, i) => ({
-              id: String(i),
-              coordinate,
-              kind: i ? "customer" : "restaurant",
-              title: i ? order.location : order.restaurant,
-            }))}
-            style={{ height: 260, width: "100%" }}
-          />
-        ) : (
-          <Text>Map unavailable. Pickup and drop-off are shown above.</Text>
-        )}
-        <Text>
-          Road route and simulated rider location unavailable for this order.
-        </Text>
-        {points && (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              fail(false);
-              reset((n) => n + 1);
-            }}
-          >
-            <Text style={styles.link}>
-              {failed ? "Retry map" : "Fit both stops"}
-            </Text>
-          </Pressable>
-        )}
-      </View>
-    );
-  },
-  (a, b) => a.order.order_id === b.order.order_id,
-);
+export const TrackingMap = React.memo(function TrackingMap({
+  order,
+}: {
+  order: Receipt;
+}) {
+  const { isDark } = useAppTheme();
+  const [key, reset] = useState(0);
+  const [failed, fail] = useState(false);
+  const points = coordinates(order);
+  const rider =
+    order.rider && coordinates({ pickup: order.rider, drop: order.drop })?.[0];
+  if (points && rider) points.push(rider);
+  return (
+    <View style={styles.panel}>
+      <Text style={styles.title}>Delivery tracking</Text>
+      <Text>
+        {order.restaurant} → {order.location}
+      </Text>
+      {points && !failed ? (
+        <GeographicMapView
+          key={key}
+          darkMode={isDark}
+          interactive
+          onMapError={() => fail(true)}
+          center={points[0]}
+          fitCoordinates={points}
+          markers={points.map((coordinate, i) => ({
+            id: String(i),
+            coordinate,
+            kind: i === 2 ? "rider" : i ? "customer" : "restaurant",
+            title:
+              i === 2
+                ? "Simulated rider"
+                : i
+                  ? order.location
+                  : order.restaurant,
+          }))}
+          style={{ height: 260, width: "100%" }}
+        />
+      ) : (
+        <Text>Map unavailable. Pickup and drop-off are shown above.</Text>
+      )}
+      <Text>
+        {rider
+          ? "Simulated rider position"
+          : "Rider position appears during delivery."}{" "}
+        Road geometry unavailable.
+      </Text>
+      {points && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            fail(false);
+            reset((n) => n + 1);
+          }}
+        >
+          <Text style={styles.link}>
+            {failed ? "Retry map" : "Fit both stops"}
+          </Text>
+        </Pressable>
+      )}
+    </View>
+  );
+});
 const styles = StyleSheet.create({
   panel: { backgroundColor: "#fff", padding: 16, gap: 10, borderRadius: 18 },
   link: { fontWeight: "700", color: "#b4380b", paddingVertical: 6 },

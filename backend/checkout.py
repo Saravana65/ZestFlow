@@ -1,5 +1,8 @@
 """Customer checkout for the single-process campus simulator."""
 import asyncio
+from datetime import datetime, timedelta
+from fastapi import WebSocket, WebSocketDisconnect
+from models.reviews import CreateOrderReviewRequest
 import hashlib
 import json
 import os
@@ -31,7 +34,13 @@ class Cart(Strict):
     location_id: str
     items: list[Line] = Field(min_length=1, max_length=10)
     delivery_mode: Literal["STANDARD"] = "STANDARD"
-    delivery_timing: Literal["IMMEDIATE"] = "IMMEDIATE"
+    delivery_timing: Literal["IMMEDIATE", "SCHEDULED"] = "IMMEDIATE"
+    delay_minutes: Literal[60, 90] | None = None
+
+
+class Review(Strict):
+    rating: int = Field(ge=1, le=5)
+    review_text: str = Field(min_length=3, max_length=500)
 
 
 class Confirmation(Strict):
@@ -58,6 +67,8 @@ class Price(BaseModel):
     serviceable: bool
     modes: list[str]
     timing: str
+    delay_minutes: int | None = None
+    target_time: str | None = None
     coupons: list[str]
     limitations: list[str]
     items: list[PricedLine]
@@ -82,6 +93,8 @@ class Receipt(Price):
     created_at: int
     state: str
     live: bool
+    is_pooled: bool = False
+    rider: list[float] | None = None
     eta_mins: float | None
 
 
@@ -89,7 +102,13 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def price(cart, catalogue):
+def price(cart, catalogue, now, target=None):
+    if (cart.delivery_timing == "SCHEDULED") != bool(cart.delay_minutes):
+        raise HTTPException(422, "Choose a scheduled interval or immediate delivery")
+    if cart.delay_minutes:
+        target = target or (now + timedelta(minutes=cart.delay_minutes)).isoformat()
+        if datetime.fromisoformat(target) <= now:
+            raise HTTPException(410, "Schedule expired")
     rest = catalogue.get_restaurant(cart.restaurant_id)
     loc = catalogue.get_location(cart.location_id)
     if not rest or not rest.available or not loc:
@@ -108,8 +127,8 @@ def price(cart, catalogue):
     subtotal = sum(i["amount_paise"] for i in lines)
     return dict(restaurant_id=rest.restaurant_id, restaurant=rest.name, pickup=rest.coords,
                 location_id=loc.location_id, location=loc.name, drop=loc.coords,
-                serviceable=True, modes=["STANDARD"], timing="IMMEDIATE", coupons=[],
-                limitations=["No customizations, coupons, scheduled delivery or guaranteed pooling"],
+                serviceable=True, modes=["STANDARD"], timing=cart.delivery_timing, target_time=target, delay_minutes=cart.delay_minutes, coupons=[],
+                limitations=["No customizations, coupons or guaranteed pooling"],
                 items=lines, subtotal_paise=subtotal, delivery_paise=0, tax_paise=0,
                 discount_paise=0, total_paise=subtotal, currency="INR",
                 prep=max(i["prep"] for i in lines), freshness=min(i["freshness"] for i in lines))
@@ -141,7 +160,7 @@ def identity(request: Request):
     return owner
 
 
-def routes(engine, catalogue, create, cancel):
+def routes(engine, catalogue, create, cancel, review, settings):
     api = APIRouter(prefix="/v1/customer", tags=["Customer checkout"])
     gate = asyncio.Lock()
 
@@ -166,7 +185,7 @@ def routes(engine, catalogue, create, cancel):
 
     @api.post("/quotes", response_model=Quote)
     async def quote(cart: Cart, owner=Depends(identity)):
-        snapshot = price(cart,catalogue)
+        snapshot = price(cart,catalogue,engine.sim_clock)
         qid = secrets.token_hex(16)
         expires = int(time.time()) + 300
         with closing(connect()) as db:
@@ -180,7 +199,11 @@ def routes(engine, catalogue, create, cancel):
         if not rec or rec.customer_session_id != row["owner"]:
             return dict(receipt, live=False, eta_mins=None)
         receipt.update(state=rec.state.value, eta_mins=rec.live_eta_mins, live=True)
+        receipt["is_pooled"] = rec.is_pooled
         db.execute("UPDATE submissions SET receipt=? WHERE oid=?", (json.dumps(receipt),row["oid"]))
+        rider = engine.riders.get(rec.rider_id)
+        if rider and rec.state.value == "OUT_FOR_DELIVERY" and rec.order_id in rider.pooled_order_ids:
+            receipt["rider"] = [rider.lat, rider.lon]
         return receipt
 
     @api.post("/orders", response_model=Receipt)
@@ -199,7 +222,7 @@ def routes(engine, catalogue, create, cancel):
                 q = db.execute("SELECT * FROM quotes WHERE owner=? AND id=?", (owner,body.quote_id)).fetchone()
                 if not q or q["expires"] <= time.time():
                     raise HTTPException(410, "Request a fresh quote")
-                snap = price(body.cart,catalogue)
+                snap = price(body.cart,catalogue,engine.sim_clock,json.loads(q["snapshot"]).get("target_time"))
                 if snap != json.loads(q["snapshot"]):
                     raise HTTPException(409, "Checkout changed. Review a new quote")
                 try:
@@ -211,7 +234,7 @@ def routes(engine, catalogue, create, cancel):
                 try:
                     order = await create(CreateOrderRequest(restaurant_id=body.cart.restaurant_id,
                         menu_item_id=lead["menu_item_id"], location_id=body.cart.location_id,
-                        kpt_mins=snap["prep"], freshness_limit_mins=snap["freshness"]), customer=owner)
+                        target_time=snap["target_time"], kpt_mins=snap["prep"], freshness_limit_mins=snap["freshness"]), customer=owner)
                 except HTTPException as exc:
                     if exc.status_code < 500:
                         db.execute("DELETE FROM submissions WHERE quote=?", (body.quote_id,))
@@ -250,5 +273,47 @@ def routes(engine, catalogue, create, cancel):
                 raise HTTPException(409,"Simulation no longer active")
             await cancel(oid,owner,None)
             return current(db,row)
+
+    @api.post("/orders/{oid}/reviews")
+    async def rate(oid: str, body: Review, owner=Depends(identity)):
+        with closing(connect()) as db:
+            if not current(db, owned(db, owner, oid))["live"]:
+                raise HTTPException(409, "Simulation no longer active")
+        try:
+            payload = CreateOrderReviewRequest(review_scope="RESTAURANT", rating=body.rating,
+                                               review_text=body.review_text.strip())
+        except ValueError:
+            raise HTTPException(422, "Invalid review")
+        await review(oid, payload, None, owner)
+        return {"accepted": True}
+
+    @api.websocket("/orders/{oid}/events")
+    async def events(ws: WebSocket, oid: str):
+        origin = ws.headers.get("origin")
+        if origin and origin not in settings.frontend_origins and origin != "https://" + ws.headers.get("host", ""):
+            return await ws.close(code=1008)
+        try:
+            owner = identity(ws)
+            with closing(connect()) as db:
+                owned(db, owner, oid)
+            await ws.accept()
+            previous = None
+            while True:
+                data = await detail(oid, identity(ws))
+                if data != previous:
+                    await ws.send_json(Receipt(**data).model_dump())
+                    previous = data
+                if not data["live"] or data["state"] in ("DELIVERED", "CANCELLED"):
+                    return await ws.close()
+                try:
+                    await asyncio.wait_for(ws.receive_text(), timeout=2)
+                    return await ws.close(code=1008)
+                except asyncio.TimeoutError:
+                    pass
+        except HTTPException:
+            await ws.close(code=1008)
+        except WebSocketDisconnect:
+            pass
+
     return api
 

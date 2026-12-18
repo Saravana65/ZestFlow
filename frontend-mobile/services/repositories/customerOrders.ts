@@ -12,11 +12,16 @@ import {
 } from "../api/apiResponseValidation";
 
 export interface Cart {
+  delivery_timing?: "SCHEDULED" | "IMMEDIATE";
+  delay_minutes?: 60 | 90 | null;
   restaurant_id: string;
   location_id: string;
   items: { menu_item_id: string; quantity: number }[];
 }
 export interface Price {
+  timing?: "SCHEDULED" | "IMMEDIATE";
+  target_time?: string | null;
+  delay_minutes?: 60 | 90 | null;
   restaurant: string;
   location: string;
   restaurant_id: string;
@@ -39,6 +44,8 @@ export interface Quote extends Price {
   expires_at: number;
 }
 export interface Receipt extends Price {
+  is_pooled?: boolean;
+  rider?: number[] | null;
   order_id: string;
   state: string;
   live: boolean;
@@ -69,6 +76,10 @@ const identifier = (value: unknown): value is string =>
 function validCart(cart: Cart) {
   return (
     !!cart &&
+    (cart.delay_minutes == null
+      ? !cart.delivery_timing || cart.delivery_timing === "IMMEDIATE"
+      : [60, 90].includes(cart.delay_minutes) &&
+        cart.delivery_timing === "SCHEDULED") &&
     (cart.restaurant_id === "" || identifier(cart.restaurant_id)) &&
     (cart.location_id === "" || identifier(cart.location_id)) &&
     Array.isArray(cart.items) &&
@@ -89,6 +100,7 @@ function matches(a: Cart, b: Cart) {
   return (
     a.restaurant_id === b.restaurant_id &&
     a.location_id === b.location_id &&
+    (a.delay_minutes ?? null) === (b.delay_minutes ?? null) &&
     a.items.length === b.items.length &&
     a.items.every(
       (i, k) =>
@@ -129,7 +141,9 @@ export function restoreCheckout(
 }
 export function validatePrice<T extends Price>(data: T) {
   if (
-    !validCart(data) ||
+    !validCart({ ...data, delivery_timing: data?.timing }) ||
+    (data.delay_minutes != null &&
+      (!data.target_time || !Number.isFinite(Date.parse(data.target_time)))) ||
     !data.items.length ||
     !data.location_id ||
     typeof data.restaurant !== "string" ||
@@ -241,6 +255,38 @@ export const customerOrders = {
     )
       throw new Error("Invalid or expired quote");
     return q;
+  },
+  review: (id: string, rating: number, review_text: string) =>
+    request("/orders/" + encodeURIComponent(id) + "/reviews", {
+      rating,
+      review_text,
+    }),
+  watch: async (id: string, update: (data: Receipt) => void) => {
+    const token = await open();
+    const endpoint =
+      url.replace(/^http/, "ws") +
+      prefix +
+      "/orders/" +
+      encodeURIComponent(id) +
+      "/events";
+    type NativeSocket = new (
+      url: string,
+      protocols: null,
+      options: { headers: { Authorization: string } },
+    ) => WebSocket;
+    const socket = web
+      ? new WebSocket(endpoint)
+      : new (WebSocket as unknown as NativeSocket)(endpoint, null, {
+          headers: { Authorization: "Bearer " + token },
+        });
+    socket.onmessage = (event) => {
+      try {
+        update(receipt(JSON.parse(event.data), id));
+      } catch {
+        socket.close();
+      }
+    };
+    return socket;
   },
   history: async () =>
     (await request<Receipt[]>("/orders")).map((o) => receipt(o)),
