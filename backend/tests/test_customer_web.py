@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+import main
 from customer_web import customer_app, settings
 from tests.test_checkout_v1 import BASE, checkout, post
 
@@ -17,3 +18,20 @@ def test_web(tmp_path, monkeypatch):
             assert ws.accepted_subprotocol == "zf.v1"
         c.cookies.clear()
         assert c.post(url+"/grant").status_code == 401
+
+
+def test_provider_retry(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHECKOUT_DB", str(tmp_path/"retry.db"))
+    with TestClient(customer_app, base_url="https://testserver") as c:
+        c.post(BASE+"/session")
+        data = checkout(c)
+
+        async def unavailable(*args, **kwargs):
+            raise main.RoutingProviderError("network unavailable")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(main.grounding_agent, "ground_order", unavailable)
+            assert post(c, data).status_code == 503
+        oid = post(c, data).json()["order_id"]
+        assert post(c, data).json()["order_id"] == oid
+        assert len(c.get(BASE+"/orders").json()) == 1

@@ -567,6 +567,7 @@ async def _ground_and_create_order(
             else:
                 resolved_drop_coords = None
 
+    dispatch_started = False
     try:
         active_kitchen_orders = sum(
             1
@@ -635,6 +636,7 @@ async def _ground_and_create_order(
             else (grounded.restaurant_branch_id or None)
         )
 
+        dispatch_started = True
         order = await engine.create_order(
             customer_session_id=customer,
             customer_checkout=customer is not None,
@@ -702,7 +704,8 @@ async def _ground_and_create_order(
         ) from exc
     except (GeocodingProviderError, RoutingProviderError) as exc:
         logger.warning("External map provider failure: %s", exc)
-        raise HTTPException(
+        error = HTTPException if dispatch_started else BeforeDispatchUnavailable
+        raise error(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
 
@@ -2231,5 +2234,5 @@ async def websocket_simulation(websocket: WebSocket) -> None:
     except Exception:
         manager.disconnect(websocket)
 
-from checkout import routes
+from checkout import BeforeDispatchUnavailable, routes
 app.include_router(routes(engine, catalogue_service, _ground_and_create_order, cancel_order, create_order_review, settings))

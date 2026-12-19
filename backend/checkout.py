@@ -19,6 +19,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from models.requests import CreateOrderRequest
 
 
+class BeforeDispatchUnavailable(HTTPException):
+    """A provider failed before the engine received this submission."""
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -236,7 +240,7 @@ def routes(engine, catalogue, create, cancel, review, settings):
                         menu_item_id=lead["menu_item_id"], location_id=body.cart.location_id,
                         target_time=snap["target_time"], kpt_mins=snap["prep"], freshness_limit_mins=snap["freshness"]), customer=owner)
                 except HTTPException as exc:
-                    if exc.status_code < 500:
+                    if exc.status_code < 500 or isinstance(exc, BeforeDispatchUnavailable):
                         db.execute("DELETE FROM submissions WHERE quote=?", (body.quote_id,))
                     raise
                 oid = order["order_id"]
