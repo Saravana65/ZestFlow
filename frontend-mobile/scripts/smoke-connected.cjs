@@ -37,7 +37,7 @@ assert(process.argv.includes("--submit"), "Pass --submit to create a simulator o
     await text("Orders").click();
     await text(id).waitFor();
     await page.reload({ waitUntil: "domcontentloaded" });
-    await text("View menu").waitFor();
+    await page.getByPlaceholder("Search menu").waitFor();
     await text("Orders").click();
     await text(id).waitFor();
     const cookie = (await page.context().cookies()).find(c => c.name === "zf_checkout");
