@@ -21,6 +21,7 @@ import {
 } from "@/services/connectedStatus";
 
 export function Pulse({ id }: { id: string }) {
+  const { palette } = useAppTheme();
   const [message, setMessage] = useState("");
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -41,11 +42,23 @@ export function Pulse({ id }: { id: string }) {
     return () => controller.abort();
   }, [id, attempt]);
   return (
-    <View style={styles.panel}>
-      <Text style={styles.title}>Live-Pulse · Last 48 hours</Text>
-      {message ? <Text>{message}</Text> : <ActivityIndicator color="#b4380b" />}
+    <View
+      style={[
+        styles.panel,
+        {
+          backgroundColor: palette.surface.warmTint,
+          borderColor: palette.border.subtle,
+        },
+      ]}
+    >
+      <Text style={[styles.title, { color: palette.text.primary }]}>Live-Pulse · Last 48 hours</Text>
+      {message ? (
+        <Text style={{ color: palette.text.secondary }}>{message}</Text>
+      ) : (
+        <ActivityIndicator color={palette.brand.primary} />
+      )}
       <Pressable accessibilityRole="button" onPress={() => retry((x) => x + 1)}>
-        <Text style={styles.link}>Refresh rating</Text>
+        <Text style={[styles.link, { color: palette.brand.primary }]}>Refresh rating</Text>
       </Pressable>
     </View>
   );

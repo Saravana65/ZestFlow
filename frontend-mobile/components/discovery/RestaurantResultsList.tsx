@@ -4,6 +4,7 @@ import { FlatList, StyleSheet, View } from 'react-native';
 import { AppButton, AppText } from '@/components/common';
 import { SkeletonLoader } from '@/components/feedback';
 import { RestaurantCard } from '@/components/restaurant/RestaurantCard';
+import { useResponsive } from '@/hooks';
 import { Restaurant } from '@/models';
 import { colors, layout, radius, spacing } from '@/theme';
 
@@ -26,9 +27,16 @@ export function RestaurantResultsList({
   ListHeaderComponent,
   ListFooterComponent,
 }: RestaurantResultsListProps) {
+  const { gridColumns, isWide, contentMaxWidth, horizontalPadding } = useResponsive();
+
   if (loading) {
     return (
-      <View style={styles.loadingWrap}>
+      <View
+        style={[
+          styles.loadingWrap,
+          isWide ? { maxWidth: contentMaxWidth, width: '100%', alignSelf: 'center' } : undefined,
+        ]}
+      >
         {ListHeaderComponent}
         {[1, 2, 3].map((idx) => (
           <View key={idx} style={styles.skeletonCard}>
@@ -43,9 +51,24 @@ export function RestaurantResultsList({
 
   return (
     <FlatList
+      key={`rest-grid-${gridColumns}`}
       data={restaurants}
+      numColumns={gridColumns}
       keyExtractor={(item) => item.id}
       showsVerticalScrollIndicator={false}
+      columnWrapperStyle={
+        gridColumns > 1
+          ? [
+              styles.columnWrap,
+              {
+                maxWidth: contentMaxWidth,
+                width: '100%',
+                alignSelf: 'center',
+                paddingHorizontal: horizontalPadding,
+              },
+            ]
+          : undefined
+      }
       contentContainerStyle={styles.listContent}
       ListHeaderComponent={ListHeaderComponent}
       ListFooterComponent={ListFooterComponent}
@@ -68,7 +91,16 @@ export function RestaurantResultsList({
         </View>
       }
       renderItem={({ item }) => (
-        <View style={styles.cardWrap}>
+        <View
+          style={
+            gridColumns > 1
+              ? { flex: 1 / gridColumns }
+              : [
+                  styles.cardWrap,
+                  isWide ? { maxWidth: contentMaxWidth, width: '100%', alignSelf: 'center' } : undefined,
+                ]
+          }
+        >
           <RestaurantCard restaurant={item} onPress={onRestaurantPress} />
         </View>
       )}
@@ -79,6 +111,9 @@ export function RestaurantResultsList({
 const styles = StyleSheet.create({
   listContent: {
     paddingBottom: spacing.xxl,
+    gap: spacing.base,
+  },
+  columnWrap: {
     gap: spacing.base,
   },
   cardWrap: {

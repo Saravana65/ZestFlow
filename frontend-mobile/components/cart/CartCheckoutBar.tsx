@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/common';
 import { AnimatedNumber, MagneticButton } from '@/components/motion';
-import { useAppTheme } from '@/hooks';
+import { useAppTheme, useResponsive } from '@/hooks';
 import { buttonHeights, colors, durations, layout, radius, shadows, spacing } from '@/theme';
 import { formatINR } from '@/utils';
 
@@ -25,6 +25,7 @@ export function CartCheckoutBar({
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const { palette } = useAppTheme();
+  const { isWide, contentMaxWidth } = useResponsive();
 
   return (
     <Animated.View
@@ -38,50 +39,60 @@ export function CartCheckoutBar({
         },
       ]}
     >
-      <View style={styles.priceCol}>
-        <AnimatedNumber
-          value={totalPayable}
-          formatter={formatINR}
-          variant="h3"
-          color={palette.text.primary}
-          testID="cart-checkout-total"
-        />
-        <AppText variant="caption" color={palette.text.tertiary}>
-          {totalItems} {totalItems === 1 ? 'item' : 'items'} • Illustrative total
-        </AppText>
-      </View>
-
-      <MagneticButton
-        disabled={disabled}
-        onPress={onProceedToCheckout}
-        accessibilityLabel="Proceed to Checkout"
+      <View
         style={[
-          styles.cta,
-          styles.ctaButton,
-          { backgroundColor: palette.brand.primary },
-          disabled && styles.ctaDisabled,
+          styles.inner,
+          isWide ? { maxWidth: contentMaxWidth, width: '100%', alignSelf: 'center' } : undefined,
         ]}
       >
-        <AppText variant="button" color={colors.text.inverse}>
-          Proceed to Checkout
-        </AppText>
-      </MagneticButton>
+        <View style={styles.priceCol}>
+          <AnimatedNumber
+            value={totalPayable}
+            formatter={formatINR}
+            variant="h3"
+            color={palette.text.primary}
+            testID="cart-checkout-total"
+          />
+          <AppText variant="caption" color={palette.text.tertiary}>
+            {totalItems} {totalItems === 1 ? 'item' : 'items'} • Illustrative total
+          </AppText>
+        </View>
+
+        <MagneticButton
+          disabled={disabled}
+          onPress={onProceedToCheckout}
+          accessibilityLabel="Proceed to Checkout"
+          style={[
+            styles.cta,
+            styles.ctaButton,
+            { backgroundColor: palette.brand.primary },
+            disabled && styles.ctaDisabled,
+          ]}
+        >
+          <AppText variant="button" color={colors.text.inverse}>
+            Proceed to Checkout
+          </AppText>
+        </MagneticButton>
+      </View>
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
   bar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     backgroundColor: colors.background.primary,
     borderTopWidth: 1,
     borderTopColor: colors.border.subtle,
     paddingHorizontal: layout.screenHorizontal,
     paddingTop: spacing.md,
-    gap: spacing.md,
     ...shadows.floating,
+  },
+  inner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    width: '100%',
   },
   priceCol: {
     gap: spacing.xxs,

@@ -47,7 +47,7 @@ import {
   sortDishes,
   sortRestaurants,
 } from '@/services';
-import { useAppTheme, useVoiceSearch } from '@/hooks';
+import { useAppTheme, useResponsive, useVoiceSearch } from '@/hooks';
 import {
   useConnectionStore,
   useFavoritesStore,
@@ -67,6 +67,7 @@ export default function SearchScreen() {
 
 function LegacyScreen() {
   const { palette, isDark } = useAppTheme();
+  const { isWide, contentMaxWidth } = useResponsive();
   const { q: initialParamQ } = useLocalSearchParams<{ q?: string }>();
   const {
     currentQuery,
@@ -423,7 +424,10 @@ function LegacyScreen() {
               data={pagedRestaurants}
               keyExtractor={(item) => item.restaurant.id}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.resultsList}
+              contentContainerStyle={[
+                styles.resultsList,
+                isWide ? { maxWidth: contentMaxWidth, width: '100%', alignSelf: 'center' } : undefined,
+              ]}
               initialNumToRender={8}
               maxToRenderPerBatch={10}
               windowSize={5}
@@ -466,7 +470,10 @@ function LegacyScreen() {
               data={pagedDishes}
               keyExtractor={(entry) => entry.item.id}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.resultsList}
+              contentContainerStyle={[
+                styles.resultsList,
+                isWide ? { maxWidth: contentMaxWidth, width: '100%', alignSelf: 'center' } : undefined,
+              ]}
               initialNumToRender={8}
               maxToRenderPerBatch={10}
               windowSize={5}

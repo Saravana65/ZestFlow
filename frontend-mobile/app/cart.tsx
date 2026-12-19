@@ -34,7 +34,7 @@ import {
   demoRepository,
   validateCartForCheckout,
 } from '@/services';
-import { useAppTheme } from '@/hooks';
+import { useAppTheme, useResponsive } from '@/hooks';
 import { useCartStore, useLocationStore } from '@/stores';
 import { colors, iconSizes, layout, radius, spacing } from '@/theme';
 
@@ -47,6 +47,7 @@ export default function CartScreen() {
 
 function LegacyScreen() {
   const { palette, isDark } = useAppTheme();
+  const { isWide, narrowMaxWidth } = useResponsive();
   const {
     items,
     activeRestaurantId,
@@ -101,7 +102,7 @@ function LegacyScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <StatusBar style="dark" />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
 
       <View
         style={[
@@ -142,7 +143,10 @@ function LegacyScreen() {
         <ScrollView
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            isWide ? { maxWidth: narrowMaxWidth, width: '100%', alignSelf: 'center' } : undefined,
+          ]}
         >
           {items.length === 0 ? (
             <EmptyCart

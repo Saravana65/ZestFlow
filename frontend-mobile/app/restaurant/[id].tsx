@@ -38,7 +38,7 @@ import {
   MenuFilterState,
   MenuSectionData,
 } from '@/services';
-import { useAppTheme } from '@/hooks';
+import { useAppTheme, useResponsive } from '@/hooks';
 import { useCartStore, useConnectionStore } from '@/stores';
 import { colors, imageAspectRatios, layout, radius, spacing } from '@/theme';
 
@@ -51,7 +51,8 @@ export default function RestaurantDetailsScreen() {
 }
 
 function LegacyScreen() {
-  const { palette } = useAppTheme();
+  const { palette, isDark } = useAppTheme();
+  const { isWide, contentMaxWidth } = useResponsive();
   const { id } = useLocalSearchParams<{ id: string }>();
   const operatingMode = useConnectionStore((s) => s.operatingMode);
   const localRestaurant = demoRepository.getRestaurantById(id ?? '');
@@ -277,7 +278,7 @@ function LegacyScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <StatusBar style="dark" />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
 
       <RestaurantNavigationHeader
         restaurant={restaurant}
@@ -318,6 +319,7 @@ function LegacyScreen() {
         }
         contentContainerStyle={[
           styles.listContent,
+          isWide && { maxWidth: contentMaxWidth, width: "100%", alignSelf: "center" },
           { paddingBottom: cartItemCount > 0 ? 140 : 90 },
         ]}
         renderSectionHeader={({ section }) => (
