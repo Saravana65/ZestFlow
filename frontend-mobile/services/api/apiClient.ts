@@ -1,3 +1,4 @@
+import { hostedWeb } from '@/services/publicDemo';
 import {
   CUSTOMER_SESSION_HEADER,
   getConnectedCustomerSessionId,
@@ -60,7 +61,9 @@ async function executeJsonRequest<T>(
   }
 
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const url = `${cfg.baseUrl}${normalizedPath}`;
+  // Keep the strict HttpOnly checkout cookie first-party through the Vercel rewrite.
+  const url = hostedWeb && options.customer && normalizedPath.startsWith('/v1/customer/')
+    ? normalizedPath : `${cfg.baseUrl}${normalizedPath}`;
   const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   // Never retry non-idempotent POST mutations automatically
   const maxRetries = method === 'GET' ? Math.min(2, options.maxRetries ?? 1) : 0;

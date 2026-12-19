@@ -1,3 +1,4 @@
+import { hostedWeb } from '@/services/publicDemo';
 import { Platform } from "react-native";
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
@@ -230,18 +231,21 @@ export const customerOrders = {
   restaurants: async () =>
     (
       await apiClient.get("/restaurants", {
+        includeSessionHeader: false,
         validate: validateRestaurantsListResponse,
       })
     ).restaurants,
   locations: async () =>
     (
       await apiClient.get("/locations", {
+        includeSessionHeader: false,
         validate: validateCampusLocationsResponse,
       })
     ).locations,
   menu: async (id: string) =>
     (
       await apiClient.get("/restaurants/" + encodeURIComponent(id) + "/menu", {
+        includeSessionHeader: false,
         validate: validateRestaurantMenuResponse,
       })
     ).items,
@@ -262,7 +266,7 @@ export const customerOrders = {
       review_text,
     }),
   watch: async (id: string, update: (data: Receipt) => void) => {
-    const token = await open();
+    const token = hostedWeb ? "" : await open();
     const endpoint =
       url.replace(/^http/, "ws") +
       prefix +
@@ -274,8 +278,11 @@ export const customerOrders = {
       protocols: null,
       options: { headers: { Authorization: string } },
     ) => WebSocket;
-    const socket = web
-      ? new WebSocket(endpoint)
+    const socket = hostedWeb
+      ? new WebSocket(endpoint, ["zf.v1", (await request<{ grant: string }>(
+          "/orders/" + encodeURIComponent(id) + "/grant", {}
+        )).grant])
+      : web ? new WebSocket(endpoint)
       : new (WebSocket as unknown as NativeSocket)(endpoint, null, {
           headers: { Authorization: "Bearer " + token },
         });

@@ -1,3 +1,4 @@
+import { publicDemo } from '@/services/publicDemo';
 import { GeoCoordinate } from '@/models';
 
 export interface AddressCandidate {
@@ -53,7 +54,7 @@ export async function searchRealAddresses(
     return { provider: 'unavailable', results: [] };
   }
 
-  const backendUrl = process.env.EXPO_PUBLIC_ZESTFLOW_BACKEND_URL?.trim();
+  const backendUrl = publicDemo ? undefined : process.env.EXPO_PUBLIC_ZESTFLOW_BACKEND_URL?.trim();
   if (backendUrl) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 6000);
@@ -166,7 +167,7 @@ export async function reverseGeocodeCoordinate(
     return { status: 'error', reason: 'Invalid geographic coordinates.' };
   }
 
-  const backendUrl = process.env.EXPO_PUBLIC_ZESTFLOW_BACKEND_URL?.trim();
+  const backendUrl = publicDemo ? undefined : process.env.EXPO_PUBLIC_ZESTFLOW_BACKEND_URL?.trim();
   if (backendUrl) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 6000);

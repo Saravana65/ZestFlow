@@ -1,3 +1,4 @@
+import { publicDemo } from '@/services/publicDemo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
@@ -37,7 +38,7 @@ export const useConnectionStore = create<ConnectionState>()(
 
       setOperatingMode: (mode) =>
         set({
-          operatingMode: mode,
+          operatingMode: publicDemo ? 'demo' : mode,
         }),
 
       verifyConnection: async (signal) => {
@@ -99,6 +100,8 @@ export const useConnectionStore = create<ConnectionState>()(
     {
       name: 'zestflow-connection-mode',
       storage: createJSONStorage(() => AsyncStorage),
+      merge: (saved, current) =>
+        publicDemo ? current : { ...current, ...(saved as Partial<ConnectionState>) },
       partialize: (state) => ({
         operatingMode: state.operatingMode,
       }),

@@ -11,7 +11,8 @@ import {
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { publicDemo } from '@/services/publicDemo';
+import { Text, StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -33,6 +34,11 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
+        {publicDemo && (
+          <Text accessibilityRole="header" style={{ backgroundColor: '#7e2d0a', color: 'white', textAlign: 'center', fontSize: 13, fontWeight: '700', paddingVertical: 5 }}>
+            Demo Mode - simulated orders and payments
+          </Text>
+        )}
         <Stack screenOptions={stackScreenTransitionOptions}>
           <Stack.Screen name="index" options={{ headerShown: false, animation: 'fade' }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: 'fade' }} />

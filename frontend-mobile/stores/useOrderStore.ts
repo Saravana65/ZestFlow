@@ -26,6 +26,11 @@ export function migratePersistedOrderState(persisted: unknown): {
     .filter((entry): entry is Order => Boolean(entry && typeof entry === 'object' && (entry as Order).id))
     .map((order) => ({
       ...order,
+      // Only the original delivered fixture was missing its completion timestamp.
+      ...(order.id === 'ZF-DEMO-1001' && order.submissionAttemptId === 'seed-attempt-1001' &&
+      order.isDemoData && order.status === 'DELIVERED' && !order.deliveredAtIso
+        ? { deliveredAtIso: demoOrders.find((seed) => seed.id === order.id)?.deliveredAtIso }
+        : {}),
       deliveryMode: order.deliveryMode ?? 'STANDARD',
       deliveryTiming: order.deliveryTiming ?? 'IMMEDIATE',
       poolingSavingsPaise: order.poolingSavingsPaise ?? 0,
@@ -235,7 +240,7 @@ export const useOrderStore = create<OrderState>()(
     {
       name: 'zestflow-orders-storage-v1',
       storage: createJSONStorage(() => AsyncStorage),
-      version: 3,
+      version: 4,
       migrate: (persisted) => migratePersistedOrderState(persisted),
       partialize: (state) => ({
         orders: state.orders,

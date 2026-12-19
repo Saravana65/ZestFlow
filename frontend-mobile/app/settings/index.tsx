@@ -1,3 +1,4 @@
+import { publicDemo } from '@/services/publicDemo';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useState } from 'react';
@@ -118,6 +119,7 @@ export default function SettingsScreen() {
           </View>
         </AccountSection>
 
+        {!publicDemo && (
         <AccountSection title="Backend Connection Mode">
           <View style={styles.appearanceWrap}>
             <AnimatedSegmentedControl
@@ -167,6 +169,7 @@ export default function SettingsScreen() {
             </View>
           </View>
         </AccountSection>
+        )}
 
         <AccountSection title="Accessibility & Preferences">
           <SettingsToggle

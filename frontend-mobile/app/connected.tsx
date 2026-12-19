@@ -10,7 +10,8 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router, useLocalSearchParams } from "expo-router";
+import { publicDemo } from '@/services/publicDemo';
+import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { StickyActionBar } from "@/components/common/StickyActionBar";
 import {
   Pulse,
@@ -168,7 +169,7 @@ export default function Connected() {
       return;
     }
     if (!(await useConnectionStore.getState().verifyConnection()))
-      throw Error();
+      return warn(useConnectionStore.getState().lastErrorMessage ?? "Customer service unavailable. Retry shortly.");
     const [r, l] = await Promise.all([api.restaurants(), api.locations()]);
     setStores(r);
     setPlaces(l);
@@ -264,6 +265,7 @@ export default function Connected() {
   );
   const match = (n: string) =>
     n.toLowerCase().includes(query.trim().toLowerCase());
+  if (publicDemo) return <Redirect href="/home" />;
   if (mode !== "connected")
     return (
       <SafeAreaView>

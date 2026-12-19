@@ -130,6 +130,7 @@ export const demoOrders: Order[] = [
     paymentTransactionRef: 'SIM-COD-1001',
     status: 'DELIVERED',
     placedAtIso: '2026-12-14T13:20:00Z',
+    deliveredAtIso: '2026-12-14T13:38:00Z',
     estimatedEtaMinutes: 18,
     orderSource: 'zestflow_mobile_prototype',
     isDemoData: true,

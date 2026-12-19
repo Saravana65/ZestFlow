@@ -1,3 +1,4 @@
+import { hostedWeb } from '@/services/publicDemo';
 import { apiClient } from '@/services/api/apiClient';
 import { validateHealthResponse } from '@/services/api/apiResponseValidation';
 import { BackendHealthResponse } from '@/services/api/apiTypes';
@@ -8,7 +9,7 @@ export async function checkBackendHealth(
   baseUrlOverride?: string,
 ): Promise<BackendHealthResponse> {
   const health = await apiClient.get<BackendHealthResponse>('/health', {
-    timeoutMs: COLD_START_HEALTH_TIMEOUT_MS,
+    timeoutMs: hostedWeb ? 70000 : COLD_START_HEALTH_TIMEOUT_MS,
     maxRetries: 1,
     signal,
     includeSessionHeader: false,

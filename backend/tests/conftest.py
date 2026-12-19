@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 
@@ -125,6 +126,15 @@ def _mock_external_transport(request: httpx.Request) -> httpx.Response:
         )
 
     return httpx.Response(404, json={"error": "Not mocked"})
+
+
+@pytest.fixture(autouse=True)
+def isolate_app_event_loop(monkeypatch):
+    # TestClient and pytest-asyncio create distinct loops. Never reuse a lock
+    # bound by contention or a routing connection from a closed test loop.
+    for name in ("_db_lock", "_inflight_lock"):
+        monkeypatch.setattr(main_module.cache_manager, name, asyncio.Lock())
+    monkeypatch.setattr(main_module.routing_provider, "_client", None)
 
 
 @pytest.fixture()

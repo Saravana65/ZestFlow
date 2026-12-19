@@ -1,3 +1,4 @@
+import { hostedWeb, publicDemo } from '@/services/publicDemo';
 import { AppOperatingMode } from './apiTypes';
 
 export const PRODUCTION_BACKEND_URL = 'https://zestflow-backend-cz6m.onrender.com';
@@ -38,6 +39,10 @@ export function getBackendApiConfig(override?: {
   backendUrl?: string;
   defaultMode?: string;
 }): BackendApiConfig {
+  if (publicDemo) {
+    return { baseUrl: '', websocketUrl: '', defaultMode: 'demo', isValid: false,
+      validationReason: 'Connected Mode is unavailable in this public demo.' };
+  }
   const rawUrl =
     override?.backendUrl?.trim() ??
     process.env.EXPO_PUBLIC_ZESTFLOW_BACKEND_URL?.trim() ??
@@ -48,7 +53,8 @@ export function getBackendApiConfig(override?: {
 
   const defaultMode: AppOperatingMode = rawMode === 'connected' ? 'connected' : 'demo';
 
-  if (!isValidBackendHttpUrl(rawUrl)) {
+  if (!isValidBackendHttpUrl(rawUrl) ||
+      (hostedWeb && rawUrl.replace(/\/+$/, '') !== 'https://zestflow-customer-18d.onrender.com')) {
     return {
       baseUrl: '',
       websocketUrl: '',
