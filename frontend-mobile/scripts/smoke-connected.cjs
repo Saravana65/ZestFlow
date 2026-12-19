@@ -11,7 +11,7 @@ assert(process.argv.includes("--submit"), "Pass --submit to create a simulator o
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
     });
     page.setDefaultTimeout(90000);
-    const text = label => page.getByText(label, { exact: true }).first();
+    const text = label => page.getByText(label, { exact: true }).filter({ visible: true }).first();
     let frames = 0;
     page.on("websocket", ws => {
       if (ws.url().endsWith("/events")) ws.on("framereceived", () => frames++);
