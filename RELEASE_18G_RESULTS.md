@@ -3,7 +3,7 @@
 ## Verified on the merged candidate
 
 - Backend pytest completed with 173 passed and three warnings.
-- Mobile TypeScript passed.
+- Mobile TypeScript passed. The merged Jest run passed 240 tests across 43 suites.
 - The legacy Vite production build completed with the original dashboard source and local backend URLs.
 - The isolated customer receipt, engineering API snapshot and scoped customer WebSocket shared order ORD_5055ba99eb43de2a7d30cb7c. See RELEASE_18G.md.
 - A second run verified catalogue search, a scheduled pool preference, discount, packing instructions, note preservation, scheduled cancellation, and ineligible-review denial through the local customer API.
@@ -34,8 +34,8 @@ Expo web export completed. The preparation script now accepts Expo's nested depe
 
 The prepared export passed 38 routes at 390 and 1440 pixels with no audit failures. On the release viewport matrix, nine routes passed at each of 360x800, 393x851, 430x932, 768x1024, 1280x720, 1366x768, 1440x900, and 1920x1080. The check detects horizontal document overflow and uncaught page errors. Checkout and order history route tests in an empty demo session verify route handling. The browser checkout rehearsal above verifies the populated Connected Mode flow.
 
-The Connected Mode browser showed Retry after an intentionally blocked local health request. Removing the block and clicking Retry loaded the real backend catalogue. No order mutation was automatically retried. This checks recovery from a failed read. The public health probes do not verify an idle-to-awake hosted cycle.
+The prepared export passed the Demo Mode smoke test for discovery, search, cart, scheduled Campus Pool checkout, tracking, and Live-Pulse. The Connected Mode browser showed Retry after an intentionally blocked local health request. Removing the block and clicking Retry loaded the real backend catalogue. No order mutation was automatically retried. This checks recovery from a failed read. The public health probes do not verify an idle-to-awake hosted cycle.
 
 ## Release decision
 
-**HOLD for the complete scripted recording.** The synchronous browser order passed. The Vite suite rerun passed 87 tests and failed one. Its storefront test could not find Mehfil Biryani in the expected discovery view. Original frontend source is identical to the integration base. The browser rehearsal for actual pool assignment, Reverse KOT dispatch, chaos-induced ETA and delivered-order Live-Pulse remains outstanding. The full merged Jest rerun was pending at the evidence checkpoint. Expo Doctor ran 20 checks and could not complete the remote app-config schema check because the TLS connection to the Expo API failed. No real payment or hosted deployment was made. Additional spend was zero.
+**HOLD for the complete scripted recording.** The synchronous browser order passed. The Vite suite rerun passed 87 tests and failed one. Its storefront test could not find Mehfil Biryani in the expected discovery view. Original frontend source is identical to the integration base. The browser rehearsal for actual pool assignment, Reverse KOT dispatch, chaos-induced ETA and delivered-order Live-Pulse remains outstanding. Expo Doctor ran 20 checks and could not complete the remote app-config schema check because the TLS connection to the Expo API failed. No real payment or hosted deployment was made. Additional spend was zero.
