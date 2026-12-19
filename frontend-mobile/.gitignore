@@ -57,3 +57,4 @@ credentials.json
 # Preserve the mobile source catalogue under the root data ignore rule.
 !data/
 !data/**/*.ts
+.vercel
