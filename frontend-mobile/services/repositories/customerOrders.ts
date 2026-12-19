@@ -140,6 +140,11 @@ function matches(a: Cart, b: Cart) {
     )
   );
 }
+function matchesPricedCart(cart: Cart, price: Price) {
+  if (price.coupons && price.coupons.length > 1) return false;
+  return matches(cart, { ...price, coupon: price.coupons?.[0] });
+}
+
 export class DamagedCheckout extends Error {}
 export function restoreCheckout(
   raw: string | null,
@@ -283,7 +288,7 @@ export const customerOrders = {
   async quote(cart: Cart) {
     const q = validatePrice(await request<Quote>("/quotes", cart));
     if (
-      !matches(cart, q) ||
+      !matchesPricedCart(cart, q) ||
       !identifier(q.quote_id) ||
       !Number.isFinite(q.expires_at) ||
       !(q.expires_at > Date.now() / 1000)
@@ -350,7 +355,7 @@ export const customerOrders = {
       await request<Receipt>("/orders", { cart, quote_id, payment }, key),
     );
     if (
-      !matches(cart, result) ||
+      !matchesPricedCart(cart, result) ||
       (acceptedTotal !== undefined && result.total_paise !== acceptedTotal)
     )
       throw Error("Order differs from accepted quote");

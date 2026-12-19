@@ -161,3 +161,17 @@ test("scheduled quote uses server timing and requires a target", async () => {
   expect(() => validatePrice({ ...scheduled, target_time: null })).toThrow();
   await expect(api.quote(cart)).rejects.toThrow();
 });
+
+
+test("a coupon code in the cart matches the applied code on a quote and receipt", async () => {
+  const discounted = { ...quote, coupons: ["STUDENT10"], discount_paise: 3980, total_paise: 35820 };
+  const couponCart = { ...cart, coupon: "STUDENT10" };
+  jest.spyOn(apiClient, "post")
+    .mockResolvedValueOnce(discounted)
+    .mockResolvedValueOnce({ ...order, ...discounted })
+    .mockResolvedValueOnce({ ...discounted, coupons: ["CAMPUS50"] });
+  const confirmedQuote = await api.quote(couponCart);
+  const result = await api.submit(api.attempt(couponCart, confirmedQuote, payments[0]));
+  expect(result.total_paise).toBe(35820);
+  await expect(api.quote(couponCart)).rejects.toThrow("Invalid or expired quote");
+});
