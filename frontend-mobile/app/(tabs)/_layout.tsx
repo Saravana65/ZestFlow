@@ -3,13 +3,14 @@ import React from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedIconTransition } from '@/components/motion';
-import { useAppTheme, useHaptics } from '@/hooks';
+import { useAppTheme, useHaptics, useResponsive } from '@/hooks';
 import { colors, iconPairings, iconSizes, layout, shadows, typographyVariants } from '@/theme';
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const haptics = useHaptics();
   const { palette } = useAppTheme();
+  const { isWide } = useResponsive();
 
   return (
     <Tabs
@@ -30,6 +31,17 @@ export default function TabsLayout() {
           height: layout.bottomTabHeight + Math.max(insets.bottom, 6),
           paddingBottom: Math.max(insets.bottom, 8),
           paddingTop: 6,
+          ...(isWide
+            ? {
+                maxWidth: 720,
+                width: '100%',
+                alignSelf: 'center',
+                borderRadius: 20,
+                marginBottom: 8,
+                borderWidth: 1,
+                borderColor: palette.border.subtle,
+              }
+            : undefined),
           ...shadows.sm,
         },
       }}

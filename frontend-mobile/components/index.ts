@@ -7,6 +7,7 @@ export * from './common/AppText';
 export * from './common/BadgePill';
 export * from './common/DeliveryLoader';
 export * from './common/IconButton';
+export * from './common/ResponsiveContainer';
 export * from './common/ScreenContainer';
 export * from './common/SectionHeader';
 export * from './common/StickyActionBar';

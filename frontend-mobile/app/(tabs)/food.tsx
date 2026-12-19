@@ -21,7 +21,7 @@ import {
   StudentMealCollectionSection,
 } from '@/components';
 import { DEMO_DATA_DISCLAIMER } from '@/data';
-import { useAppTheme } from '@/hooks';
+import { useAppTheme, useResponsive } from '@/hooks';
 import { RestaurantFilterState, RestaurantSortOption } from '@/models';
 import {
   DEFAULT_RESTAURANT_FILTERS,
@@ -38,6 +38,7 @@ export default function FoodDiscoveryScreen() {
 
 function DemoFoodScreen() {
   const { palette, isDark } = useAppTheme();
+  const { isWide, contentMaxWidth } = useResponsive();
   const [isFocused, setIsFocused] = useState(true);
   useFocusEffect(
     useCallback(() => {
@@ -75,7 +76,12 @@ function DemoFoodScreen() {
   };
 
   const headerContent = (
-    <View style={styles.headerSections}>
+    <View
+      style={[
+        styles.headerSections,
+        isWide ? { maxWidth: contentMaxWidth, width: '100%', alignSelf: 'center' } : undefined,
+      ]}
+    >
       <FoodDiscoveryHeader
         isFocused={isFocused}
         onSearchPress={() => router.push('/search')}

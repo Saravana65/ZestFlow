@@ -4,6 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/common/AppButton';
 import { AppText } from '@/components/common/AppText';
+import { useAppTheme } from '@/hooks/useAppTheme';
+import { useResponsive } from '@/hooks/useResponsive';
 import { colors, layout, shadows, spacing } from '@/theme';
 
 export interface StickyActionBarProps {
@@ -33,15 +35,27 @@ export function StickyActionBar({
   testID = 'sticky-action-bar',
 }: StickyActionBarProps) {
   const insets = useSafeAreaInsets();
+  const { palette } = useAppTheme();
+  const { isWide, contentMaxWidth } = useResponsive();
 
   return (
     <View
       style={[
-        styles.bar,
-        { paddingBottom: Math.max(insets.bottom, spacing.md) },
+        styles.barOuter,
+        {
+          backgroundColor: palette.surface.card,
+          borderTopColor: palette.border.subtle,
+          paddingBottom: Math.max(insets.bottom, spacing.md),
+        },
       ]}
       testID={testID}
     >
+      <View
+        style={[
+          styles.bar,
+          isWide ? { maxWidth: contentMaxWidth, width: '100%', alignSelf: 'center' } : undefined,
+        ]}
+      >
       {priceLabel || subtitle ? (
         <View style={styles.metaCol}>
           {priceLabel ? (
@@ -76,22 +90,23 @@ export function StickyActionBar({
           />
         </View>
       </View>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  barOuter: {
+    borderTopWidth: 1,
+    paddingTop: spacing.md,
+    paddingHorizontal: layout.screenHorizontal,
+    ...shadows.floating,
+  },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
-    paddingHorizontal: layout.screenHorizontal,
-    paddingTop: spacing.md,
-    backgroundColor: colors.background.primary,
-    borderTopWidth: 1,
-    borderTopColor: colors.border.subtle,
-    ...shadows.floating,
   },
   metaCol: {
     flex: 0.8,

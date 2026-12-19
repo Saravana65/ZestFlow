@@ -26,6 +26,8 @@ import {
   PromotionCarousel,
   PromotionalCampaignBanner,
   RecentlyViewedHomeSection,
+  ResponsiveContainer,
+  RestaurantCard,
   ReorderQuickMealsSection,
   RestaurantSection,
   StudentCollectionsBanner,
@@ -34,7 +36,7 @@ import {
   ZestFlowServiceTab,
 } from '@/components';
 import { DEMO_DATA_DISCLAIMER } from '@/data';
-import { useAppTheme } from '@/hooks';
+import { useAppTheme, useResponsive } from '@/hooks';
 import { Restaurant } from '@/models';
 import {
   BackendApiError,
@@ -47,6 +49,7 @@ import { layout, shadows, spacing } from '@/theme';
 
 export default function HomeScreen() {
   const { palette, isDark } = useAppTheme();
+  const { isWide, contentMaxWidth, gridColumns } = useResponsive();
   const preferCampusPool = useProfileStore((s) => s.profile.preferCampusPool);
   const operatingMode = useConnectionStore((s) => s.operatingMode);
   const [connectedRestaurants, setConnectedRestaurants] = useState<Restaurant[]>([]);
@@ -183,14 +186,16 @@ export default function HomeScreen() {
         ]}
       >
         <View style={[styles.headerContainer, { backgroundColor: palette.background.primary }]}>
-          <DeliveryHeader
-            onLocationPress={() => setAddressSheetVisible(true)}
-            savingsBadgeLabel={preferCampusPool ? 'POOL SAVER' : 'DEMO SAVINGS'}
-          />
-          <CurvedServiceTabs
-            activeTab={serviceTab}
-            onSelectTab={handleServiceTabSelect}
-          />
+          <ResponsiveContainer>
+            <DeliveryHeader
+              onLocationPress={() => setAddressSheetVisible(true)}
+              savingsBadgeLabel={preferCampusPool ? 'POOL SAVER' : 'DEMO SAVINGS'}
+            />
+            <CurvedServiceTabs
+              activeTab={serviceTab}
+              onSelectTab={handleServiceTabSelect}
+            />
+          </ResponsiveContainer>
         </View>
 
         <View
@@ -210,22 +215,24 @@ export default function HomeScreen() {
               headerBackgroundStyle,
             ]}
           />
-          <View style={styles.searchRowPad}>
-            <View style={styles.searchFlex}>
-              <AnimatedSearchBar
-                isActive={isFocused}
-                onPress={() => router.push(operatingMode === 'connected' ? '/connected?screen=shop' : '/search')}
-                onVoicePress={() => router.push(operatingMode === 'connected' ? '/connected?screen=shop' : '/search?voice=1')}
-              />
+          <ResponsiveContainer>
+            <View style={styles.searchRowPad}>
+              <View style={styles.searchFlex}>
+                <AnimatedSearchBar
+                  isActive={isFocused}
+                  onPress={() => router.push(operatingMode === 'connected' ? '/connected?screen=shop' : '/search')}
+                  onVoicePress={() => router.push(operatingMode === 'connected' ? '/connected?screen=shop' : '/search?voice=1')}
+                />
+              </View>
+              {operatingMode === "demo" && <VegModeToggle
+                enabled={vegOnly}
+                onToggle={setVegOnly}
+              />}
             </View>
-            {operatingMode === "demo" && <VegModeToggle
-              enabled={vegOnly}
-              onToggle={setVegOnly}
-            />}
-          </View>
+          </ResponsiveContainer>
         </View>
 
-        <View style={styles.feedSections}>
+        <View style={[styles.feedSections, isWide ? { maxWidth: contentMaxWidth, width: "100%", alignSelf: "center" } : undefined]}>
           {operatingMode === 'connected' ? (
             <View
               testID="connected-home-banner"
@@ -277,7 +284,7 @@ export default function HomeScreen() {
                   >
                     <FoodImage uri={restaurant.imageUrl} aspectRatio={1} />
                     <AppText variant="bodyMedium">{restaurant.name}</AppText>
-                    <AppText variant="caption">{restaurant.cuisines.join(' · ')}</AppText>
+                    <AppText variant="caption">{restaurant.cuisines.join(' ï¿½ ')}</AppText>
                     {!restaurant.isAvailable && <AppText variant="caption">Unavailable</AppText>}
                   </Pressable>
                 ))}

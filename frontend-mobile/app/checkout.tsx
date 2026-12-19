@@ -42,7 +42,7 @@ import {
   ScreenContainer,
   TimelyOrderingInfoSheet,
 } from '@/components';
-import { useAppTheme, useHaptics } from '@/hooks';
+import { useAppTheme, useHaptics, useResponsive } from '@/hooks';
 import {
   calculateCartBill,
   demoPoolingService,
@@ -70,6 +70,7 @@ export default function CheckoutScreen() {
 function LegacyScreen() {
   const { success } = useHaptics();
   const { palette } = useAppTheme();
+  const { isWide, narrowMaxWidth } = useResponsive();
   const [couponSheetVisible, setCouponSheetVisible] = useState(false);
   const [paymentSheetVisible, setPaymentSheetVisible] = useState(false);
   const [poolInfoVisible, setPoolInfoVisible] = useState(false);
@@ -369,7 +370,10 @@ function LegacyScreen() {
         <ScrollView
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            isWide ? { maxWidth: narrowMaxWidth, width: '100%', alignSelf: 'center' } : undefined,
+          ]}
         >
           {appliedCoupon && bill.couponDiscount > 0 && !celebrationDismissed ? (
             <SavingsCelebration

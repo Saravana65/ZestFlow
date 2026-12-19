@@ -1,5 +1,10 @@
+import { BadgePill } from "@/components/common/BadgePill";
+import { DeliveryLoader } from "@/components/common/DeliveryLoader";
+import { AnimatedPressable, AppText, SectionHeader } from "@/components/common";
 import { FoodImage } from "@/components/food";
 import { ConfirmationBadge } from "@/components/orders/OrderConfirmationCard";
+import { useAppTheme, useResponsive } from "@/hooks";
+import { imageAspectRatios, radius, spacing } from "@/theme";
 import React, { useState, useEffect, useRef } from "react";
 import {
   View,
@@ -49,46 +54,74 @@ function Action({
   on: () => void;
   selected?: boolean;
 }) {
+  const { palette } = useAppTheme();
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="button"
       onPress={on}
-      style={[s.action, selected && s.selected]}
+      hapticFeedback
+      style={[
+        s.action,
+        {
+          backgroundColor: selected ? palette.brand.primary : palette.surface.warmTint,
+          borderColor: selected ? palette.brand.primary : palette.border.subtle,
+          borderWidth: 1,
+        },
+      ]}
     >
-      <Text
-        style={{ color: selected ? "white" : "#b4380b", fontWeight: "700" }}
+      <AppText
+        variant="captionBold"
+        color={selected ? palette.text.inverse : palette.brand.primary}
       >
         {label}
-      </Text>
-    </Pressable>
+      </AppText>
+    </AnimatedPressable>
   );
 }
 function Bill({ bill: b }: { bill: Price }) {
+  const { palette, getCardDepthStyle } = useAppTheme();
   return (
-    <View style={s.card}>
-      <Text style={s.title}>{b.restaurant}</Text>
-      <Text>Deliver to {b.location}</Text>
-      <Text>{b.delivery_mode === "CAMPUS_POOL" ? "Campus Pool requested" : "Standard delivery"}</Text>
-      {!!b.delivery_note && <Text>Delivery note: {b.delivery_note}</Text>}
+    <View
+      style={[
+        s.card,
+        getCardDepthStyle('card'),
+        { backgroundColor: palette.surface.card, borderColor: palette.border.subtle },
+      ]}
+    >
+      <AppText variant="title" color={palette.text.primary}>{b.restaurant}</AppText>
+      <AppText variant="bodySmall" color={palette.text.secondary}>Deliver to {b.location}</AppText>
+      <BadgePill
+        label={b.delivery_mode === "CAMPUS_POOL" ? "Campus Pool requested" : "Standard delivery"}
+        kind={b.delivery_mode === "CAMPUS_POOL" ? "STUDENT_PICK" : "VALUE_MEAL"}
+      />
+      {!!b.delivery_note && (
+        <AppText variant="caption" color={palette.text.secondary}>
+          Delivery note: {b.delivery_note}
+        </AppText>
+      )}
       {!!b.discount_paise && (
-        <Text>{b.coupons?.join(", ")} savings {money(b.discount_paise)}</Text>
+        <AppText variant="captionBold" color={palette.status.success}>
+          {b.coupons?.join(", ")} savings {money(b.discount_paise)}
+        </AppText>
       )}
       {b.items.map((i) => (
-        <Text key={i.menu_item_id}>
+        <AppText key={i.menu_item_id} variant="bodySmall" color={palette.text.primary}>
           {i.quantity} × {i.name} · {money(i.amount_paise)}
           {!!i.customization_ids?.length && ` · ${i.customization_ids.map(id =>
             id === "CUTLERY" ? "Include cutlery" : "Pack separately").join(", ")}`}
-        </Text>
+        </AppText>
       ))}
-      <Text>
+      <AppText variant="caption" color={palette.text.tertiary}>
         Subtotal {money(b.subtotal_paise)} · Delivery {money(b.delivery_paise)}{" "}
         · Tax {money(b.tax_paise)}
-      </Text>
-      <Text style={s.title}>Total {money(b.total_paise)}</Text>
+      </AppText>
+      <AppText variant="title" color={palette.text.primary}>Total {money(b.total_paise)}</AppText>
     </View>
   );
 }
 export default function Connected() {
+  const { palette, getCardDepthStyle } = useAppTheme();
+  const { isWide, contentMaxWidth, gridColumns, dishColumns } = useResponsive();
   const { screen, restaurant } = useLocalSearchParams<{ screen: string; restaurant?: string }>();
   const mode = useConnectionStore((x) => x.operatingMode);
   const [page, setPage] = useState(
@@ -298,8 +331,18 @@ export default function Connected() {
       </SafeAreaView>
     );
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: "#fff9f3" }}>
-      <View style={s.row}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: palette.background.canvas }}>
+      <View
+        style={[
+          s.row,
+          {
+            backgroundColor: palette.surface.card,
+            borderBottomWidth: 1,
+            borderBottomColor: palette.border.subtle,
+            paddingHorizontal: spacing.md,
+          },
+        ]}
+      >
         <Action label="Home" on={() => router.push("/home")} />
         <Action
           label="Restaurants"
@@ -324,9 +367,17 @@ export default function Connected() {
         <Action label="Orders" on={() => run(orders)} />
         <Action label="Settings" on={() => router.replace("/settings")} />
       </View>
-      <ScrollView contentContainerStyle={s.body} key={page}>
-        <Text style={s.tag}>ZESTFLOW / CONNECTED SIMULATION</Text>
-        <Text style={s.heading}>
+      <ScrollView
+        contentContainerStyle={[
+          s.body,
+          isWide ? { maxWidth: contentMaxWidth, width: "100%", alignSelf: "center" } : undefined,
+        ]}
+        key={page}
+      >
+        <AppText variant="overline" color={palette.brand.primary}>
+          ZESTFLOW / CONNECTED SIMULATION
+        </AppText>
+        <AppText variant="h1" color={palette.text.primary}>
           {
             (
               {
@@ -340,8 +391,8 @@ export default function Connected() {
               } as Record<string, string>
             )[page]
           }
-        </Text>
-        {busy && <ActivityIndicator color="#ea520f" />}
+        </AppText>
+        {busy && <DeliveryLoader message="Syncing with ZestFlow logistics..." />}
         {!!error && (
           <View style={s.card}>
             <Text accessibilityRole="alert">{error}</Text>
@@ -383,27 +434,63 @@ export default function Connected() {
         {page === "shop" && (
           <>
             <TextInput
-              style={s.card}
+              style={[
+                s.card,
+                {
+                  backgroundColor: palette.surface.card,
+                  borderColor: palette.border.subtle,
+                  color: palette.text.primary,
+                },
+              ]}
               placeholder="Search restaurants"
+              placeholderTextColor={palette.text.tertiary}
               value={query}
               onChangeText={search}
             />
-            {stores
-              .filter((r) => match(r.name))
-              .map((r) => (
-                <View style={s.card} key={r.restaurant_id}>
-                  <Text style={s.title}>{r.name}</Text>
-                  <Text>{r.cuisine_categories.join(" · ")}</Text>
-                  {r.available && !pending ? (
-                    <Action
-                      label="View menu"
-                      on={() => run(() => choose(r.restaurant_id))}
+            <View
+              style={{
+                flexDirection: isWide ? "row" : "column",
+                flexWrap: "wrap",
+                gap: spacing.md,
+              }}
+            >
+              {stores
+                .filter((r) => match(r.name))
+                .map((r) => (
+                  <View
+                    style={[
+                      s.card,
+                      getCardDepthStyle("card"),
+                      {
+                        backgroundColor: palette.surface.card,
+                        borderColor: palette.border.subtle,
+                        width: isWide ? (gridColumns >= 3 ? "31.5%" : "48%") : "100%",
+                      },
+                    ]}
+                    key={r.restaurant_id}
+                  >
+                    <FoodImage
+                      uri={r.image_url}
+                      aspectRatio={imageAspectRatios.restaurantCard}
+                      borderRadius={radius.md}
                     />
-                  ) : (
-                    <Text>Unavailable</Text>
-                  )}
-                </View>
-              ))}
+                    <AppText variant="title" color={palette.text.primary}>
+                      {r.name}
+                    </AppText>
+                    <AppText variant="caption" color={palette.text.secondary}>
+                      {r.cuisine_categories.join(" · ")}
+                    </AppText>
+                    {r.available && !pending ? (
+                      <Action
+                        label="View menu"
+                        on={() => run(() => choose(r.restaurant_id))}
+                      />
+                    ) : (
+                      <BadgePill label="Unavailable" kind="SALE" />
+                    )}
+                  </View>
+                ))}
+            </View>
           </>
         )}
         {page === "menu" && (
@@ -429,22 +516,40 @@ export default function Connected() {
               .filter(item => page === "cart" ? cart.items.some(line => line.menu_item_id === item.item_id) : match(item.name))
               .map(item => item.category))).map(category => (
               <View key={category} style={{ gap: 10 }}>
-                {page === "menu" && <Text style={s.title}>{category}</Text>}
+                {page === "menu" && <SectionHeader title={category} />}
+                <View
+                  style={{
+                    flexDirection: isWide && page === "menu" && dishColumns > 1 ? "row" : "column",
+                    flexWrap: "wrap",
+                    gap: spacing.md,
+                  }}
+                >
                 {menu.filter(item => item.category === category).map((i) => {
               const n =
                 cart.items.find((x) => x.menu_item_id === i.item_id)
                   ?.quantity || 0;
               if (page === "cart" ? !n : !match(i.name)) return null;
               return (
-                <View style={s.card} key={i.item_id}>
-                  <Text style={s.title}>{i.name}</Text>
+                <View
+                  style={[
+                    s.card,
+                    getCardDepthStyle("card"),
+                    {
+                      backgroundColor: palette.surface.card,
+                      borderColor: palette.border.subtle,
+                      width: isWide && page === "menu" && dishColumns > 1 ? "48.5%" : "100%",
+                    },
+                  ]}
+                  key={i.item_id}
+                >
+                  <AppText variant="title" color={palette.text.primary}>{i.name}</AppText>
                   {page === "menu" && (
                     <>
-                      <FoodImage uri={i.image_url} aspectRatio={2.4} />
-                      <Text>{i.description}</Text>
+                      <FoodImage uri={i.image_url} aspectRatio={2.1} borderRadius={radius.md} />
+                      <AppText variant="bodySmall" color={palette.text.secondary}>{i.description}</AppText>
                     </>
                   )}
-                  <Text>{money(100 * i.price_inr)}</Text>
+                  <AppText variant="price" color={palette.text.primary}>{money(100 * i.price_inr)}</AppText>
                   {!!n && Object.entries(options?.customizations ?? {}).map(([id, label]) => {
                     const item = cart.items.find(line => line.menu_item_id === i.item_id)!;
                     const selections = item.customization_ids ?? [];
@@ -474,6 +579,7 @@ export default function Connected() {
                 </View>
               );
                 })}
+                </View>
               </View>
             ))}
             {undo && (

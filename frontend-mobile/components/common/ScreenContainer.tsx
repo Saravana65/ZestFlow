@@ -12,6 +12,7 @@ import {
 import { Edge, SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/hooks/useAppTheme';
+import { useResponsive } from '@/hooks/useResponsive';
 import { layout, spacing } from '@/theme';
 
 export interface ScreenContainerProps {
@@ -22,6 +23,8 @@ export interface ScreenContainerProps {
   statusBarStyle?: StatusBarStyle;
   horizontalPadding?: boolean;
   keyboardAvoiding?: boolean;
+  narrow?: boolean;
+  maxWidth?: number;
   contentContainerStyle?: StyleProp<ViewStyle>;
   style?: StyleProp<ViewStyle>;
 }
@@ -34,14 +37,21 @@ export function ScreenContainer({
   statusBarStyle,
   horizontalPadding = true,
   keyboardAvoiding = true,
+  narrow = false,
+  maxWidth,
   contentContainerStyle,
   style,
 }: ScreenContainerProps) {
   const { palette, isDark } = useAppTheme();
+  const { isWide, contentMaxWidth, narrowMaxWidth, horizontalPadding: respPad } = useResponsive();
   const resolvedBg = backgroundColor ?? palette.background.primary;
   const resolvedStatusBar: StatusBarStyle = statusBarStyle ?? (isDark ? 'light' : 'dark');
   const paddingStyle = horizontalPadding
-    ? { paddingHorizontal: layout.screenHorizontal }
+    ? { paddingHorizontal: isWide ? respPad : layout.screenHorizontal }
+    : undefined;
+  const resolvedMaxWidth = maxWidth ?? (narrow ? narrowMaxWidth : contentMaxWidth);
+  const wideFrameStyle: ViewStyle | undefined = isWide
+    ? { maxWidth: resolvedMaxWidth, width: '100%', alignSelf: 'center' }
     : undefined;
 
   const body = scrollable ? (
@@ -51,13 +61,14 @@ export function ScreenContainer({
       contentContainerStyle={[
         styles.scrollContent,
         paddingStyle,
+        wideFrameStyle,
         contentContainerStyle,
       ]}
     >
       {children}
     </ScrollView>
   ) : (
-    <View style={[styles.flex, paddingStyle, contentContainerStyle]}>{children}</View>
+    <View style={[styles.flex, paddingStyle, wideFrameStyle, contentContainerStyle]}>{children}</View>
   );
 
   return (
