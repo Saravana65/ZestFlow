@@ -1,9 +1,7 @@
-import { Redirect as ConnectedRedirect } from 'expo-router';
-import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -22,6 +20,8 @@ import {
   FadeSweep,
   FeaturedRestaurantsCarousel,
   FoodCategorySection,
+  FoodImage,
+  SectionHeader,
   PopularDishesSection,
   PromotionCarousel,
   PromotionalCampaignBanner,
@@ -46,13 +46,6 @@ import { useConnectionStore, useProfileStore } from '@/stores';
 import { layout, shadows, spacing } from '@/theme';
 
 export default function HomeScreen() {
-  const connected = useCheckoutMode(s=>s.operatingMode==='connected');
-  
-  if (connected) return <ConnectedRedirect href="/connected?screen=shop" />;
-  return <LegacyScreen />;
-}
-
-function LegacyScreen() {
   const { palette, isDark } = useAppTheme();
   const preferCampusPool = useProfileStore((s) => s.profile.preferCampusPool);
   const operatingMode = useConnectionStore((s) => s.operatingMode);
@@ -221,14 +214,14 @@ function LegacyScreen() {
             <View style={styles.searchFlex}>
               <AnimatedSearchBar
                 isActive={isFocused}
-                onPress={() => router.push('/search')}
-                onVoicePress={() => router.push('/search?voice=1')}
+                onPress={() => router.push(operatingMode === 'connected' ? '/connected?screen=shop' : '/search')}
+                onVoicePress={() => router.push(operatingMode === 'connected' ? '/connected?screen=shop' : '/search?voice=1')}
               />
             </View>
-            <VegModeToggle
+            {operatingMode === "demo" && <VegModeToggle
               enabled={vegOnly}
               onToggle={setVegOnly}
-            />
+            />}
           </View>
         </View>
 
@@ -263,12 +256,35 @@ function LegacyScreen() {
                 </>
               ) : (
                 <AppText variant="caption" color={palette.text.secondary}>
-                  Showing {connectedRestaurants.length} verified backend restaurants (Keesara Campus). Order submission connects in Phase 17C.
+                  {connectedRestaurants.length} restaurants serving Keesara Campus
                 </AppText>
               )}
             </View>
           ) : null}
 
+          {operatingMode === 'connected' ? (
+            <View style={{ gap: spacing.md }}>
+              <SectionHeader title="Campus restaurants" />
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: spacing.md }}>
+                {connectedRestaurants.map(restaurant => (
+                  <Pressable
+                    key={restaurant.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`View menu for ${restaurant.name}`}
+                    onPress={() => router.push(`/restaurant/${restaurant.id}`)}
+                    style={{ width: 180, gap: spacing.xs }}
+                  >
+                    <FoodImage uri={restaurant.imageUrl} aspectRatio={1} />
+                    <AppText variant="bodyMedium">{restaurant.name}</AppText>
+                    <AppText variant="caption">{restaurant.cuisines.join(' · ')}</AppText>
+                    {!restaurant.isAvailable && <AppText variant="caption">Unavailable</AppText>}
+                  </Pressable>
+                ))}
+              </ScrollView>
+              <AppButton label="View cart" onPress={() => router.push('/cart')} />
+            </View>
+          ) : <>
           <DiscoveryFilterStrip
             selectedKey={discoveryFilter}
             onSelect={setDiscoveryFilter}
@@ -292,6 +308,7 @@ function LegacyScreen() {
             categories={categories}
             onCategoryPress={(cat) => router.push(`/category/${cat.slug}`)}
           />
+
 
           <FeaturedRestaurantsCarousel
             restaurants={featuredRestaurants}
@@ -328,6 +345,7 @@ function LegacyScreen() {
             onDishPress={(dish) => router.push(`/restaurant/${dish.restaurantId}`)}
           />
 
+
           {campusPopular.length > 0 ? (
             <RestaurantSection
               title="Popular Around Campus"
@@ -346,14 +364,16 @@ function LegacyScreen() {
             />
           ) : null}
 
-          <View style={styles.footerDisclaimer}>
+          </>}
+
+          {operatingMode === "demo" && <View style={styles.footerDisclaimer}>
             <AppText variant="overline" color={palette.text.tertiary} align="center">
               PROTOTYPE DEMONSTRATION DATA
             </AppText>
             <AppText variant="caption" color={palette.text.tertiary} align="center">
               {DEMO_DATA_DISCLAIMER}
             </AppText>
-          </View>
+          </View>}
         </View>
       </ScrollView>
 

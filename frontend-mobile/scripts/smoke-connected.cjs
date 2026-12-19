@@ -20,8 +20,12 @@ assert(process.argv.includes("--submit"), "Pass --submit to create a simulator o
       if (r.request().resourceType() === "fetch")
         console.log(r.status(), new URL(r.url()).pathname);
     });
-    await page.goto(base + "/connected", { waitUntil: "domcontentloaded" });
-    for (const label of ["View menu", "ADD", "+", "ADD", "View cart",
+    await page.goto(base, { waitUntil: "domcontentloaded" });
+    await page.getByText(/Central Quad/).first().click();
+    await text("Confirm Location").click();
+    await page.getByRole("button",{name:"View menu for Mehfil Biryani"}).click();
+    await page.getByPlaceholder("Search menu").waitFor();
+    for (const label of ["ADD", "+", "ADD", "View cart",
       "Boys Hostel Gate 2", "Get quote", "Demo Wallet", "Place Order"])
       await text(label).click();
     await page.getByText(/Order confirmed/).first().waitFor();

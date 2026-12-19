@@ -1,3 +1,5 @@
+import HomeScreen from './home';
+import { useConnectionStore } from '@/stores/useConnectionStore';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useMemo, useState } from 'react';
@@ -30,6 +32,11 @@ import {
 import { colors, layout, spacing } from '@/theme';
 
 export default function FoodDiscoveryScreen() {
+  const connected = useConnectionStore(state => state.operatingMode === 'connected');
+  return connected ? <HomeScreen /> : <DemoFoodScreen />;
+}
+
+function DemoFoodScreen() {
   const { palette, isDark } = useAppTheme();
   const [isFocused, setIsFocused] = useState(true);
   useFocusEffect(

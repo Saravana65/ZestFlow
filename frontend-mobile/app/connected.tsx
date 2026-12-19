@@ -1,3 +1,4 @@
+import { FoodImage } from "@/components/food";
 import { ConfirmationBadge } from "@/components/orders/OrderConfirmationCard";
 import React, { useState, useEffect, useRef } from "react";
 import {
@@ -80,7 +81,7 @@ function Bill({ bill: b }: { bill: Price }) {
   );
 }
 export default function Connected() {
-  const { screen } = useLocalSearchParams<{ screen: string }>();
+  const { screen, restaurant } = useLocalSearchParams<{ screen: string; restaurant?: string }>();
   const mode = useConnectionStore((x) => x.operatingMode);
   const [page, setPage] = useState(
     ["cart", "orders"].includes(screen) ? screen : "shop",
@@ -173,8 +174,11 @@ export default function Connected() {
     const [r, l] = await Promise.all([api.restaurants(), api.locations()]);
     setStores(r);
     setPlaces(l);
-    if (saved?.cart.restaurant_id)
+    if (first && restaurant && r.some(item => item.restaurant_id === restaurant)) {
+      await choose(restaurant, saved?.cart ?? empty);
+    } else if (saved?.cart.restaurant_id) {
       setMenu(await api.menu(saved.cart.restaurant_id));
+    }
   }
   useEffect(() => {
     void run(() => init(true));
@@ -186,16 +190,16 @@ export default function Connected() {
     setQuote(undefined);
     pay("");
   }
-  async function choose(id: string) {
+  async function choose(id: string, currentCart = cart) {
     if (damaged || pending) return;
-    if (cart.items.length && cart.restaurant_id !== id) {
+    if (currentCart.items.length && currentCart.restaurant_id !== id) {
       warn("Remove your current items before switching restaurants.");
       return;
     }
-    retryRead.current = () => choose(id);
+    retryRead.current = () => choose(id, currentCart);
     const items = await api.menu(id);
     retryRead.current = undefined;
-    await change({ ...cart, restaurant_id: id });
+    await change({ ...currentCart, restaurant_id: id });
     setMenu(items);
     search("");
     setUndo(undefined);
@@ -279,6 +283,7 @@ export default function Connected() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: "#fff9f3" }}>
       <View style={s.row}>
+        <Action label="Home" on={() => router.push("/home")} />
         <Action
           label="Restaurants"
           on={() =>
@@ -384,7 +389,12 @@ export default function Connected() {
               ))}
           </>
         )}
-        {page === "menu" && <Pulse id={cart.restaurant_id} />}
+        {page === "menu" && (
+          <View style={s.card}>
+            <Text style={s.title}>{stores.find(item => item.restaurant_id === cart.restaurant_id)?.name}</Text>
+            <Pulse id={cart.restaurant_id} />
+          </View>
+        )}
         {page === "menu" && (
           <TextInput
             style={s.card}
@@ -399,7 +409,12 @@ export default function Connected() {
               Campus Food Pooling is automatic when compatible orders match. No
               guaranteed savings, coupons or customizations.
             </Text>
-            {menu.map((i) => {
+            {Array.from(new Set(menu
+              .filter(item => page === "cart" ? cart.items.some(line => line.menu_item_id === item.item_id) : match(item.name))
+              .map(item => item.category))).map(category => (
+              <View key={category} style={{ gap: 10 }}>
+                {page === "menu" && <Text style={s.title}>{category}</Text>}
+                {menu.filter(item => item.category === category).map((i) => {
               const n =
                 cart.items.find((x) => x.menu_item_id === i.item_id)
                   ?.quantity || 0;
@@ -407,6 +422,12 @@ export default function Connected() {
               return (
                 <View style={s.card} key={i.item_id}>
                   <Text style={s.title}>{i.name}</Text>
+                  {page === "menu" && (
+                    <>
+                      <FoodImage uri={i.image_url} aspectRatio={2.4} />
+                      <Text>{i.description}</Text>
+                    </>
+                  )}
                   <Text>{money(100 * i.price_inr)}</Text>
                   <View style={s.row}>
                     {!!n && (
@@ -424,7 +445,9 @@ export default function Connected() {
                   </View>
                 </View>
               );
-            })}
+                })}
+              </View>
+            ))}
             {undo && (
               <Action
                 label="Undo removal"

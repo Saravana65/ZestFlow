@@ -45,7 +45,8 @@ import { colors, imageAspectRatios, layout, radius, spacing } from '@/theme';
 export default function RestaurantDetailsScreen() {
   const connected = useCheckoutMode(s=>s.operatingMode==='connected');
   
-  if (connected) return <ConnectedRedirect href="/connected?screen=shop" />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  if (connected) return <ConnectedRedirect href={{ pathname: "/connected", params: { restaurant: id } }} />;
   return <LegacyScreen />;
 }
 
