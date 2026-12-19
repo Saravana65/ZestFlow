@@ -491,7 +491,7 @@ def _enforce_chaos_guard(x_admin_key: Optional[str]) -> None:
 
 
 async def _ground_and_create_order(
-    payload: CreateOrderRequest | SpawnPoolOrderRequest, *, customer: str | None = None,
+    payload: CreateOrderRequest | SpawnPoolOrderRequest, *, customer: str | None = None, allow_pool: bool = True,
 ) -> dict[str, Any]:
     rest_entry = None
     item_entry = None
@@ -640,6 +640,7 @@ async def _ground_and_create_order(
         order = await engine.create_order(
             customer_session_id=customer,
             customer_checkout=customer is not None,
+            allow_pool=allow_pool,
             restaurant=resolved_restaurant,
             food_item=resolved_food_item,
             location=resolved_location,

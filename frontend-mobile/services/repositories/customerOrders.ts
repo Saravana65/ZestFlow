@@ -12,14 +12,28 @@ import {
   validateCampusLocationsResponse,
 } from "../api/apiResponseValidation";
 
+export interface CheckoutOptions {
+  slots: string[];
+  customizations: Record<string, string>;
+  coupons: { code: string; minimum_paise: number; label: string }[];
+}
+
 export interface Cart {
+  delivery_mode?: "STANDARD" | "CAMPUS_POOL";
+  scheduled_at?: string | null;
+  coupon?: string | null;
+  delivery_note?: string;
   delivery_timing?: "SCHEDULED" | "IMMEDIATE";
   delay_minutes?: 60 | 90 | null;
   restaurant_id: string;
   location_id: string;
-  items: { menu_item_id: string; quantity: number }[];
+  items: { menu_item_id: string; quantity: number; customization_ids?: string[] }[];
 }
 export interface Price {
+  delivery_mode?: Cart["delivery_mode"];
+  scheduled_at?: string | null;
+  delivery_note?: string;
+  coupons?: string[];
   timing?: "SCHEDULED" | "IMMEDIATE";
   target_time?: string | null;
   delay_minutes?: 60 | 90 | null;
@@ -77,7 +91,14 @@ const identifier = (value: unknown): value is string =>
 function validCart(cart: Cart) {
   return (
     !!cart &&
-    (cart.delay_minutes == null
+    (cart.delivery_mode === undefined || ["STANDARD", "CAMPUS_POOL"].includes(cart.delivery_mode)) &&
+    (cart.delivery_note === undefined || (typeof cart.delivery_note === "string" && cart.delivery_note.length <= 140)) &&
+    (cart.coupon == null || ["STUDENT10", "CAMPUS50"].includes(cart.coupon)) &&
+    (cart.scheduled_at != null
+      ? typeof cart.scheduled_at === "string" && cart.scheduled_at.length <= 40 &&
+        Number.isFinite(Date.parse(cart.scheduled_at)) && cart.delay_minutes == null &&
+        cart.delivery_timing === "SCHEDULED"
+      : cart.delay_minutes == null
       ? !cart.delivery_timing || cart.delivery_timing === "IMMEDIATE"
       : [60, 90].includes(cart.delay_minutes) &&
         cart.delivery_timing === "SCHEDULED") &&
@@ -91,7 +112,11 @@ function validCart(cart: Cart) {
         identifier(i?.menu_item_id) &&
         Number.isInteger(i.quantity) &&
         i.quantity > 0 &&
-        i.quantity <= 10,
+        i.quantity <= 10 &&
+        (i.customization_ids === undefined ||
+          (Array.isArray(i.customization_ids) && i.customization_ids.length <= 2 &&
+           new Set(i.customization_ids).size === i.customization_ids.length &&
+           i.customization_ids.every(id => ["CUTLERY", "SEPARATE_PACKING"].includes(id)))),
     ) &&
     new Set(cart.items.map((i) => i.menu_item_id)).size === cart.items.length &&
     cart.items.reduce((sum, i) => sum + i.quantity, 0) <= 20
@@ -101,12 +126,17 @@ function matches(a: Cart, b: Cart) {
   return (
     a.restaurant_id === b.restaurant_id &&
     a.location_id === b.location_id &&
+    (a.scheduled_at ?? null) === (b.scheduled_at ?? null) &&
+    (a.delivery_mode ?? "STANDARD") === (b.delivery_mode ?? "STANDARD") &&
+    (a.delivery_note ?? "") === (b.delivery_note ?? "") &&
+    (a.coupon ?? null) === (b.coupon ?? null) &&
     (a.delay_minutes ?? null) === (b.delay_minutes ?? null) &&
     a.items.length === b.items.length &&
     a.items.every(
       (i, k) =>
         i.menu_item_id === b.items[k].menu_item_id &&
-        i.quantity === b.items[k].quantity,
+        i.quantity === b.items[k].quantity &&
+        JSON.stringify(i.customization_ids ?? []) === JSON.stringify(b.items[k].customization_ids ?? []),
     )
   );
 }
@@ -228,6 +258,7 @@ async function request<T>(path: string, body?: unknown, key?: string) {
   }
 }
 export const customerOrders = {
+  options: () => request<CheckoutOptions>("/options"),
   restaurants: async () =>
     (
       await apiClient.get("/restaurants", {

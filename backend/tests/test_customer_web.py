@@ -35,3 +35,28 @@ def test_provider_retry(tmp_path, monkeypatch):
         oid = post(c, data).json()["order_id"]
         assert post(c, data).json()["order_id"] == oid
         assert len(c.get(BASE+"/orders").json()) == 1
+
+
+def test_connected_checkout_options(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHECKOUT_DB", str(tmp_path / "options.db"))
+    with TestClient(customer_app, base_url="https://testserver") as c:
+        c.post(BASE + "/session")
+        options = c.get(BASE + "/options").json()
+        data = checkout(c)
+        cart = {**data["cart"], "delivery_mode": "CAMPUS_POOL",
+                "delivery_timing": "SCHEDULED", "scheduled_at": options["slots"][0],
+                "coupon": "STUDENT10", "delivery_note": "Meet at the gate"}
+        cart["items"] = [{**item, "customization_ids": ["SEPARATE_PACKING"]}
+                         for item in cart["items"]]
+        quote = c.post(BASE + "/quotes", json=cart)
+        assert quote.status_code == 200, quote.text
+        body = quote.json()
+        assert body["discount_paise"] == min(body["subtotal_paise"] // 10, 6000)
+        order = post(c, {**data, "cart": cart, "quote_id": body["quote_id"]})
+        assert order.status_code == 200, order.text
+        receipt = order.json()
+        assert receipt["state"] == "SCHEDULED_HOLD"
+        assert receipt["delivery_note"] == cart["delivery_note"]
+        assert receipt["items"][0]["customization_ids"] == ["SEPARATE_PACKING"]
+        assert receipt["target_time"] == cart["scheduled_at"]
+        assert main.engine.orders[receipt["order_id"]].allow_pool

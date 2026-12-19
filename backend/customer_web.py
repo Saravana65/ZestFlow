@@ -71,7 +71,7 @@ async def customer_app(scope, receive, send):
             return await app(scope, receive, select_protocol)
         return await app(scope, receive, send)
     method = scope["method"]
-    allowed = (method in ("GET", "OPTIONS") and (catalog.fullmatch(path) or orders.fullmatch(path))) or (
+    allowed = (method in ("GET", "OPTIONS") and (catalog.fullmatch(path) or orders.fullmatch(path) or path == "/v1/customer/options")) or (
         method in ("POST", "OPTIONS") and writes.fullmatch(path))
     if not allowed or not trusted:
         return await JSONResponse({"detail": "Access denied"}, 403)(scope, receive, send)

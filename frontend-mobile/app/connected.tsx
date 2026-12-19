@@ -24,6 +24,7 @@ import {
   customerOrders as api,
   DamagedCheckout,
   Cart,
+  CheckoutOptions,
   Receipt,
   Quote,
   Attempt,
@@ -67,9 +68,16 @@ function Bill({ bill: b }: { bill: Price }) {
     <View style={s.card}>
       <Text style={s.title}>{b.restaurant}</Text>
       <Text>Deliver to {b.location}</Text>
+      <Text>{b.delivery_mode === "CAMPUS_POOL" ? "Campus Pool requested" : "Standard delivery"}</Text>
+      {!!b.delivery_note && <Text>Delivery note: {b.delivery_note}</Text>}
+      {!!b.discount_paise && (
+        <Text>{b.coupons?.join(", ")} savings {money(b.discount_paise)}</Text>
+      )}
       {b.items.map((i) => (
         <Text key={i.menu_item_id}>
           {i.quantity} × {i.name} · {money(i.amount_paise)}
+          {!!i.customization_ids?.length && ` · ${i.customization_ids.map(id =>
+            id === "CUTLERY" ? "Include cutlery" : "Pack separately").join(", ")}`}
         </Text>
       ))}
       <Text>
@@ -87,6 +95,8 @@ export default function Connected() {
     ["cart", "orders"].includes(screen) ? screen : "shop",
   );
   const [stores, setStores] = useState<BackendRestaurantSummary[]>([]);
+  const [options, setOptions] = useState<CheckoutOptions>();
+  const [deliveryNote, setDeliveryNote] = useState("");
   const [places, setPlaces] = useState<BackendCampusLocation[]>([]);
   const [menu, setMenu] = useState<BackendMenuItem[]>([]);
   const [cart, setCart] = useState<Cart>(empty);
@@ -163,6 +173,7 @@ export default function Connected() {
     const saved = await api.load();
     if (saved) {
       setCart(saved.cart);
+      setDeliveryNote(saved.cart.delivery_note ?? "");
       setPending(saved.pending);
     }
     if (saved?.pending) {
@@ -173,6 +184,7 @@ export default function Connected() {
       return warn(useConnectionStore.getState().lastErrorMessage ?? "Customer service unavailable. Retry shortly.");
     const [r, l] = await Promise.all([api.restaurants(), api.locations()]);
     setStores(r);
+    void api.options().then(setOptions).catch(() => undefined);
     setPlaces(l);
     if (first && restaurant && r.some(item => item.restaurant_id === restaurant)) {
       await choose(restaurant, saved?.cart ?? empty);
@@ -218,7 +230,11 @@ export default function Connected() {
         return;
       }
       const items = cart.items.filter((i) => i.menu_item_id !== id);
-      if (n) items.push({ menu_item_id: id, quantity: n });
+      if (n) items.push({
+        ...cart.items.find(item => item.menu_item_id === id),
+        menu_item_id: id,
+        quantity: n,
+      });
       await change({ ...cart, items });
       setUndo(n ? undefined : cart);
     });
@@ -239,6 +255,7 @@ export default function Connected() {
       await api.save(empty);
       ask(false);
       setCart(empty);
+      setDeliveryNote("");
       setPending(undefined);
       setUndo(undefined);
       setQuote(undefined);
@@ -406,8 +423,7 @@ export default function Connected() {
         {(page === "menu" || page === "cart") && !pending && (
           <>
             <Text>
-              Campus Food Pooling is automatic when compatible orders match. No
-              guaranteed savings, coupons or customizations.
+              Campus Pool shares a delivery when compatible orders match.
             </Text>
             {Array.from(new Set(menu
               .filter(item => page === "cart" ? cart.items.some(line => line.menu_item_id === item.item_id) : match(item.name))
@@ -429,6 +445,18 @@ export default function Connected() {
                     </>
                   )}
                   <Text>{money(100 * i.price_inr)}</Text>
+                  {!!n && Object.entries(options?.customizations ?? {}).map(([id, label]) => {
+                    const item = cart.items.find(line => line.menu_item_id === i.item_id)!;
+                    const selections = item.customization_ids ?? [];
+                    return (
+                      <Action key={id} label={label} selected={selections.includes(id)}
+                        on={() => run(() => change({ ...cart, items: cart.items.map(line =>
+                          line.menu_item_id !== i.item_id ? line : {
+                            ...line, customization_ids: selections.includes(id)
+                              ? selections.filter(value => value !== id) : [...selections, id],
+                          }) }))} />
+                    );
+                  })}
                   <View style={s.row}>
                     {!!n && (
                       <>
@@ -463,26 +491,43 @@ export default function Connected() {
               (count ? (
                 <>
                   <Action label="Add more dishes" on={() => setPage("menu")} />
-                  <Text style={s.title}>Timely Ordering</Text>
-                  {([null, 60, 90] as const).map((delay) => (
-                    <Action
-                      key={String(delay)}
-                      label={
-                        delay
-                          ? "In " + delay + " simulation minutes"
-                          : "Order now"
-                      }
-                      selected={(cart.delay_minutes ?? null) === delay}
-                      on={() =>
-                        run(() =>
-                          change({
-                            ...cart,
-                            delivery_timing: delay ? "SCHEDULED" : "IMMEDIATE",
-                            delay_minutes: delay,
-                          }),
-                        )
-                      }
-                    />
+                  <Text style={s.title}>Delivery mode</Text>
+                  <View style={s.row}>
+                    {(["STANDARD", "CAMPUS_POOL"] as const).map(delivery_mode => (
+                      <Action key={delivery_mode}
+                        label={delivery_mode === "STANDARD" ? "Standard Delivery" : "Campus Pool"}
+                        selected={(cart.delivery_mode ?? "STANDARD") === delivery_mode}
+                        on={() => run(() => change({ ...cart, delivery_mode }))} />
+                    ))}
+                  </View>
+                  <Text style={s.title}>Delivery timing</Text>
+                  <Action label="Deliver now" selected={cart.delivery_timing !== "SCHEDULED"}
+                    on={() => run(() => change({ ...cart, delivery_timing: "IMMEDIATE",
+                      scheduled_at: null, delay_minutes: null }))} />
+                  <Action label="Pick scheduled time" on={() => run(async () => setOptions(await api.options()))} />
+                  {options?.slots.map(slot => (
+                    <Action key={slot}
+                      label={new Date(slot).toLocaleString("en-IN", {
+                        timeZone: "Asia/Kolkata", weekday: "short", hour: "numeric", minute: "2-digit",
+                      }) + " IST"}
+                      selected={cart.scheduled_at === slot}
+                      on={() => run(() => change({ ...cart, delivery_timing: "SCHEDULED",
+                        scheduled_at: slot, delay_minutes: null }))} />
+                  ))}
+                  {cart.scheduled_at && <Text>Selected campus time: {cart.scheduled_at}</Text>}
+                  <Text style={s.title}>Delivery instructions</Text>
+                  <TextInput style={s.card} value={deliveryNote} maxLength={140}
+                    onChangeText={setDeliveryNote} placeholder="Campus gate or hostel drop note" />
+                  <Text style={s.title}>Apply coupon</Text>
+                  {options?.coupons.map(({ code, label, minimum_paise }) => (
+                    <Action key={code} label={code} selected={cart.coupon === code}
+                      on={() => run(async () => {
+                        if (cart.coupon !== code && preview * 100 < minimum_paise) {
+                          warn(`${label} on orders of ${money(minimum_paise)} or more.`);
+                          return;
+                        }
+                        await change({ ...cart, coupon: cart.coupon === code ? null : code });
+                      })} />
                   ))}
                   <Text>Only scheduled orders on hold can be cancelled.</Text>
                   <Text style={s.title}>Delivery location</Text>
@@ -676,7 +721,9 @@ export default function Connected() {
           primaryLoading={busy}
           onPrimaryPress={() =>
             run(async () => {
-              setQuote(await api.quote(cart));
+              const next = { ...cart, delivery_note: deliveryNote.trim() };
+              await change(next);
+              setQuote(await api.quote(next));
               pay("");
               setPage("quote");
             })

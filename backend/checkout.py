@@ -30,14 +30,17 @@ class Strict(BaseModel):
 class Line(Strict):
     menu_item_id: str = Field(min_length=1, max_length=64)
     quantity: int = Field(ge=1, le=10)
-    customization_ids: list[str] = Field(default_factory=list, max_length=0)
+    customization_ids: list[str] = Field(default_factory=list, max_length=2)
 
 
 class Cart(Strict):
+    coupon: Literal["STUDENT10", "CAMPUS50"] | None = None
+    scheduled_at: str | None = Field(default=None, max_length=40)
+    delivery_note: str = Field(default="", max_length=140)
     restaurant_id: str
     location_id: str
     items: list[Line] = Field(min_length=1, max_length=10)
-    delivery_mode: Literal["STANDARD"] = "STANDARD"
+    delivery_mode: Literal["STANDARD", "CAMPUS_POOL"] = "STANDARD"
     delivery_timing: Literal["IMMEDIATE", "SCHEDULED"] = "IMMEDIATE"
     delay_minutes: Literal[60, 90] | None = None
 
@@ -62,6 +65,9 @@ class PricedLine(Line):
 
 
 class Price(BaseModel):
+    delivery_mode: str = "STANDARD"
+    scheduled_at: str | None = Field(default=None, max_length=40)
+    delivery_note: str = Field(default="", max_length=140)
     restaurant_id: str
     restaurant: str
     pickup: list[float]
@@ -106,13 +112,27 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+EXTRAS = {"CUTLERY": "Include cutlery", "SEPARATE_PACKING": "Pack separately"}
+OFFERS = {"STUDENT10": (14900, "10% off up to INR 60"), "CAMPUS50": (19900, "INR 50 off")}
+
+
+def slots(now):
+    first = (now + timedelta(minutes=60)).replace(second=0, microsecond=0)
+    first += timedelta(minutes=15 - first.minute % 15)
+    return [(first + timedelta(minutes=15 * i)).isoformat() for i in range(8)]
+
+
 def price(cart, catalogue, now, target=None):
-    if (cart.delivery_timing == "SCHEDULED") != bool(cart.delay_minutes):
+    if (cart.delivery_timing == "SCHEDULED") != bool(cart.delay_minutes or cart.scheduled_at) or (cart.delay_minutes and cart.scheduled_at):
         raise HTTPException(422, "Choose a scheduled interval or immediate delivery")
-    if cart.delay_minutes:
+    if cart.scheduled_at:
+        if target is None and cart.scheduled_at not in slots(now):
+            raise HTTPException(422, "Choose an available time slot")
+        target = cart.scheduled_at
+    elif cart.delay_minutes:
         target = target or (now + timedelta(minutes=cart.delay_minutes)).isoformat()
-        if datetime.fromisoformat(target) <= now:
-            raise HTTPException(410, "Schedule expired")
+    if target and datetime.fromisoformat(target) <= now:
+        raise HTTPException(410, "Schedule expired")
     rest = catalogue.get_restaurant(cart.restaurant_id)
     loc = catalogue.get_location(cart.location_id)
     if not rest or not rest.available or not loc:
@@ -124,17 +144,27 @@ def price(cart, catalogue, now, target=None):
         food = catalogue.get_menu_item(line.menu_item_id)
         if not food or food.restaurant_id != rest.restaurant_id or not food.available:
             raise HTTPException(422, "Item unavailable at this restaurant")
+        if len(set(line.customization_ids)) != len(line.customization_ids) or any(
+            option not in EXTRAS for option in line.customization_ids
+        ):
+            raise HTTPException(422, "Invalid item customization")
         unit = int(Decimal(str(food.price_inr)) * 100)
         lines.append(dict(**line.model_dump(), name=food.name, unit_paise=unit,
                           amount_paise=unit * line.quantity, prep=food.estimated_kpt_mins,
                           freshness=food.freshness_limit_mins))
     subtotal = sum(i["amount_paise"] for i in lines)
+    discount = 0
+    if cart.coupon:
+        if subtotal < OFFERS[cart.coupon][0]:
+            raise HTTPException(422, "Cart is below the coupon minimum")
+        discount = min(subtotal // 10, 6000) if cart.coupon == "STUDENT10" else 5000
     return dict(restaurant_id=rest.restaurant_id, restaurant=rest.name, pickup=rest.coords,
                 location_id=loc.location_id, location=loc.name, drop=loc.coords,
-                serviceable=True, modes=["STANDARD"], timing=cart.delivery_timing, target_time=target, delay_minutes=cart.delay_minutes, coupons=[],
-                limitations=["No customizations, coupons or guaranteed pooling"],
+                serviceable=True, modes=["STANDARD", "CAMPUS_POOL"], timing=cart.delivery_timing, target_time=target, delay_minutes=cart.delay_minutes, coupons=[cart.coupon] if cart.coupon else [],
+                delivery_mode=cart.delivery_mode, scheduled_at=cart.scheduled_at, delivery_note=cart.delivery_note,
+                limitations=["Campus Pool requires a compatible order"],
                 items=lines, subtotal_paise=subtotal, delivery_paise=0, tax_paise=0,
-                discount_paise=0, total_paise=subtotal, currency="INR",
+                discount_paise=discount, total_paise=subtotal-discount, currency="INR",
                 prep=max(i["prep"] for i in lines), freshness=min(i["freshness"] for i in lines))
 
 
@@ -187,6 +217,12 @@ def routes(engine, catalogue, create, cancel, review, settings):
                             samesite="strict",max_age=ttl,path="/v1/customer")
         return {"active": True}
 
+    @api.get("/options")
+    async def options():
+        return {"slots": slots(engine.sim_clock), "customizations": EXTRAS,
+                "coupons": [{"code": code, "minimum_paise": minimum, "label": label}
+                            for code, (minimum, label) in OFFERS.items()]}
+
     @api.post("/quotes", response_model=Quote)
     async def quote(cart: Cart, owner=Depends(identity)):
         snapshot = price(cart,catalogue,engine.sim_clock)
@@ -238,7 +274,8 @@ def routes(engine, catalogue, create, cancel, review, settings):
                 try:
                     order = await create(CreateOrderRequest(restaurant_id=body.cart.restaurant_id,
                         menu_item_id=lead["menu_item_id"], location_id=body.cart.location_id,
-                        target_time=snap["target_time"], kpt_mins=snap["prep"], freshness_limit_mins=snap["freshness"]), customer=owner)
+                        target_time=snap["target_time"], kpt_mins=snap["prep"], freshness_limit_mins=snap["freshness"]),
+                        customer=owner, allow_pool=body.cart.delivery_mode == "CAMPUS_POOL")
                 except HTTPException as exc:
                     if exc.status_code < 500 or isinstance(exc, BeforeDispatchUnavailable):
                         db.execute("DELETE FROM submissions WHERE quote=?", (body.quote_id,))
