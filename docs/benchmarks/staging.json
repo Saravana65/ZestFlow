@@ -1,0 +1,22 @@
+[
+ {
+  "path": "/health",
+  "status": 200,
+  "ms": 2076.029699994251
+ },
+ {
+  "path": "/restaurants",
+  "status": 200,
+  "ms": 27.564499992877245
+ },
+ {
+  "path": "/orders",
+  "status": 403,
+  "ms": 1.6463000210933387
+ },
+ {
+  "path": "/v1/customer/orders",
+  "status": 401,
+  "ms": 4.985000006854534
+ }
+]

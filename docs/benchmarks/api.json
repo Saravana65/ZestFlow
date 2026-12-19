@@ -1,0 +1,486 @@
+{
+ "samples": [
+  {
+   "path": "/health",
+   "ms": 5.120199988596141,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 38.024500012397766,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 20.097000000532717,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.9757000049576163,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 36.363899998832494,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 14.944800001103431,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 10.099900013301522,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 29.81139998883009,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 13.924400031100959,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 4.903900029603392,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 32.24570001475513,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 12.5419000396505,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.438599989749491,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 22.81950000906363,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 12.472800037357956,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.4004999906755984,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 23.004400019999593,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 11.886199994478375,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.2094999914988875,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 64.93009999394417,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 18.504099978599697,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.753199998755008,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 31.31360001862049,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 11.451900005340576,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 4.3963000061921775,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 25.00070002861321,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 8.83769994834438,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 7.537400000728667,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 24.98139999806881,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 14.700300002004951,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 9.636200033128262,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 30.21300002001226,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 8.940800034906715,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.94249998498708,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 77.82189996214584,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 16.87849999871105,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 9.92219999898225,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 26.321400015149266,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 13.223499990999699,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.4605999826453626,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 30.480500019621104,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 17.646500025875866,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.826600033789873,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 40.77419999521226,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 14.639900007750839,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 5.793699994683266,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 32.73640002589673,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 13.793300022371113,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.243100014515221,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 25.29999997932464,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 11.545199959073216,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 6.749499996658415,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 30.539300001692027,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 25.57120000710711,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.471900010481477,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 34.59370002383366,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 13.396899972576648,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 4.128900007344782,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 27.754099981393665,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 12.320000038016587,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.4455000422894955,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 22.929799975827336,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 11.505300004500896,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.749099967535585,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 26.11320000141859,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 14.021500013768673,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.3386999857611954,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 24.800200015306473,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 12.056500010658056,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 7.04349996522069,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 26.455999992322177,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 18.857399991247803,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 7.606300001498312,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 22.192500007804483,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 9.822399995755404,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 4.28490003105253,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 22.011400025803596,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 10.607899981550872,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.4410000080242753,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 21.7617999878712,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 10.72530000237748,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.702400019392371,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 19.84160003485158,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 10.838099988177419,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 3.4549999982118607,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 22.25110004656017,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 13.608000008389354,
+   "status": 200
+  },
+  {
+   "path": "/health",
+   "ms": 6.143200036603957,
+   "status": 200
+  },
+  {
+   "path": "/restaurants",
+   "ms": 24.11640004720539,
+   "status": 200
+  },
+  {
+   "path": "/v1/customer/orders",
+   "ms": 12.19219999620691,
+   "status": 200
+  }
+ ],
+ "interval_s": [
+  0.34432490001199767,
+  1.0118347999523394,
+  1.0030098000424914,
+  1.0173664999892935,
+  1.0104888000059873,
+  1.0156830999767408,
+  1.0208341000252403,
+  1.0156505999621004,
+  1.01365400000941,
+  1.0164597000111826,
+  1.015335900010541,
+  1.015221899957396,
+  1.0174051000503823,
+  1.0128685999661684,
+  1.0143637000001036,
+  1.0131705999956466,
+  1.0179639999987558,
+  1.0137811000458896,
+  1.0071673999773338,
+  1.017539999971632,
+  1.0158444000408053,
+  1.0135005000047386,
+  1.0078502999967895,
+  1.0176603999570943,
+  1.0093696000403725,
+  1.0203830999671482,
+  1.0127811999991536,
+  1.0234238000120968,
+  1.0167279000161216,
+  1.022954199986998
+ ]
+}

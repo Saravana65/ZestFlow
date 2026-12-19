@@ -1,0 +1,606 @@
+{
+ "case": "Surge",
+ "schedule": false,
+ "target": null,
+ "kot": 0.0,
+ "fired": 0.0,
+ "initial": 13.02,
+ "event": {
+  "at": 1.0,
+  "before": 12.02,
+  "after": 15.02
+ },
+ "trace": [
+  [
+   0.0,
+   "KOT_FIRED_PREPARING",
+   13.02,
+   "A_STAR",
+   "A_STAR"
+  ],
+  [
+   0.25,
+   "KOT_FIRED_PREPARING",
+   12.77,
+   "A_STAR",
+   "A_STAR"
+  ],
+  [
+   0.5,
+   "KOT_FIRED_PREPARING",
+   12.52,
+   "A_STAR",
+   "A_STAR"
+  ],
+  [
+   0.75,
+   "KOT_FIRED_PREPARING",
+   12.27,
+   "A_STAR",
+   "A_STAR"
+  ],
+  [
+   1.0,
+   "RIDER_WAITING_AT_RESTAURANT",
+   15.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   1.25,
+   "RIDER_WAITING_AT_RESTAURANT",
+   14.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   1.5,
+   "RIDER_WAITING_AT_RESTAURANT",
+   14.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   1.75,
+   "RIDER_WAITING_AT_RESTAURANT",
+   14.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   2.0,
+   "RIDER_WAITING_AT_RESTAURANT",
+   14.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   2.25,
+   "RIDER_WAITING_AT_RESTAURANT",
+   13.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   2.5,
+   "RIDER_WAITING_AT_RESTAURANT",
+   13.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   2.75,
+   "RIDER_WAITING_AT_RESTAURANT",
+   13.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   3.0,
+   "RIDER_WAITING_AT_RESTAURANT",
+   13.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   3.25,
+   "RIDER_WAITING_AT_RESTAURANT",
+   12.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   3.5,
+   "RIDER_WAITING_AT_RESTAURANT",
+   12.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   3.75,
+   "RIDER_WAITING_AT_RESTAURANT",
+   12.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   4.0,
+   "RIDER_WAITING_AT_RESTAURANT",
+   12.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   4.25,
+   "RIDER_WAITING_AT_RESTAURANT",
+   11.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   4.5,
+   "RIDER_WAITING_AT_RESTAURANT",
+   11.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   4.75,
+   "RIDER_WAITING_AT_RESTAURANT",
+   11.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   5.0,
+   "RIDER_WAITING_AT_RESTAURANT",
+   11.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   5.25,
+   "RIDER_WAITING_AT_RESTAURANT",
+   10.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   5.5,
+   "RIDER_WAITING_AT_RESTAURANT",
+   10.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   5.75,
+   "RIDER_WAITING_AT_RESTAURANT",
+   10.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   6.0,
+   "RIDER_WAITING_AT_RESTAURANT",
+   10.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   6.25,
+   "RIDER_WAITING_AT_RESTAURANT",
+   9.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   6.5,
+   "RIDER_WAITING_AT_RESTAURANT",
+   9.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   6.75,
+   "RIDER_WAITING_AT_RESTAURANT",
+   9.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   7.0,
+   "RIDER_WAITING_AT_RESTAURANT",
+   9.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   7.25,
+   "RIDER_WAITING_AT_RESTAURANT",
+   8.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   7.5,
+   "RIDER_WAITING_AT_RESTAURANT",
+   8.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   7.75,
+   "RIDER_WAITING_AT_RESTAURANT",
+   8.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   8.0,
+   "RIDER_WAITING_AT_RESTAURANT",
+   8.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   8.25,
+   "RIDER_WAITING_AT_RESTAURANT",
+   7.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   8.5,
+   "RIDER_WAITING_AT_RESTAURANT",
+   7.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   8.75,
+   "RIDER_WAITING_AT_RESTAURANT",
+   7.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   9.0,
+   "OUT_FOR_DELIVERY",
+   3.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   9.25,
+   "OUT_FOR_DELIVERY",
+   3.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   9.5,
+   "OUT_FOR_DELIVERY",
+   3.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   9.75,
+   "OUT_FOR_DELIVERY",
+   3.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   10.0,
+   "OUT_FOR_DELIVERY",
+   2.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   10.25,
+   "OUT_FOR_DELIVERY",
+   2.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   10.5,
+   "OUT_FOR_DELIVERY",
+   2.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   10.75,
+   "OUT_FOR_DELIVERY",
+   2.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   11.0,
+   "OUT_FOR_DELIVERY",
+   1.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   11.25,
+   "OUT_FOR_DELIVERY",
+   1.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   11.5,
+   "OUT_FOR_DELIVERY",
+   1.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   11.75,
+   "OUT_FOR_DELIVERY",
+   1.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   12.0,
+   "OUT_FOR_DELIVERY",
+   0.77,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   12.25,
+   "OUT_FOR_DELIVERY",
+   0.52,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   12.5,
+   "OUT_FOR_DELIVERY",
+   0.27,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   12.75,
+   "OUT_FOR_DELIVERY",
+   0.02,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   13.0,
+   "DELIVERED",
+   0.0,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   13.25,
+   "DELIVERED",
+   0.0,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   13.5,
+   "DELIVERED",
+   0.0,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   13.75,
+   "DELIVERED",
+   0.0,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   14.0,
+   "DELIVERED",
+   0.0,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   14.25,
+   "DELIVERED",
+   0.0,
+   "GREEDY_BEST_FIRST",
+   "A_STAR"
+  ],
+  [
+   14.5,
+   "DELIVERED",
+   0.0,
+   "A_STAR",
+   "A_STAR"
+  ],
+  [
+   14.75,
+   "DELIVERED",
+   0.0,
+   "A_STAR",
+   "A_STAR"
+  ],
+  [
+   15.0,
+   "DELIVERED",
+   0.0,
+   "A_STAR",
+   "A_STAR"
+  ],
+  [
+   15.25,
+   "DELIVERED",
+   0.0,
+   "A_STAR",
+   "A_STAR"
+  ],
+  [
+   15.5,
+   "DELIVERED",
+   0.0,
+   "A_STAR",
+   "A_STAR"
+  ],
+  [
+   15.75,
+   "DELIVERED",
+   0.0,
+   "A_STAR",
+   "A_STAR"
+  ],
+  [
+   16.0,
+   "DELIVERED",
+   0.0,
+   "A_STAR",
+   "A_STAR"
+  ]
+ ],
+ "trips": [
+  {
+   "km": 1.00681,
+   "duration": 16.0,
+   "students": 3,
+   "wait": 8.0,
+   "inr": 51.05
+  },
+  {
+   "km": 1.00681,
+   "duration": 16.0,
+   "students": 3,
+   "wait": 7.0,
+   "inr": 51.05
+  },
+  {
+   "km": 1.00681,
+   "duration": 16.0,
+   "students": 3,
+   "wait": 7.0,
+   "inr": 51.05
+  },
+  {
+   "km": 1.00681,
+   "duration": 13.0,
+   "students": 1,
+   "wait": 7.0,
+   "inr": 39.55
+  }
+ ],
+ "buffer": [
+  1.5
+ ],
+ "wait": 29.0,
+ "orders": [
+  {
+   "dish": "Chicken Dum Biryani",
+   "ready": 8.0,
+   "pickup": 9.0,
+   "delivered": 13.0,
+   "limit": 30.0,
+   "violation": false,
+   "pooled": true,
+   "handover_left": 0.0
+  },
+  {
+   "dish": "Chicken Dum Biryani",
+   "ready": 9.0,
+   "pickup": 9.0,
+   "delivered": 14.5,
+   "limit": 30.0,
+   "violation": false,
+   "pooled": true,
+   "handover_left": 0.0
+  },
+  {
+   "dish": "Chicken Dum Biryani",
+   "ready": 9.0,
+   "pickup": 9.0,
+   "delivered": 16.0,
+   "limit": 30.0,
+   "violation": false,
+   "pooled": true,
+   "handover_left": 0.0
+  },
+  {
+   "dish": "Chicken Dum Biryani",
+   "ready": 9.0,
+   "pickup": 9.0,
+   "delivered": 13.0,
+   "limit": 30.0,
+   "violation": false,
+   "pooled": true,
+   "handover_left": 0.0
+  },
+  {
+   "dish": "Chicken Dum Biryani",
+   "ready": 9.0,
+   "pickup": 9.0,
+   "delivered": 14.5,
+   "limit": 30.0,
+   "violation": false,
+   "pooled": true,
+   "handover_left": 0.0
+  },
+  {
+   "dish": "Chicken Dum Biryani",
+   "ready": 9.0,
+   "pickup": 9.0,
+   "delivered": 16.0,
+   "limit": 30.0,
+   "violation": false,
+   "pooled": true,
+   "handover_left": 0.0
+  },
+  {
+   "dish": "Chicken Dum Biryani",
+   "ready": 9.0,
+   "pickup": 9.0,
+   "delivered": 13.0,
+   "limit": 30.0,
+   "violation": false,
+   "pooled": true,
+   "handover_left": 0.0
+  },
+  {
+   "dish": "Chicken Dum Biryani",
+   "ready": 9.0,
+   "pickup": 9.0,
+   "delivered": 14.5,
+   "limit": 30.0,
+   "violation": false,
+   "pooled": true,
+   "handover_left": 0.0
+  },
+  {
+   "dish": "Chicken Dum Biryani",
+   "ready": 9.0,
+   "pickup": 9.0,
+   "delivered": 16.0,
+   "limit": 30.0,
+   "violation": false,
+   "pooled": true,
+   "handover_left": 0.0
+  },
+  {
+   "dish": "Chicken Dum Biryani",
+   "ready": 9.0,
+   "pickup": 9.0,
+   "delivered": 13.0,
+   "limit": 30.0,
+   "violation": false,
+   "pooled": false,
+   "handover_left": 0.0
+  }
+ ]
+}
