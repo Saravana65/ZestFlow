@@ -23,4 +23,4 @@ $env:VITE_WS_URL='ws://localhost:8294/ws/simulation'
 npm run dev -- --host localhost --port 5173 --strictPort
 ```
 
-The browser interfaces are at http://localhost:8092 and http://localhost:5173. Keep both APIs on the local machine. The demo uses offline simulator routing and disposable storage. It uses the backend catalogue and actual checkout handlers. Set `ZESTFLOW_SHARED_DEMO_CHAOS=1` before startup only for a disposable run that requires simulation controls.
+The browser interfaces are at http://localhost:8092 and http://localhost:5173. Keep both APIs on the local machine. The demo uses offline simulator mode and disposable storage. Routing matrix calls can still reach the configured free provider. It uses the backend catalogue and actual checkout handlers. Set `ZESTFLOW_SHARED_DEMO_CHAOS=1` before startup only for a disposable run that requires simulation controls.

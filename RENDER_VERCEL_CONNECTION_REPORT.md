@@ -9,3 +9,5 @@ A hosted shared service requires authenticated engineering HTTP and WebSockets p
 The Vercel CLI reported the active customer deployment Ready. Its linked Git project currently reports production branch main, unset rootDirectory, build override npx expo export -p web and output dist. The Ready deployment was uploaded from frontend-mobile manually. An approved Git release should set the reviewed branch, frontend-mobile root and use the repository build including prepare-web.cjs.
 
 Render management tools are unavailable in this session. Service logs and current private account settings could not be verified. No deployment or environment settings were changed.
+
+All three Vercel home URLs returned HTTP 200. The engineering Render health probe returned HTTP 200 in 28.64 seconds and the customer Render health probe returned HTTP 200 in 23.09 seconds. These are observed wall times from one probe each and do not identify cold-start state.

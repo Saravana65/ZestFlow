@@ -25,7 +25,7 @@ def checked(response):
 
 
 def verify():
-    with httpx.Client(base_url=CUSTOMER, headers={"Origin": ORIGIN}, timeout=30) as customer:
+    with httpx.Client(base_url=CUSTOMER, headers={"Origin": ORIGIN}, timeout=90) as customer:
         assert customer.get("/simulation/state").status_code == 403
         assert httpx.get(DASHBOARD + "/simulation/state", headers={"Origin": ORIGIN}).status_code == 403
         checked(customer.post("/v1/customer/session"))
@@ -50,7 +50,7 @@ def verify():
         path = "/v1/customer/orders/" + order_id
         assert httpx.get(CUSTOMER + path).status_code == 401
         checked(httpx.get(DASHBOARD + "/health"))
-        snapshot = checked(httpx.get(DASHBOARD + "/simulation/state", headers={"Origin": ENGINEERING_ORIGIN}))
+        snapshot = checked(httpx.get(DASHBOARD + "/simulation/state", headers={"Origin": ENGINEERING_ORIGIN}, timeout=30))
         assert contains_value(snapshot, order_id), "Missing from engineering snapshot"
         cookie = customer.cookies.get("zf_checkout")
         with connect("ws://" + urlparse(CUSTOMER).netloc + path + "/events", origin=ORIGIN,
