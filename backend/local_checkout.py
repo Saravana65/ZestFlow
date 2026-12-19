@@ -24,8 +24,10 @@ async def customer(scope, receive, send):
 
 
 async def dashboard(scope, receive, send):
-    origin = Headers(scope=scope).get("origin")
-    if origin and origin not in {"http://localhost:5173", "http://127.0.0.1:5173"}:
+    headers = Headers(scope=scope)
+    origin = headers.get("origin")
+    host = headers.get("host", "").rpartition(":")[0]
+    if host not in {"localhost", "127.0.0.1"} or (origin and origin not in {"http://localhost:5173", "http://127.0.0.1:5173"}):
         if scope["type"] == "websocket":
             return await send({"type":"websocket.close","code":1008})
         return await JSONResponse({"detail":"Engineering only"},403)(scope,receive,send)
