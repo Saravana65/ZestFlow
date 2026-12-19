@@ -1,3 +1,4 @@
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { render } from '@testing-library/react-native';
 import React from 'react';
 import { Text } from 'react-native';
@@ -57,7 +58,10 @@ describe('Responsive Layout & Web UI Optimization', () => {
 
   it('renders ResponsiveContainer and StickyActionBar cleanly', async () => {
     const { getByText, getByTestId } = await render(
-      <>
+      <SafeAreaProvider initialMetrics={{
+        frame: { x: 0, y: 0, width: 393, height: 844 },
+        insets: { top: 0, right: 0, bottom: 0, left: 0 },
+      }}>
         <ResponsiveContainer>
           <Text>Centered Content</Text>
         </ResponsiveContainer>
@@ -66,7 +70,7 @@ describe('Responsive Layout & Web UI Optimization', () => {
           onPrimaryPress={jest.fn()}
           priceLabel="₹250"
         />
-      </>,
+      </SafeAreaProvider>,
     );
 
     expect(getByText('Centered Content')).toBeTruthy();
