@@ -5,6 +5,10 @@ const fs=require('node:fs');
 const base='http://localhost:8092', api='http://localhost:8293';
 const p=await browser.newPage({viewport:{width:393,height:851}});p.setDefaultTimeout(120000);
 p.on('pageerror',e=>console.log('page error',e.message));
+const frames=[];
+p.on('websocket',socket=>{
+ if(socket.url().endsWith('/events')) socket.on('framereceived',f=>frames.push(String(f.payload)));
+});
 const click=t=>p.getByText(t,{exact:true}).filter({visible:true}).first().click();
 await p.goto(base+'/connected',{waitUntil:'domcontentloaded',timeout:120000});
 await click('View menu');await p.getByPlaceholder('Search menu').waitFor();
@@ -28,8 +32,9 @@ await d.getByText('Simulation Lab',{exact:true}).filter({visible:true}).first().
 await d.getByText(order.order_id,{exact:false}).filter({visible:true}).first().waitFor();
 await d.screenshot({path:'docs/release-evidence/dashboard-1440.png'});
 console.log('Dashboard browser shows',order.order_id);
-const frame=new Promise(resolve=>p.on('websocket',socket=>socket.on('framereceived',f=>{if(f.payload.includes(order.order_id))resolve(true)})));
-await click('Track delivery');assert(await Promise.race([frame,new Promise(r=>setTimeout(()=>r(false),25000))]));
+await click('Track delivery');
+for(let i=0;i<50 && !frames.some(frame=>frame.includes(order.order_id));i++) await p.waitForTimeout(500);
+assert(frames.some(frame=>frame.includes(order.order_id)), 'No scoped tracking event for the submitted order');
 await click('Orders');await p.getByText(order.order_id,{exact:true}).filter({visible:true}).first().waitFor();
 console.log('Tracking socket and order history passed');
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1})
