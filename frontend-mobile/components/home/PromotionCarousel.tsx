@@ -19,14 +19,16 @@ export function PromotionCarousel({
   isActive = true,
   onBannerPress,
 }: PromotionCarouselProps) {
-  const { width } = useResponsive();
+  const { width, isWide, contentMaxWidth } = useResponsive();
   const { palette } = useAppTheme();
   const reducedMotion = useReducedMotion();
   const listRef = useRef<FlatList<PromotionBanner>>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [userInteracting, setUserInteracting] = useState(false);
 
-  const cardWidth = Math.max(width - layout.screenHorizontal * 2, 280);
+  const availableWidth = isWide ? Math.min(width, contentMaxWidth) : width;
+  const cardWidth = Math.max(availableWidth - layout.screenHorizontal * 2, 280);
+  const bannerAspectRatio = isWide ? Math.max(imageAspectRatios.banner, cardWidth / 320) : imageAspectRatios.banner;
   const snapInterval = cardWidth + spacing.md;
 
   useEffect(() => {
@@ -81,7 +83,7 @@ export function PromotionCarousel({
               >
                 <BendingImage
                   uri={item.imageSource}
-                  aspectRatio={imageAspectRatios.banner}
+                  aspectRatio={bannerAspectRatio}
                   borderRadius={radius.lg}
                   curveColor={palette.background.primary}
                   curveHeight={10}
