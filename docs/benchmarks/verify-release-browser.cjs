@@ -1,0 +1,35 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+(async()=>{const browser=await chromium.launch({channel:'msedge'});try{
+const base='http://localhost:8092', api='http://localhost:8293';
+const p=await browser.newPage({viewport:{width:393,height:851}});p.setDefaultTimeout(120000);
+p.on('pageerror',e=>console.log('page error',e.message));
+const click=t=>p.getByText(t,{exact:true}).filter({visible:true}).first().click();
+await p.goto(base+'/connected',{waitUntil:'domcontentloaded',timeout:120000});
+await click('View menu');await p.getByPlaceholder('Search menu').waitFor();
+await click('ADD');await click('Pack separately');await click('View cart');await click('Boys Hostel Gate 2');
+await p.getByPlaceholder('Campus gate or hostel drop note').fill('Meet near reception');
+await click('STUDENT10');
+const q=p.waitForResponse(r=>r.url()===api+'/v1/customer/quotes');
+await click('Get quote');const quote=await (await q).json();
+assert.equal(quote.total_paise,22410);assert.equal(quote.delivery_note,'Meet near reception');
+assert.deepEqual(quote.items[0].customization_ids,['SEPARATE_PACKING']);
+const orderReply=p.waitForResponse(r=>r.url()===api+'/v1/customer/orders'&&r.request().method()==='POST');
+await click('Demo Wallet');await click('Place Order');const order=await(await orderReply).json();
+assert.match(order.order_id,/^ORD_/);
+await p.getByText(/Order confirmed/i).filter({visible:true}).first().waitFor();
+fs.mkdirSync('docs/release-evidence',{recursive:true});
+await p.screenshot({path:'docs/release-evidence/customer-393.png'});
+console.log('Customer browser confirmed',order.order_id,order.state,order.eta_mins);
+const d=await browser.newPage({viewport:{width:1440,height:900}});d.setDefaultTimeout(60000);
+await d.goto('http://localhost:5173/',{waitUntil:'domcontentloaded'});
+await d.getByText('Simulation Lab',{exact:true}).filter({visible:true}).first().click();
+await d.getByText(order.order_id,{exact:false}).filter({visible:true}).first().waitFor();
+await d.screenshot({path:'docs/release-evidence/dashboard-1440.png'});
+console.log('Dashboard browser shows',order.order_id);
+const frame=new Promise(resolve=>p.on('websocket',socket=>socket.on('framereceived',f=>{if(f.payload.includes(order.order_id))resolve(true)})));
+await click('Track delivery');assert(await Promise.race([frame,new Promise(r=>setTimeout(()=>r(false),25000))]));
+await click('Orders');await p.getByText(order.order_id,{exact:true}).filter({visible:true}).first().waitFor();
+console.log('Tracking socket and order history passed');
+}finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1})

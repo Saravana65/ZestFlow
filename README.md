@@ -1,5 +1,10 @@
 # ZestFlow - campus food delivery simulator
 
+## Phase 18G release candidate
+
+Use the [release checklist](RELEASE_18G.md) and the [shared local launch guide](UNIFIED_ARCHITECTURE.md) for the synchronized rehearsal. Those instructions supersede hosted URLs and setup notes in historical phase reports. In this rehearsal the Expo customer app and original Vite dashboard reach two loopback listeners in a single simulator process. The public Render deployments still maintain separate engines.
+
+
 Students order to shared campus gates. The simulator explores how to combine trips without missing freshness deadlines, schedule food preparation backwards from a requested arrival, and show recent verified kitchen feedback.
 
 ## Unified development checkout
