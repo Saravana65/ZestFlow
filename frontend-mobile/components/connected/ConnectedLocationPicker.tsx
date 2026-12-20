@@ -9,6 +9,7 @@ import { useAppTheme, useResponsive } from '@/hooks';
 import { CampusLocation } from '@/models';
 import { customerOrders } from '@/services/repositories/customerOrders';
 import { connectedCatalogueRepository } from '@/services/repositories/connectedCatalogueRepository';
+import { useLocationStore } from '@/stores';
 import { spacing } from '@/theme';
 
 export function ConnectedLocationPicker() {
@@ -46,6 +47,7 @@ export function ConnectedLocationPicker() {
         return;
       }
       await customerOrders.save({ ...(saved?.cart ?? { restaurant_id: '', items: [] }), location_id: location.id });
+      useLocationStore.getState().confirmLocation(location);
       setSelected(location.id);
       back();
     } catch {

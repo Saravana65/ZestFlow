@@ -14,6 +14,7 @@ export interface PlaceOrderBarProps {
   paymentMethod: DemoPaymentMethod | null;
   checkoutStatus: CheckoutStatus;
   disabled?: boolean;
+  connected?: boolean;
   onPlaceOrder: () => void;
 }
 
@@ -22,6 +23,7 @@ export function PlaceOrderBar({
   paymentMethod,
   checkoutStatus,
   disabled = false,
+  connected = false,
   onPlaceOrder,
 }: PlaceOrderBarProps) {
   const insets = useSafeAreaInsets();
@@ -44,8 +46,12 @@ export function PlaceOrderBar({
 
   const processingLabel =
     checkoutStatus === 'processing_payment'
-      ? 'Simulating Payment...'
-      : 'Placing Demo Order...';
+      ? connected
+        ? 'Processing Payment...'
+        : 'Simulating Payment...'
+      : connected
+        ? 'Placing Order...'
+        : 'Placing Demo Order...';
 
   return (
     <View
@@ -75,7 +81,7 @@ export function PlaceOrderBar({
 
         <View style={styles.buttonSlot}>
           <MorphingProgressButton
-            label={`Place Demo Order • ${formatINR(totalPayable)}`}
+            label={`${connected ? 'Place Order' : 'Place Demo Order'} • ${formatINR(totalPayable)}`}
             processingLabel={processingLabel}
             successLabel="Order Confirmed"
             failureLabel="Retry Demo Order"
