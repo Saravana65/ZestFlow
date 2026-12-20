@@ -123,7 +123,7 @@ export function WebHeader() {
         ]}
       >
         {/* Left: Brand Logo + Campus Location Selector */}
-        <View style={styles.leftGroup}>
+        <View style={[styles.leftGroup, !isDesktop && styles.compactLeftGroup]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="ZestFlow Home"
@@ -168,7 +168,7 @@ export function WebHeader() {
             >
               {selectedLocation ? selectedLocation.label : 'Select Campus Gate'}
             </AppText>
-            {isTabletUp && selectedLocation?.campusName ? (
+            {isDesktop && selectedLocation?.campusName ? (
               <AppText
                 variant="caption"
                 color={palette.text.tertiary}
@@ -285,8 +285,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.lg,
     flexShrink: 1,
+    minWidth: 0,
+  },
+  compactLeftGroup: {
+    gap: spacing.sm,
   },
   brandButton: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
@@ -320,6 +325,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
   },
   locationPill: {
+    flexShrink: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -337,6 +344,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   rightNav: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,

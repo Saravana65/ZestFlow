@@ -48,7 +48,6 @@ export function getOrderGridColumns(width: number): number {
 export function webTransition(properties = 'transform, box-shadow, background-color, border-color, opacity', durationMs = 180): ViewStyle {
   if (Platform.OS !== 'web') return {};
   return {
-    // @ts-expect-error React Native Web supports CSS transition properties
     transitionProperty: properties,
     transitionDuration: `${durationMs}ms`,
     transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',

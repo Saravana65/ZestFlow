@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { useEffectiveReducedMotion } from '@/animations/hooks';
 
 import { AppText } from '@/components/common/AppText';
 import { FoodImage } from '@/components/food/FoodImage';
@@ -24,6 +25,7 @@ export function WebRestaurantCard({
 }: WebRestaurantCardProps) {
   const { palette } = useAppTheme();
   const [hovered, setHovered] = useState(false);
+  const reduceMotion = useEffectiveReducedMotion();
 
   const ratingColor =
     restaurant.rating >= 4.2
@@ -33,67 +35,127 @@ export function WebRestaurantCard({
         : colors.status.warning;
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${restaurant.name}, rated ${restaurant.rating.toFixed(1)}, ${restaurant.etaMinutesMin}-${restaurant.etaMinutesMax} mins`}
-      onPress={onPress}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
+    <View
       style={[
         styles.card,
         {
           backgroundColor: palette.surface.card,
           borderColor: hovered ? palette.border.default : palette.border.subtle,
         },
-        webTransition('transform, box-shadow, border-color', 180),
-        hovered ? [styles.cardHovered, webShadows.cardHover] : webShadows.card,
+        !reduceMotion && webTransition('transform, box-shadow, border-color', 180),
+        hovered ? [!reduceMotion && styles.cardHovered, webShadows.cardHover] : webShadows.card,
       ]}
     >
-      <View style={styles.imageContainer}>
-        <View
-          style={[
-            styles.imageZoomWrap,
-            webTransition('transform', 240),
-            hovered && styles.imageZoomed,
-          ]}
-        >
-          <FoodImage
-            uri={restaurant.imageUrl}
-            aspectRatio={16 / 10}
-            borderRadius={radius.lg}
-            showBottomScrim
-            accessibilityLabel={restaurant.name}
-          />
-        </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${restaurant.name}, rated ${restaurant.rating.toFixed(1)}, ${restaurant.etaMinutesMin}-${restaurant.etaMinutesMax} mins`}
+        onPress={onPress}
+        onHoverIn={() => setHovered(true)}
+        onHoverOut={() => setHovered(false)}
+      >
+        <View style={styles.imageContainer}>
+          <View
+            style={[
+              styles.imageZoomWrap,
+              !reduceMotion && webTransition('transform', 240),
+              hovered && !reduceMotion && styles.imageZoomed,
+            ]}
+          >
+            <FoodImage
+              uri={restaurant.imageUrl}
+              aspectRatio={16 / 10}
+              borderRadius={radius.lg}
+              showBottomScrim
+              accessibilityLabel={restaurant.name}
+            />
+          </View>
 
-        {/* Top-left Campus Pool / Veg pill */}
-        <View style={styles.topLeftBadges}>
-          {restaurant.branch.supportsCampusPool ? (
-            <View style={styles.poolBadge}>
-              <Ionicons name="people" size={11} color={colors.text.inverse} />
-              <AppText variant="badge" color={colors.text.inverse} style={styles.badgeText}>
-                POOL READY
+          {/* Top-left Campus Pool / Veg pill */}
+          <View style={styles.topLeftBadges}>
+            {restaurant.branch.supportsCampusPool ? (
+              <View style={styles.poolBadge}>
+                <Ionicons name="people" size={11} color={colors.text.inverse} />
+                <AppText variant="badge" color={colors.text.inverse} style={styles.badgeText}>
+                  POOL READY
+                </AppText>
+              </View>
+            ) : null}
+            {restaurant.isVegOnly ? (
+              <View style={styles.vegBadge}>
+                <AppText variant="badge" color={colors.text.inverse} style={styles.badgeText}>
+                  PURE VEG
+                </AppText>
+              </View>
+            ) : null}
+          </View>
+
+          {/* Bottom Offer Scrim Overlay (Swiggy-style) */}
+          {restaurant.offer?.badgeText ? (
+            <View style={styles.offerOverlay} pointerEvents="none">
+              <AppText
+                variant="h3"
+                color={colors.text.inverse}
+                numberOfLines={1}
+                style={styles.offerText}
+              >
+                {restaurant.offer.badgeText}
               </AppText>
             </View>
           ) : null}
-          {restaurant.isVegOnly ? (
-            <View style={styles.vegBadge}>
-              <AppText variant="badge" color={colors.text.inverse} style={styles.badgeText}>
-                PURE VEG
-              </AppText>
-            </View>
-          ) : null}
         </View>
 
+        <View style={styles.body}>
+          <AppText
+            variant="body"
+            color={palette.text.primary}
+            numberOfLines={1}
+            style={styles.title}
+          >
+            {restaurant.name}
+          </AppText>
+
+          <View style={styles.metaRow}>
+            <View style={[styles.starCircle, { backgroundColor: ratingColor }]}>
+              <Ionicons name="star" size={11} color={colors.text.inverse} />
+            </View>
+            <AppText variant="captionBold" color={palette.text.primary} style={styles.ratingText}>
+              {restaurant.rating.toFixed(1)}
+            </AppText>
+            <AppText variant="captionBold" color={palette.text.primary} style={styles.dot}>
+              •
+            </AppText>
+            <AppText variant="captionBold" color={palette.text.primary} style={styles.etaText}>
+              {restaurant.etaMinutesMin}–{restaurant.etaMinutesMax} mins
+            </AppText>
+            <AppText variant="caption" color={palette.text.tertiary} style={styles.costText}>
+              • ₹{restaurant.costForTwo} for two
+            </AppText>
+          </View>
+
+          <AppText
+            variant="bodySmall"
+            color={palette.text.secondary}
+            numberOfLines={1}
+            style={styles.cuisines}
+          >
+            {restaurant.cuisines.join(', ')}
+          </AppText>
+
+          <AppText
+            variant="caption"
+            color={palette.text.tertiary}
+            numberOfLines={1}
+          >
+            {restaurant.locality ?? restaurant.branch.branchName}
+          </AppText>
+        </View>
+      </Pressable>
         {/* Top-right Favourite button */}
         {onToggleFavorite ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={isFavorite ? 'Remove from favourites' : 'Save to favourites'}
-            onPress={(e) => {
-              e.stopPropagation?.();
-              onToggleFavorite();
-            }}
+            onPress={onToggleFavorite}
             style={styles.favButton}
           >
             <Ionicons
@@ -104,72 +166,13 @@ export function WebRestaurantCard({
           </Pressable>
         ) : null}
 
-        {/* Bottom Offer Scrim Overlay (Swiggy-style) */}
-        {restaurant.offer?.badgeText ? (
-          <View style={styles.offerOverlay} pointerEvents="none">
-            <AppText
-              variant="h3"
-              color={colors.text.inverse}
-              numberOfLines={1}
-              style={styles.offerText}
-            >
-              {restaurant.offer.badgeText}
-            </AppText>
-          </View>
-        ) : null}
-      </View>
-
-      <View style={styles.body}>
-        <AppText
-          variant="body"
-          color={palette.text.primary}
-          numberOfLines={1}
-          style={styles.title}
-        >
-          {restaurant.name}
-        </AppText>
-
-        <View style={styles.metaRow}>
-          <View style={[styles.starCircle, { backgroundColor: ratingColor }]}>
-            <Ionicons name="star" size={11} color={colors.text.inverse} />
-          </View>
-          <AppText variant="captionBold" color={palette.text.primary} style={styles.ratingText}>
-            {restaurant.rating.toFixed(1)}
-          </AppText>
-          <AppText variant="captionBold" color={palette.text.primary} style={styles.dot}>
-            •
-          </AppText>
-          <AppText variant="captionBold" color={palette.text.primary} style={styles.etaText}>
-            {restaurant.etaMinutesMin}–{restaurant.etaMinutesMax} mins
-          </AppText>
-          <AppText variant="caption" color={palette.text.tertiary} style={styles.costText}>
-            • ₹{restaurant.costForTwo} for two
-          </AppText>
-        </View>
-
-        <AppText
-          variant="bodySmall"
-          color={palette.text.secondary}
-          numberOfLines={1}
-          style={styles.cuisines}
-        >
-          {restaurant.cuisines.join(', ')}
-        </AppText>
-
-        <AppText
-          variant="caption"
-          color={palette.text.tertiary}
-          numberOfLines={1}
-        >
-          {restaurant.locality ?? restaurant.branch.branchName}
-        </AppText>
-      </View>
-    </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
+    position: 'relative',
     borderRadius: radius.xl,
     borderWidth: 1,
     overflow: 'hidden',
@@ -218,8 +221,8 @@ const styles = StyleSheet.create({
   },
   favButton: {
     position: 'absolute',
-    top: 10,
-    right: 10,
+    top: 20,
+    right: 20,
     width: 32,
     height: 32,
     borderRadius: 16,
