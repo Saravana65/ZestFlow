@@ -1,9 +1,8 @@
-import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
-import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
+import { useConnectionStore } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 
 import {
   AppButton,
@@ -21,31 +20,33 @@ import {
 } from '@/components';
 import { useAppTheme, useHaptics } from '@/hooks';
 import {
+  buildConnectedTrackingSnapshot,
   buildGeographicTrackingViewModel,
   createTrackingWebSocketClient,
   demoRepository,
   demoTrackingService,
   fetchOsrmRoadRoute,
+  formatConnectedError,
+  mapReceiptToOrder,
 } from '@/services';
-import { GeographicRouteGeometry } from '@/models';
+import { customerOrders, Receipt } from '@/services/repositories/customerOrders';
+import { GeographicRouteGeometry, Order } from '@/models';
 import { useOrderStore } from '@/stores';
 import { colors, iconSizes, radius, spacing } from '@/theme';
 import { formatISTTimeLabel, systemSchedulingClock } from '@/utils';
 
 export default function OrderTrackingScreen() {
-  const connected = useCheckoutMode(s=>s.operatingMode==='connected');
-  
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
-  if (connected) return <ConnectedFlow key={orderId} initialPage="detail" orderId={orderId} />;
-  return <LegacyScreen />;
-}
-
-function LegacyScreen() {
-  const { orderId } = useLocalSearchParams<{ orderId: string }>();
+  const operatingMode = useConnectionStore((s) => s.operatingMode);
   const { success } = useHaptics();
   const { palette } = useAppTheme();
-  const order = useOrderStore((s) => (orderId ? s.getOrderById(orderId) : undefined));
+  const localOrder = useOrderStore((s) => (orderId ? s.getOrderById(orderId) : undefined));
   const markOrderDelivered = useOrderStore((s) => s.markOrderDelivered);
+
+  const [connectedReceipt, setConnectedReceipt] = useState<Receipt | null>(null);
+  const [connectedLoading, setConnectedLoading] = useState(operatingMode === 'connected');
+  const [connectedError, setConnectedError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   const [tick, setTick] = useState(0);
   const [isScreenFocused, setIsScreenFocused] = useState(true);
@@ -56,24 +57,80 @@ function LegacyScreen() {
     useCallback(() => {
       setIsScreenFocused(true);
       setTick((t) => t + 1);
-      if (orderId) wsClient.connect(orderId);
+      if (operatingMode !== 'connected' && orderId) {
+        wsClient.connect(orderId);
+      }
       return () => {
         setIsScreenFocused(false);
         wsClient.disconnect();
       };
-    }, [orderId, wsClient]),
+    }, [operatingMode, orderId, wsClient]),
   );
+
+  useEffect(() => {
+    if (operatingMode !== 'connected' || !orderId) {
+      setConnectedReceipt(null);
+      setConnectedLoading(false);
+      setConnectedError(null);
+      return;
+    }
+    let active = true;
+    let socket: WebSocket | undefined;
+    setConnectedLoading(true);
+    setConnectedError(null);
+    customerOrders
+      .detail(orderId)
+      .then((r) => {
+        if (!active) return;
+        setConnectedReceipt(r);
+        setConnectedLoading(false);
+        if (r.live) {
+          customerOrders
+            .watch(orderId, (next) => {
+              if (active) setConnectedReceipt(next);
+            })
+            .then((ws) => {
+              if (active) socket = ws;
+              else ws.close();
+            })
+            .catch(() => {});
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setConnectedReceipt(null);
+        setConnectedError(formatConnectedError(err, 'Could not load live tracking for this order.'));
+        setConnectedLoading(false);
+      });
+
+    return () => {
+      active = false;
+      socket?.close();
+    };
+  }, [operatingMode, orderId, retryTick]);
+
+  const order: Order | undefined = useMemo(() => {
+    if (operatingMode === 'connected') {
+      return connectedReceipt ? mapReceiptToOrder(connectedReceipt) : undefined;
+    }
+    return localOrder;
+  }, [connectedReceipt, localOrder, operatingMode]);
 
   const snapshot = useMemo(() => {
     if (!order) return null;
-    // Re-evaluate against shared clock on each tick
+    if (operatingMode === 'connected' && connectedReceipt) {
+      return buildConnectedTrackingSnapshot(connectedReceipt, order);
+    }
     void tick;
     return demoTrackingService.getTrackingSnapshot(order, systemSchedulingClock);
-  }, [order, tick]);
+  }, [connectedReceipt, operatingMode, order, tick]);
 
   const restaurant = useMemo(
-    () => (order ? demoRepository.getRestaurantById(order.restaurantId) : undefined),
-    [order],
+    () =>
+      operatingMode === 'demo' && order
+        ? demoRepository.getRestaurantById(order.restaurantId)
+        : undefined,
+    [operatingMode, order],
   );
 
   const [resolvedGeoRoute, setResolvedGeoRoute] = useState<GeographicRouteGeometry | null>(null);
@@ -88,10 +145,10 @@ function LegacyScreen() {
       setResolvedGeoRoute(null);
       return;
     }
-    const restLat = restaurant?.branch.latitude ?? 12.9716;
-    const restLng = restaurant?.branch.longitude ?? 77.5946;
-    const destLat = order.deliveryLocation.latitude ?? 12.9762;
-    const destLng = order.deliveryLocation.longitude ?? 77.6012;
+    const restLat = connectedReceipt?.pickup?.[0] ?? restaurant?.branch.latitude ?? 17.5165;
+    const restLng = connectedReceipt?.pickup?.[1] ?? restaurant?.branch.longitude ?? 78.6272;
+    const destLat = connectedReceipt?.drop?.[0] ?? order.deliveryLocation.latitude ?? 17.5205;
+    const destLng = connectedReceipt?.drop?.[1] ?? order.deliveryLocation.longitude ?? 78.6312;
     const stops = [
       {
         id: `stop-rest-${order.restaurantId}`,
@@ -164,19 +221,24 @@ function LegacyScreen() {
     snapshot.status === 'CANCELLED';
 
   useEffect(() => {
-    if (!isScreenFocused || isTerminal) return undefined;
+    if (!isScreenFocused || isTerminal || operatingMode === 'connected') return undefined;
     const timer = setInterval(() => {
       setTick((t) => t + 1);
     }, 5000);
     return () => clearInterval(timer);
-  }, [isScreenFocused, isTerminal]);
+  }, [isScreenFocused, isTerminal, operatingMode]);
 
   useEffect(() => {
-    if (order && snapshot?.isCompleted && order.status !== 'DELIVERED') {
+    if (
+      operatingMode === 'demo' &&
+      order &&
+      snapshot?.isCompleted &&
+      order.status !== 'DELIVERED'
+    ) {
       markOrderDelivered(order.id, snapshot.deliveredAtIso);
       success();
     }
-  }, [markOrderDelivered, order, snapshot?.deliveredAtIso, snapshot?.isCompleted, success]);
+  }, [markOrderDelivered, operatingMode, order, snapshot?.deliveredAtIso, snapshot?.isCompleted, success]);
 
   return (
     <ScreenContainer
@@ -206,7 +268,7 @@ function LegacyScreen() {
           </AppText>
           {order ? (
             <AppText variant="caption" color={palette.text.secondary} numberOfLines={1}>
-              {order.id} • Simulated Tracking
+              {order.id} • {operatingMode === 'connected' ? 'Live Tracking' : 'Simulated Tracking'}
             </AppText>
           ) : null}
         </View>
@@ -220,14 +282,31 @@ function LegacyScreen() {
         ) : null}
       </View>
 
-      {!order || !snapshot ? (
+      {operatingMode === 'connected' && connectedLoading ? (
+        <View style={[styles.missingCard, { backgroundColor: palette.surface.card }]}>
+          <ActivityIndicator size="large" color={colors.brand.primary} />
+          <AppText variant="bodySmall" color={palette.text.secondary} align="center">
+            Connecting to live order tracking…
+          </AppText>
+        </View>
+      ) : operatingMode === 'connected' && connectedError ? (
+        <View style={[styles.missingCard, { backgroundColor: palette.surface.card }]}>
+          <AppText variant="h3" color={palette.text.primary}>Could not load tracking</AppText>
+          <AppText variant="bodySmall" color={colors.status.error}>
+            {connectedError}
+          </AppText>
+          <AppButton label="Retry" fullWidth onPress={() => setRetryTick((n) => n + 1)} />
+        </View>
+      ) : !order || !snapshot ? (
         <View
           style={[styles.missingCard, { backgroundColor: palette.surface.card }]}
           testID="tracking-order-not-found"
         >
           <AppText variant="h3" color={palette.text.primary}>Order not found</AppText>
           <AppText variant="bodySmall" color={palette.text.secondary}>
-            No local demo order found for "{orderId ?? 'unknown'}".
+            {operatingMode === 'connected'
+              ? `No connected order found for "${orderId ?? 'unknown'}".`
+              : `No local demo order found for "${orderId ?? 'unknown'}".`}
           </AppText>
           <AppButton
             label="View All Orders"
@@ -248,8 +327,12 @@ function LegacyScreen() {
               destinationLabel={order.deliveryLocation.label}
               isRiderActive={isScreenFocused && snapshot.status === 'OUT_FOR_DELIVERY'}
               onRetryConnection={() => {
-                wsClient.retry(order.id);
-                setTick((t) => t + 1);
+                if (operatingMode === 'connected') {
+                  setRetryTick((n) => n + 1);
+                } else {
+                  wsClient.retry(order.id);
+                  setTick((t) => t + 1);
+                }
               }}
             />
           ) : null}

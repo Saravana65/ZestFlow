@@ -1,9 +1,8 @@
-import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
-import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -40,15 +39,23 @@ import {
   ScreenContainer,
   TimelyOrderingInfoSheet,
 } from '@/components';
+import { DemoCoupon, Restaurant } from '@/models';
 import { useAppTheme, useHaptics, useResponsive } from '@/hooks';
 import {
+  buildConnectedCoupons,
   calculateCartBill,
+  connectedCatalogueRepository,
   demoPoolingService,
   demoRepository,
   demoSchedulingService,
+  formatConnectedError,
+  mapCartToCustomerCart,
+  mapPaymentMethodToBackend,
+  mapQuoteToCartBillBreakdown,
   placeSimulatedOrder,
   validateCheckout,
 } from '@/services';
+import { customerOrders, Quote } from '@/services/repositories/customerOrders';
 import {
   useCartStore,
   useCheckoutStore,
@@ -59,13 +66,6 @@ import {
 import { colors, radius, spacing } from '@/theme';
 
 export default function CheckoutScreen() {
-  const connected = useCheckoutMode(s=>s.operatingMode==='connected');
-  
-  if (connected) return <ConnectedFlow initialPage="cart" />;
-  return <LegacyScreen />;
-}
-
-function LegacyScreen() {
   const { success } = useHaptics();
   const { palette } = useAppTheme();
   const { isWide, narrowMaxWidth } = useResponsive();
@@ -126,9 +126,130 @@ function LegacyScreen() {
   const hasOrderForAttempt = useOrderStore((s) => s.hasOrderForAttempt);
   const getBookedSlotCount = useOrderStore((s) => s.getBookedSlotCount);
 
+  const [connectedRestaurant, setConnectedRestaurant] = useState<Restaurant | undefined>(undefined);
+  const [connectedCoupons, setConnectedCoupons] = useState<DemoCoupon[] | undefined>(undefined);
+  const [connectedQuote, setConnectedQuote] = useState<Quote | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteRetryTick, setQuoteRetryTick] = useState(0);
+
+  useEffect(() => {
+    if (operatingMode !== 'connected' || !activeRestaurantId) {
+      setConnectedRestaurant(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    connectedCatalogueRepository
+      .getRestaurantDetail(activeRestaurantId, controller.signal)
+      .then((detail) => {
+        if (!controller.signal.aborted) {
+          setConnectedRestaurant(detail.restaurant);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setConnectedRestaurant(undefined);
+        }
+      });
+    return () => controller.abort();
+  }, [activeRestaurantId, operatingMode]);
+
+  useEffect(() => {
+    if (operatingMode !== 'connected') {
+      setConnectedCoupons(undefined);
+      return;
+    }
+    let active = true;
+    customerOrders
+      .options()
+      .then((opts) => {
+        if (active) setConnectedCoupons(buildConnectedCoupons(opts));
+      })
+      .catch(() => {
+        // Ignored; quote call surfaces connectivity issues
+      });
+    return () => {
+      active = false;
+    };
+  }, [operatingMode]);
+
+  useEffect(() => {
+    if (operatingMode !== 'connected') {
+      setConnectedQuote(null);
+      setQuoteLoading(false);
+      setQuoteError(null);
+      return;
+    }
+    if (!activeRestaurantId || items.length === 0) {
+      setConnectedQuote(null);
+      setQuoteLoading(false);
+      setQuoteError(null);
+      return;
+    }
+    if (!selectedLocation?.id) {
+      setConnectedQuote(null);
+      setQuoteLoading(false);
+      setQuoteError('Select a campus delivery location to get a server quote.');
+      return;
+    }
+
+    let cancelled = false;
+    setQuoteLoading(true);
+    setQuoteError(null);
+
+    const mappedCart = mapCartToCustomerCart({
+      items,
+      restaurantId: activeRestaurantId,
+      locationId: selectedLocation.id,
+      deliveryMode,
+      deliveryTiming,
+      requestedDeliveryIso,
+      couponCode: appliedCoupon?.code ?? null,
+      deliveryNote: deliveryDraft.deliveryInstructions || cookingInstructions,
+    });
+
+    customerOrders
+      .quote(mappedCart)
+      .then((q) => {
+        if (!cancelled) {
+          setConnectedQuote(q);
+          setQuoteLoading(false);
+          setQuoteError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setConnectedQuote(null);
+          setQuoteLoading(false);
+          setQuoteError(formatConnectedError(err, 'Could not fetch server quote.'));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeRestaurantId,
+    appliedCoupon?.code,
+    cookingInstructions,
+    deliveryDraft.deliveryInstructions,
+    deliveryMode,
+    deliveryTiming,
+    items,
+    operatingMode,
+    quoteRetryTick,
+    requestedDeliveryIso,
+    selectedLocation?.id,
+  ]);
+
   const restaurant = useMemo(
-    () => (activeRestaurantId ? demoRepository.getRestaurantById(activeRestaurantId) : undefined),
-    [activeRestaurantId],
+    () =>
+      operatingMode === 'connected'
+        ? connectedRestaurant
+        : activeRestaurantId
+          ? demoRepository.getRestaurantById(activeRestaurantId)
+          : undefined,
+    [activeRestaurantId, connectedRestaurant, operatingMode],
   );
 
   // Ensure stale completed/failed checkout status resets cleanly when entering Checkout
@@ -213,44 +334,64 @@ function LegacyScreen() {
     deliveryMode === 'campus_pool' &&
     poolingQuote?.eligibility === 'ELIGIBLE';
 
-  const bill = useMemo(
-    () =>
-      calculateCartBill(
-        items,
-        appliedCoupon,
-        activeRestaurantId,
-        isPoolActiveAndEligible && poolingQuote
-          ? { deliveryChargePaiseOverride: poolingQuote.pooledDeliveryFeePaise }
-          : undefined,
-      ),
-    [activeRestaurantId, appliedCoupon, isPoolActiveAndEligible, items, poolingQuote],
-  );
+  const bill = useMemo(() => {
+    if (operatingMode === 'connected' && connectedQuote) {
+      return mapQuoteToCartBillBreakdown(connectedQuote);
+    }
+    return calculateCartBill(
+      items,
+      appliedCoupon,
+      activeRestaurantId,
+      isPoolActiveAndEligible && poolingQuote
+        ? { deliveryChargePaiseOverride: poolingQuote.pooledDeliveryFeePaise }
+        : undefined,
+    );
+  }, [
+    activeRestaurantId,
+    appliedCoupon,
+    connectedQuote,
+    isPoolActiveAndEligible,
+    items,
+    operatingMode,
+    poolingQuote,
+  ]);
 
-  const validation = useMemo(
-    () =>
-      validateCheckout({
-        items,
-        activeRestaurantId,
-        appliedCoupon,
-        deliveryLocation: selectedLocation,
-        paymentMethod: selectedPaymentMethod,
-        deliveryMode,
-        deliveryTiming,
-        poolingQuote,
-        schedulingQuote,
-      }),
-    [
+  const validation = useMemo(() => {
+    const base = validateCheckout({
+      items,
       activeRestaurantId,
       appliedCoupon,
+      deliveryLocation: selectedLocation,
+      paymentMethod: selectedPaymentMethod,
       deliveryMode,
       deliveryTiming,
-      items,
       poolingQuote,
       schedulingQuote,
-      selectedLocation,
-      selectedPaymentMethod,
-    ],
-  );
+    });
+    if (operatingMode === 'connected') {
+      const errors = [...base.errors];
+      if (quoteError) errors.push(quoteError);
+      return {
+        valid: errors.length === 0 && !quoteLoading && Boolean(connectedQuote),
+        errors,
+      };
+    }
+    return base;
+  }, [
+    activeRestaurantId,
+    appliedCoupon,
+    connectedQuote,
+    deliveryMode,
+    deliveryTiming,
+    items,
+    operatingMode,
+    poolingQuote,
+    quoteError,
+    quoteLoading,
+    schedulingQuote,
+    selectedLocation,
+    selectedPaymentMethod,
+  ]);
 
   const isBusy =
     checkoutStatus === 'validating' ||
@@ -261,9 +402,61 @@ function LegacyScreen() {
     if (isBusy) return;
 
     if (operatingMode === 'connected') {
-      setLastError(
-        'Use your connected cart to order from the server.',
-      );
+      if (!activeRestaurantId || !selectedLocation?.id || items.length === 0) {
+        setLastError('Select a campus delivery location and add items before placing an order.');
+        return;
+      }
+
+      setLastError(null);
+      setCheckoutStatus('validating');
+
+      try {
+        const mappedCart = mapCartToCustomerCart({
+          items,
+          restaurantId: activeRestaurantId,
+          locationId: selectedLocation.id,
+          deliveryMode,
+          deliveryTiming,
+          requestedDeliveryIso,
+          couponCode: appliedCoupon?.code ?? null,
+          deliveryNote: deliveryDraft.deliveryInstructions || cookingInstructions,
+        });
+
+        let activeQuote = connectedQuote;
+        if (!activeQuote || !(activeQuote.expires_at > Date.now() / 1000 + 5)) {
+          activeQuote = await customerOrders.quote(mappedCart);
+          setConnectedQuote(activeQuote);
+        }
+
+        setCheckoutStatus('creating_order');
+        const paymentLabel = mapPaymentMethodToBackend(selectedPaymentMethod);
+        const saved = await customerOrders.load().catch(() => null);
+        const attempt =
+          saved?.pending &&
+          saved.pending.payment === paymentLabel &&
+          saved.pending.quote_id === activeQuote.quote_id
+            ? saved.pending
+            : customerOrders.attempt(mappedCart, activeQuote, paymentLabel);
+
+        await customerOrders.save(mappedCart, attempt);
+        const receipt = await customerOrders.submit(attempt);
+        await customerOrders.save({
+          restaurant_id: '',
+          location_id: selectedLocation.id,
+          items: [],
+        });
+
+        setCheckoutStatus('completed');
+        success();
+        clearCart();
+        resetAttempt();
+        router.replace(`/order-confirmation/${receipt.order_id}`);
+      } catch (err) {
+        setCheckoutStatus('failed');
+        setLastError(
+          formatConnectedError(err, 'Unable to place your order with the ZestFlow server.'),
+        );
+      }
       return;
     }
 
@@ -497,6 +690,36 @@ function LegacyScreen() {
 
           <BillDetails bill={bill} />
 
+          {operatingMode === 'connected' && quoteLoading ? (
+            <View style={styles.errorCard}>
+              <ActivityIndicator size="small" color={colors.brand.primary} />
+              <AppText variant="bodySmall" color={colors.text.secondary}>
+                Fetching authoritative server quote…
+              </AppText>
+            </View>
+          ) : null}
+
+          {operatingMode === 'connected' && quoteError && !lastError ? (
+            <View style={styles.errorCard} testID="checkout-quote-error-banner">
+              <Ionicons name="alert-circle" size={20} color={colors.status.error} />
+              <View style={styles.errorContent}>
+                <AppText variant="bodySmall" color={colors.status.error}>
+                  {quoteError}
+                </AppText>
+                <View style={styles.errorActions}>
+                  <AnimatedPressable
+                    onPress={() => setQuoteRetryTick((n) => n + 1)}
+                    style={styles.errorActionBtn}
+                  >
+                    <AppText variant="captionBold" color={colors.brand.primary}>
+                      Retry Quote
+                    </AppText>
+                  </AnimatedPressable>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
           {lastError ? (
             <View style={styles.errorCard} testID="checkout-error-banner">
               <Ionicons name="alert-circle" size={20} color={colors.status.error} />
@@ -547,6 +770,7 @@ function LegacyScreen() {
         subtotal={bill.itemSubtotal + bill.customizationTotal}
         restaurantId={activeRestaurantId}
         appliedCoupon={appliedCoupon}
+        coupons={connectedCoupons}
         onClose={() => setCouponSheetVisible(false)}
         onApplyCoupon={(coupon) => {
           applyCoupon(coupon);

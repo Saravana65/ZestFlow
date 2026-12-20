@@ -202,7 +202,15 @@ export function ConnectedFlow({ initialPage = "shop", restaurant, orderId }: {
               ? "Quote expired. Review a new total."
               : status === 422
                 ? "This cart is unavailable. Check items and quantities."
-                : "Could not verify with the server. Your cart is saved. Retry or check Orders.",
+                : status === 401
+                  ? "Your customer session expired. Tap Retry to start a fresh session and check Orders."
+                  : status === 403
+                    ? "Access denied by the backend (unapproved origin or blocked endpoint). Check the deployed preview URL."
+                    : status === 502 || status === 503 || status === 504
+                      ? "The Render staging backend is waking up or temporarily unavailable. Wait a few seconds and retry."
+                      : e instanceof BackendApiError && (e.category === 'TIMEOUT' || e.category === 'OFFLINE')
+                        ? e.userMessage
+                        : "Could not verify with the server. Your cart is saved. Retry or check Orders.",
       );
     } finally {
       lock.current = false;

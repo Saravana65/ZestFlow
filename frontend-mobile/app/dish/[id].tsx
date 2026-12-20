@@ -1,9 +1,8 @@
 import { useConnectionStore } from '@/stores/useConnectionStore';
-import { ConnectedDishEntry } from '@/components/connected/ConnectedDishEntry';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import {
   AppButton,
@@ -15,22 +14,58 @@ import {
   ScreenContainer,
   StickyCartPreview,
 } from '@/components';
-import { CustomizationSelection, FoodItem } from '@/models';
-import { demoRepository } from '@/services';
+import { CustomizationSelection, FoodItem, Restaurant } from '@/models';
+import {
+  connectedCatalogueRepository,
+  demoRepository,
+  formatConnectedError,
+} from '@/services';
 import { useCartStore } from '@/stores';
 import { colors, iconSizes, spacing } from '@/theme';
 
 export default function DishDetailsScreen() {
-  const connected = useConnectionStore(s => s.operatingMode === 'connected');
-  const { id } = useLocalSearchParams<{id: string}>();
-  if (connected) return <ConnectedDishEntry id={id ?? ""} />;
-  return <DemoScreen />;
-}
-
-function DemoScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const item = demoRepository.getFoodItemById(id ?? '');
-  const restaurant = item ? demoRepository.getRestaurantById(item.restaurantId) : undefined;
+  const operatingMode = useConnectionStore((s) => s.operatingMode);
+  const localItem = operatingMode === 'demo' ? demoRepository.getFoodItemById(id ?? '') : undefined;
+  const localRestaurant = localItem ? demoRepository.getRestaurantById(localItem.restaurantId) : undefined;
+
+  const [connectedData, setConnectedData] = useState<{
+    item?: FoodItem;
+    restaurant?: Restaurant;
+  } | null>(null);
+  const [loading, setLoading] = useState(operatingMode === 'connected');
+  const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  useEffect(() => {
+    if (operatingMode !== 'connected' || !id) {
+      setConnectedData(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    connectedCatalogueRepository
+      .search('', undefined, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        const found = result.items.find((x) => x.id === id);
+        const rest = found ? result.restaurants.find((r) => r.id === found.restaurantId) : undefined;
+        setConnectedData({ item: found, restaurant: rest });
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setError(formatConnectedError(err, 'Could not load dish from the connected server.'));
+        setLoading(false);
+      });
+    return () => controller.abort();
+  }, [id, operatingMode, retryTick]);
+
+  const item = operatingMode === 'connected' ? connectedData?.item : localItem;
+  const restaurant = operatingMode === 'connected' ? connectedData?.restaurant : localRestaurant;
   const tryAddItem = useCartStore((s) => s.tryAddItem);
   const replaceCartWithItem = useCartStore((s) => s.replaceCartWithItem);
 
@@ -42,6 +77,32 @@ function DemoScreen() {
     existingRestaurantName: string;
   } | null>(null);
 
+  if (operatingMode === 'connected' && loading) {
+    return (
+      <ScreenContainer contentContainerStyle={styles.notFound}>
+        <ActivityIndicator size="large" color={colors.brand.primary} />
+        <AppText variant="bodySmall" color={colors.text.secondary} align="center">
+          Loading dish from ZestFlow server…
+        </AppText>
+      </ScreenContainer>
+    );
+  }
+
+  if (operatingMode === 'connected' && error) {
+    return (
+      <ScreenContainer contentContainerStyle={styles.notFound}>
+        <AppText variant="h3" align="center">
+          Could not load dish
+        </AppText>
+        <AppText variant="bodySmall" color={colors.status.error} align="center">
+          {error}
+        </AppText>
+        <AppButton label="Retry" onPress={() => setRetryTick((n) => n + 1)} />
+        <AppButton label="Back to Home" variant="outline" onPress={() => router.replace('/(tabs)/home')} />
+      </ScreenContainer>
+    );
+  }
+
   if (!item) {
     return (
       <ScreenContainer contentContainerStyle={styles.notFound}>
@@ -49,7 +110,9 @@ function DemoScreen() {
           Dish not found
         </AppText>
         <AppText variant="bodySmall" color={colors.text.secondary} align="center">
-          This dish ID is not available in the demonstration catalogue.
+          {operatingMode === 'connected'
+            ? 'This dish ID is not available in the connected campus catalogue.'
+            : 'This dish ID is not available in the demonstration catalogue.'}
         </AppText>
         <AppButton label="Back to Home" onPress={() => router.replace('/(tabs)/home')} />
       </ScreenContainer>

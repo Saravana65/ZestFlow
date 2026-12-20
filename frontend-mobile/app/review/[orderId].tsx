@@ -1,9 +1,9 @@
-import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
 import { useConnectionStore } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -22,13 +22,16 @@ import {
   ScreenContainer,
 } from '@/components';
 import { useHaptics } from '@/hooks';
-import { ReviewAspectRatings } from '@/models';
+import { Order, ReviewAspectRatings } from '@/models';
 import {
   demoRepository,
   demoReviewService,
   DishReviewDraft,
+  formatConnectedError,
+  mapReceiptToOrder,
   submitOrderReviews,
 } from '@/services';
+import { customerOrders } from '@/services/repositories/customerOrders';
 import { useOrderStore, useReviewStore } from '@/stores';
 import { colors, iconSizes, radius, spacing } from '@/theme';
 
@@ -41,16 +44,48 @@ interface DishDraftState {
 
 export default function OrderReviewScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
-  const connected = useConnectionStore(s => s.operatingMode === "connected");
-  return connected ? <ConnectedFlow key={orderId} initialPage="detail" orderId={orderId} /> : <LegacyScreen />;
-}
-
-function LegacyScreen() {
-  const { orderId } = useLocalSearchParams<{ orderId: string }>();
+  const operatingMode = useConnectionStore((s) => s.operatingMode);
   const { success } = useHaptics();
 
-  const order = useOrderStore((s) => (orderId ? s.getOrderById(orderId) : undefined));
+  const localOrder = useOrderStore((s) => (orderId ? s.getOrderById(orderId) : undefined));
   const markOrderReviewed = useOrderStore((s) => s.markOrderReviewed);
+
+  const [connectedOrder, setConnectedOrder] = useState<Order | undefined>(undefined);
+  const [connectedLoading, setConnectedLoading] = useState(operatingMode === 'connected');
+  const [connectedError, setConnectedError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  useEffect(() => {
+    if (operatingMode !== 'connected' || !orderId) {
+      setConnectedOrder(undefined);
+      setConnectedLoading(false);
+      setConnectedError(null);
+      return;
+    }
+    let active = true;
+    setConnectedLoading(true);
+    setConnectedError(null);
+    customerOrders
+      .detail(orderId)
+      .then((r) => {
+        if (active) {
+          setConnectedOrder(mapReceiptToOrder(r));
+          setConnectedLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setConnectedOrder(undefined);
+          setConnectedError(formatConnectedError(err, 'Could not load order for review.'));
+          setConnectedLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [operatingMode, orderId, retryTick]);
+
+  const order = operatingMode === 'connected' ? connectedOrder : localOrder;
 
   const reviews = useReviewStore((s) => s.reviews);
   const addReviews = useReviewStore((s) => s.addReviews);
@@ -79,7 +114,8 @@ function LegacyScreen() {
     for (const line of order.items) {
       if (seen.has(line.foodItemId)) continue;
       seen.add(line.foodItemId);
-      const itemMeta = demoRepository.getFoodItemById(line.foodItemId);
+      const itemMeta =
+        operatingMode === 'demo' ? demoRepository.getFoodItemById(line.foodItemId) : undefined;
       list.push({
         foodItemId: line.foodItemId,
         name: line.name,
@@ -88,7 +124,34 @@ function LegacyScreen() {
       });
     }
     return list;
-  }, [order]);
+  }, [operatingMode, order]);
+
+  if (operatingMode === 'connected' && connectedLoading) {
+    return (
+      <ScreenContainer edges={['top', 'bottom']} style={styles.root}>
+        <View style={styles.fallbackCard}>
+          <ActivityIndicator size="large" color={colors.brand.primary} />
+          <AppText variant="bodySmall" color={colors.text.secondary}>
+            Loading order for review…
+          </AppText>
+        </View>
+      </ScreenContainer>
+    );
+  }
+
+  if (operatingMode === 'connected' && connectedError) {
+    return (
+      <ScreenContainer edges={['top', 'bottom']} style={styles.root}>
+        <View style={styles.fallbackCard}>
+          <AppText variant="h3">Could not load order</AppText>
+          <AppText variant="bodySmall" color={colors.status.error}>
+            {connectedError}
+          </AppText>
+          <AppButton label="Retry" onPress={() => setRetryTick((n) => n + 1)} />
+        </View>
+      </ScreenContainer>
+    );
+  }
 
   if (!order) {
     return (
@@ -115,7 +178,7 @@ function LegacyScreen() {
         <View style={styles.fallbackCard} testID="review-ineligible-order">
           <AppText variant="h3">Delivery not completed yet</AppText>
           <AppText variant="bodySmall" color={colors.text.secondary}>
-            Only delivered local simulation orders can be reviewed.
+            Only delivered orders can be reviewed.
           </AppText>
           <AppButton label="Track Order" onPress={() => router.replace(`/tracking/${order.id}`)} />
         </View>
@@ -123,8 +186,10 @@ function LegacyScreen() {
     );
   }
 
-  const restaurantAlreadyReviewed = hasRestaurantReviewForOrder(order.id);
+  const restaurantAlreadyReviewed =
+    operatingMode === 'demo' && hasRestaurantReviewForOrder(order.id);
   const allCompleted =
+    operatingMode === 'demo' &&
     restaurantAlreadyReviewed &&
     uniqueDishes.every((d) => hasDishReviewForOrder(order.id, d.foodItemId));
 
@@ -135,6 +200,25 @@ function LegacyScreen() {
 
   const handleSubmit = async () => {
     if (submitting) return;
+    if (operatingMode === 'connected') {
+      if (!restRating) {
+        setErrorMsg('Please select a star rating for the restaurant.');
+        return;
+      }
+      setSubmitting(true);
+      setErrorMsg(null);
+      try {
+        await customerOrders.review(order.id, restRating, restComment.trim());
+        setSubmitting(false);
+        success();
+        setSubmittedCount(1);
+      } catch (err) {
+        setSubmitting(false);
+        setErrorMsg(formatConnectedError(err, 'Unable to submit review to the server.'));
+      }
+      return;
+    }
+
     setSubmitting(true);
     setErrorMsg(null);
 

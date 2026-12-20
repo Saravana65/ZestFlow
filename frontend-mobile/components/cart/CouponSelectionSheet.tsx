@@ -18,6 +18,7 @@ export interface CouponSelectionSheetProps {
   subtotal: number;
   restaurantId: string | null;
   appliedCoupon: DemoCoupon | null;
+  coupons?: DemoCoupon[];
   onClose: () => void;
   onApplyCoupon: (coupon: DemoCoupon) => void;
 }
@@ -27,12 +28,13 @@ export function CouponSelectionSheet({
   subtotal,
   restaurantId,
   appliedCoupon,
+  coupons: customCoupons,
   onClose,
   onApplyCoupon,
 }: CouponSelectionSheetProps) {
   const [codeInput, setCodeInput] = useState('');
   const [codeError, setCodeError] = useState<string | null>(null);
-  const coupons = getAvailableDemoCoupons();
+  const coupons = customCoupons ?? getAvailableDemoCoupons();
   const bestCouponId = coupons.reduce<{ id: string | null; savings: number }>(
     (best, c) => {
       const res = validateCouponForCart(c, subtotal, restaurantId);
@@ -45,7 +47,10 @@ export function CouponSelectionSheet({
   ).id;
 
   const handleManualApply = () => {
-    const match = getCouponByCode(codeInput);
+    const normalizedCode = codeInput.trim().toUpperCase();
+    const match =
+      coupons.find((c) => c.code.toUpperCase() === normalizedCode) ??
+      (customCoupons ? undefined : getCouponByCode(codeInput));
     if (!match) {
       setCodeError('Coupon code not found in demonstration offers.');
       return;

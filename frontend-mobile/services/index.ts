@@ -25,6 +25,7 @@ export * from './integration/logisticsContracts';
 export * from './repositories/catalogueMappings';
 export * from './repositories/catalogueProvider';
 export * from './repositories/connectedCatalogueRepository';
+export * from './repositories/connectedOrderAdapter';
 export * from './session/customerSessionService';
 export * from './addressLookupService';
 export * from './locationService';
