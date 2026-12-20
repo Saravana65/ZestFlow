@@ -204,9 +204,10 @@ export default function CartScreen() {
   }, [activeRestaurantId, appliedCoupon, connectedQuote, items, operatingMode]);
 
   const validation = useMemo(() => {
-    const base = validateCartForCheckout(items, activeRestaurantId, appliedCoupon);
     if (operatingMode === 'connected') {
-      const errors = [...base.errors];
+      const errors: string[] = [];
+      if (items.length === 0) errors.push('Your cart is empty.');
+      if (!activeRestaurantId) errors.push('No active restaurant associated with the cart.');
       if (!selectedLocation?.id) {
         errors.push('Select a campus delivery location before checkout.');
       }
@@ -218,7 +219,7 @@ export default function CartScreen() {
         errors,
       };
     }
-    return base;
+    return validateCartForCheckout(items, activeRestaurantId, appliedCoupon);
   }, [
     activeRestaurantId,
     appliedCoupon,
