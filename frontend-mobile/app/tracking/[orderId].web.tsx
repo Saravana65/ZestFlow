@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Redirect as ConnectedRedirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 
@@ -16,7 +16,12 @@ import {
 } from '@/components';
 import { WebShell, webLayout, webShadows } from '@/components/web';
 import { useAppTheme, useHaptics } from '@/hooks';
-import { GeographicRouteGeometry } from '@/models';
+import { GeographicRouteGeometry, OrderStatus } from '@/models';
+import { DeliveryTrackingMap } from '@/components/maps/DeliveryTrackingMap';
+import { useOrderUpdates } from '@/components/orders/ConnectedUpdates';
+import { coordinates } from '@/services/connectedStatus';
+import { getFreeMapConfigStatus } from '@/services/geographicTrackingService';
+import { customerOrders, type Receipt } from '@/services/repositories/customerOrders';
 import {
   buildGeographicTrackingViewModel,
   createTrackingWebSocketClient,
@@ -30,8 +35,105 @@ import { formatISTTimeLabel, systemSchedulingClock } from '@/utils';
 
 export default function WebOrderTrackingScreen() {
   const connected = useConnectionStore((s) => s.operatingMode === 'connected');
-  if (connected) return <ConnectedRedirect href="/connected?screen=orders" />;
+  const { orderId } = useLocalSearchParams<{ orderId: string }>();
+  if (connected) return <ConnectedTracking key={orderId} orderId={orderId} />;
   return <WebTrackingContent />;
+}
+
+const connectedStatuses: Record<string, OrderStatus> = {
+  SCHEDULED_HOLD: 'SCHEDULED_HOLD',
+  ORDER_PLACED: 'ORDER_PLACED',
+  KOT_FIRED_PREPARING: 'PREPARING',
+  ORDER_CONFIRMED: 'ORDER_CONFIRMED',
+  PREPARING: 'PREPARING',
+  RIDER_WAITING_AT_RESTAURANT: 'READY_FOR_PICKUP',
+  READY_FOR_PICKUP: 'READY_FOR_PICKUP',
+  OUT_FOR_DELIVERY: 'OUT_FOR_DELIVERY',
+  DELIVERED: 'DELIVERED',
+  CANCELLED: 'CANCELLED',
+};
+
+function ConnectedTracking({ orderId }: { orderId?: string }) {
+  const [order, setOrder] = useState<Receipt>();
+  const [error, setError] = useState(!orderId);
+  const [attempt, retry] = useState(0);
+  const [route, setRoute] = useState<GeographicRouteGeometry | null>(null);
+  const stale = useOrderUpdates(order, true, setOrder);
+
+  useEffect(() => {
+    if (!orderId) return;
+    let active = true;
+    customerOrders.detail(orderId).then((receipt) => {
+      if (active) setOrder(receipt);
+    }).catch(() => {
+      if (active) setError(true);
+    });
+    return () => { active = false; };
+  }, [attempt, orderId]);
+
+  const pickupLat = order?.pickup[0];
+  const pickupLng = order?.pickup[1];
+  const dropLat = order?.drop[0];
+  const dropLng = order?.drop[1];
+  const stops = useMemo(() => coordinates({
+    pickup: [pickupLat ?? NaN, pickupLng ?? NaN],
+    drop: [dropLat ?? NaN, dropLng ?? NaN],
+  }), [dropLat, dropLng, pickupLat, pickupLng]);
+
+  useEffect(() => {
+    if (!stops) return;
+    const [pickup, drop] = stops;
+    const controller = new AbortController();
+    fetchOsrmRoadRoute([
+      { id: 'pickup', kind: 'restaurant_pickup', coordinate: pickup, label: 'Restaurant', sequenceOrder: 1, isCompleted: false },
+      { id: 'drop', kind: 'customer_destination', coordinate: drop, label: 'Destination', sequenceOrder: 2, isCompleted: false },
+    ], 0, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setRoute(result);
+    }).catch(() => {
+      if (!controller.signal.aborted) setRoute(null);
+    });
+    return () => controller.abort();
+  }, [attempt, stops]);
+
+  const status = order ? connectedStatuses[order.state] : undefined;
+  const rider = status === 'OUT_FOR_DELIVERY' && order?.rider
+    ? coordinates({ pickup: order.rider, drop: order.drop })?.[0] ?? null
+    : null;
+  const eta = order?.eta_mins;
+  const refresh = () => {
+    setError(false);
+    retry((value) => value + 1);
+  };
+
+  return (
+    <WebShell maxWidth={webLayout.maxWidthWide}>
+      <View style={styles.connectedContent}>
+        <AppText variant="h2">Live Delivery Tracking</AppText>
+        {order && <AppText variant="caption">{order.restaurant} - {order.order_id} - Connected simulation</AppText>}
+        {order && status && stops && (
+          <DeliveryTrackingMap restaurantName={order.restaurant} destinationLabel={order.location}
+            pickupCoordinate={stops[0]} dropoffCoordinate={stops[1]}
+            routeProgress={0} isRiderActive={rider !== null} onRetryConnection={refresh}
+            viewModel={{
+              orderId: order.order_id, status, mapConfig: getFreeMapConfigStatus(), geoRoute: route,
+              riderCoordinate: rider, riderHeadingDeg: 0, shouldShowRiderMovement: rider !== null,
+              isScheduledPrePrep: status === 'SCHEDULED_HOLD', remainingDistanceMeters: 0,
+              etaMinutes: eta ?? 0, arrivalWindowLabel: '',
+              connectionState: stale ? 'reconnecting' : 'connected',
+            }} />
+        )}
+        {order && status && (eta != null || status === 'DELIVERED' || status === 'CANCELLED') ? (
+          <LiveETACard status={status} etaMinutes={eta == null ? 0 : Math.round(eta)}
+            arrivalWindowLabel={eta == null ? (status === 'DELIVERED' ? 'Delivery complete' : 'Order cancelled')
+              : formatISTTimeLabel(Date.now() + eta * 60_000)} />
+        ) : (
+          <AppText variant="body">{order ? order.state : error ? 'Could not load this order.' : 'Loading order…'}</AppText>
+        )}
+        {order && !stops && <AppText variant="body">Tracking coordinates are unavailable.</AppText>}
+        {(error || stale) && <AppButton label="Retry tracking connection" onPress={refresh} />}
+      </View>
+    </WebShell>
+  );
 }
 
 function WebTrackingContent() {
@@ -293,6 +395,7 @@ function WebTrackingContent() {
 }
 
 const styles = StyleSheet.create({
+  connectedContent: { gap: 16, paddingVertical: 24 },
   topHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

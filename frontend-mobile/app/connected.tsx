@@ -653,11 +653,8 @@ export default function Connected() {
               />
             )}
             {confirm && <Action label="Keep order" on={() => ask(false)} />}
-            {page === "confirmed" ? (
-              <Action label="Track delivery" on={() => setPage("detail")} />
-            ) : (
-              <TrackingMap order={order} />
-            )}
+            <Action label="Track delivery" on={() => router.push(`/tracking/${order.order_id}`)} />
+            {page === "detail" && <TrackingMap order={order} />}
             {order.state === "DELIVERED" && (
               <>
                 <Pulse key={reviewed.length} id={order.restaurant_id} />

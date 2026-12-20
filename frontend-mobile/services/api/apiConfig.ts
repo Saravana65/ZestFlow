@@ -3,6 +3,11 @@ import { AppOperatingMode } from './apiTypes';
 
 export const PRODUCTION_BACKEND_URL = 'https://zestflow-backend-cz6m.onrender.com';
 
+const HOSTED_CUSTOMER_BACKENDS = new Set([
+  'https://zestflow-customer-18d.onrender.com',
+  'https://zestflow-final-connected-staging.onrender.com',
+]);
+
 export interface BackendApiConfig {
   baseUrl: string;
   websocketUrl: string;
@@ -54,7 +59,7 @@ export function getBackendApiConfig(override?: {
   const defaultMode: AppOperatingMode = rawMode === 'connected' ? 'connected' : 'demo';
 
   if (!isValidBackendHttpUrl(rawUrl) ||
-      (hostedWeb && rawUrl.replace(/\/+$/, '') !== 'https://zestflow-customer-18d.onrender.com')) {
+      (hostedWeb && !HOSTED_CUSTOMER_BACKENDS.has(rawUrl.replace(/\/+$/, '')))) {
     return {
       baseUrl: '',
       websocketUrl: '',
