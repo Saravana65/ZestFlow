@@ -126,7 +126,13 @@ def price(cart, catalogue, now, target=None):
     if (cart.delivery_timing == "SCHEDULED") != bool(cart.delay_minutes or cart.scheduled_at) or (cart.delay_minutes and cart.scheduled_at):
         raise HTTPException(422, "Choose a scheduled interval or immediate delivery")
     if cart.scheduled_at:
-        if target is None and cart.scheduled_at not in slots(now):
+        try:
+            requested = datetime.fromisoformat(cart.scheduled_at)
+        except ValueError:
+            raise HTTPException(422, "Choose an available time slot") from None
+        if requested.utcoffset() is None or (
+            target is None and requested not in tuple(map(datetime.fromisoformat, slots(now)))
+        ):
             raise HTTPException(422, "Choose an available time slot")
         target = cart.scheduled_at
     elif cart.delay_minutes:

@@ -153,3 +153,16 @@ def test_scheduled_hold_and_customer_stream(client):
         pytest.fail("Foreign session received a stream")
     assert client.post(path+"/cancel").json()["state"] == "CANCELLED"
     assert client.get(BASE+"/orders").json()[0]["state"] == "CANCELLED"
+
+
+def test_browser_iso_slot_quotes_same_instant(client):
+    from datetime import datetime, timezone
+
+    options = client.get(BASE + "/options").json()
+    slot = datetime.fromisoformat(options["slots"][1])
+    browser_iso = slot.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    cart = dict(CART, delivery_timing="SCHEDULED", scheduled_at=browser_iso)
+    response = client.post(BASE + "/quotes", json=cart)
+    assert response.status_code == 200, response.text
+    assert datetime.fromisoformat(response.json()["target_time"]) == slot
+    assert client.post(BASE + "/quotes", json=dict(cart, scheduled_at=slot.replace(tzinfo=None).isoformat())).status_code == 422
