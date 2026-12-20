@@ -34,6 +34,10 @@ from agents.web_grounding import WebGroundingAgent
 from config import settings
 from core.ai_budget import AIBudgetConfig, AIBudgetGuard
 from core.catalogue import catalogue_service
+from migrated_catalogue import MigratedCatalogue, enabled as migrated_catalogue_enabled
+
+if migrated_catalogue_enabled():
+    catalogue_service = MigratedCatalogue()
 from core.clustering import ClusteringConfig, ClusterOrderPoint, find_geographic_pool_candidates
 from core.environment_manager import EnvironmentManager
 from core.food_profile import build_rule_based_food_intelligence

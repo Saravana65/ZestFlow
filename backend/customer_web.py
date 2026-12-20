@@ -9,6 +9,11 @@ from starlette.responses import JSONResponse
 
 from checkout import identity
 from main import app, settings
+from migrated_catalogue import ASSETS, enabled as migrated_catalogue_enabled
+from starlette.staticfiles import StaticFiles
+
+if migrated_catalogue_enabled():
+    app.mount("/catalogue-images", StaticFiles(directory=ASSETS), name="catalogue-images")
 
 # Browser sockets cannot set Authorization. Exchange the HttpOnly checkout cookie
 # for a short-lived, single-use grant scoped to one order and one origin.
@@ -71,7 +76,7 @@ async def customer_app(scope, receive, send):
             return await app(scope, receive, select_protocol)
         return await app(scope, receive, send)
     method = scope["method"]
-    allowed = (method in ("GET", "OPTIONS") and (catalog.fullmatch(path) or orders.fullmatch(path) or path == "/v1/customer/options")) or (
+    allowed = (method in ("GET", "OPTIONS") and (catalog.fullmatch(path) or (migrated_catalogue_enabled() and method == "GET" and re.fullmatch(r"/catalogue-images/[a-z0-9-]+\.jpg", path)) or orders.fullmatch(path) or path == "/v1/customer/options")) or (
         method in ("POST", "OPTIONS") and writes.fullmatch(path))
     if not allowed or not trusted:
         return await JSONResponse({"detail": "Access denied"}, 403)(scope, receive, send)
