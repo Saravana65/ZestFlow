@@ -55,6 +55,10 @@ class RestaurantSummary(BaseModel):
     live_pulse_score: Optional[float] = Field(default=None, ge=1.0, le=5.0)
     review_tags: list[str] = Field(default_factory=list)
     is_demo_catalogue: bool = True
+    # Additive customer display metadata derived from the same orderable menu.
+    starting_price_inr: Optional[float] = Field(default=None, gt=0)
+    is_veg_only: Optional[bool] = None
+    available_menu_count: Optional[int] = Field(default=None, ge=0)
     review_summary: Optional[ReviewSummaryResponse] = None
 
 

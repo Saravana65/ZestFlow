@@ -76,6 +76,7 @@ from models.catalogue import (
     RestaurantDetailResponse,
     RestaurantMenuResponse,
     RestaurantPulseResponse,
+    RestaurantSummary,
     RestaurantsListResponse,
     SearchResponse,
 )
@@ -1806,6 +1807,17 @@ def _to_order_detail_view(rec: Any) -> OrderDetailView:
     )
 
 
+def _with_customer_catalogue_metadata(restaurant: RestaurantSummary) -> RestaurantSummary:
+    """Derive display facts from the authoritative menu, not the UI demo fixtures."""
+    menu = catalogue_service.get_menu(restaurant.restaurant_id, available_only=False)
+    orderable = [item for item in menu if item.available and restaurant.available]
+    return restaurant.model_copy(update={
+        "starting_price_inr": min((item.price_inr for item in orderable), default=None),
+        "is_veg_only": all(item.dietary_type == "VEG" for item in menu) if menu else None,
+        "available_menu_count": len(orderable),
+    })
+
+
 @app.get("/restaurants", response_model=RestaurantsListResponse)
 async def list_restaurants(
     cuisine: Optional[str] = Query(default=None, max_length=64),
@@ -1847,7 +1859,7 @@ async def list_restaurants(
             eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
         )
         enriched.append(
-            r.model_copy(
+            _with_customer_catalogue_metadata(r).model_copy(
                 update={
                     "live_pulse_score": pulse.live_pulse_score,
                     "review_tags": pulse.review_tags,
@@ -1909,7 +1921,7 @@ async def get_restaurant_detail(
         coords=r.coords,
         include_demo=include_demo_pulse,
     )
-    summary = r.model_copy(
+    summary = _with_customer_catalogue_metadata(r).model_copy(
         update={
             "live_pulse_score": pulse.live_pulse_score,
             "review_tags": pulse.review_tags,
@@ -1993,7 +2005,7 @@ async def search_catalogue(
     )
     return SearchResponse(
         query=q.strip(),
-        restaurants=restaurants,
+        restaurants=[_with_customer_catalogue_metadata(r) for r in restaurants],
         items=items,
         total_restaurants=len(restaurants),
         total_items=len(items),

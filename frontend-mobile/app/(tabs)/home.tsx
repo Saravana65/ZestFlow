@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -20,14 +20,11 @@ import {
   FadeSweep,
   FeaturedRestaurantsCarousel,
   FoodCategorySection,
-  FoodImage,
-  SectionHeader,
   PopularDishesSection,
   PromotionCarousel,
   PromotionalCampaignBanner,
   RecentlyViewedHomeSection,
   ResponsiveContainer,
-  RestaurantCard,
   ReorderQuickMealsSection,
   RestaurantSection,
   StudentCollectionsBanner,
@@ -49,7 +46,7 @@ import { layout, shadows, spacing } from '@/theme';
 
 export default function HomeScreen() {
   const { palette, isDark } = useAppTheme();
-  const { isWide, contentMaxWidth, gridColumns } = useResponsive();
+  const { isWide, contentMaxWidth } = useResponsive();
   const preferCampusPool = useProfileStore((s) => s.profile.preferCampusPool);
   const operatingMode = useConnectionStore((s) => s.operatingMode);
   const [connectedRestaurants, setConnectedRestaurants] = useState<Restaurant[]>([]);
@@ -224,10 +221,10 @@ export default function HomeScreen() {
                   onVoicePress={() => router.push(operatingMode === 'connected' ? '/connected?screen=shop' : '/search?voice=1')}
                 />
               </View>
-              {operatingMode === "demo" && <VegModeToggle
+              <VegModeToggle
                 enabled={vegOnly}
                 onToggle={setVegOnly}
-              />}
+              />
             </View>
           </ResponsiveContainer>
         </View>
@@ -271,24 +268,13 @@ export default function HomeScreen() {
 
           {operatingMode === 'connected' ? (
             <View style={{ gap: spacing.md }}>
-              <SectionHeader title="Campus restaurants" />
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: spacing.md }}>
-                {connectedRestaurants.map(restaurant => (
-                  <Pressable
-                    key={restaurant.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`View menu for ${restaurant.name}`}
-                    onPress={() => router.push(`/restaurant/${restaurant.id}`)}
-                    style={{ width: 180, gap: spacing.xs }}
-                  >
-                    <FoodImage uri={restaurant.imageUrl} aspectRatio={1} />
-                    <AppText variant="bodyMedium">{restaurant.name}</AppText>
-                    <AppText variant="caption">{restaurant.cuisines.join(' � ')}</AppText>
-                    {!restaurant.isAvailable && <AppText variant="caption">Unavailable</AppText>}
-                  </Pressable>
-                ))}
-              </ScrollView>
+              <RestaurantSection
+                title="Campus restaurants"
+                subtitle="Available from the connected campus catalogue"
+                restaurants={vegOnly ? connectedRestaurants.filter(r => r.isVegOnly) : connectedRestaurants}
+                emptyMessage={connectedLoading ? "Loading restaurants..." : "No matching campus restaurants."}
+                onRestaurantPress={item => router.push(`/restaurant/${item.id}`)}
+              />
               <AppButton label="View cart" onPress={() => router.push('/cart')} />
             </View>
           ) : <>

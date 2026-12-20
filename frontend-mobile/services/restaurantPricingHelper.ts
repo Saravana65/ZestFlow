@@ -28,6 +28,9 @@ export function getRestaurantStartingPrice(restaurantId: string): number | null 
  * Displays FREE DELIVERY only when an active free_delivery offer exists.
  */
 export function getDeliveryBenefitInfo(restaurant: Restaurant): DeliveryBenefitInfo | null {
+  if (restaurant.connectedPresentation) {
+    return restaurant.branch.supportsCampusPool ? { kind: 'campus_savings', label: 'CAMPUS POOL' } : null;
+  }
   if (restaurant.offer?.discountType === 'free_delivery') {
     return { kind: 'free_delivery', label: 'FREE DELIVERY' };
   }
@@ -64,7 +67,7 @@ export function filterRestaurantsByDiscoveryChip(
       return list.filter((r) => r.rating >= 4.4 && r.costForTwo >= 350);
     case 'under_200':
       return list.filter((r) => {
-        const starting = getRestaurantStartingPrice(r.id);
+        const starting = r.connectedPresentation ? r.connectedPresentation.startingPrice : getRestaurantStartingPrice(r.id);
         return starting !== null && starting <= 200;
       });
     case 'all':
