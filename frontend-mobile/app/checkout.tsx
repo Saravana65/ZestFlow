@@ -357,7 +357,22 @@ export default function CheckoutScreen() {
   ]);
 
   const validation = useMemo(() => {
-    const base = validateCheckout({
+    if (operatingMode === 'connected') {
+      const errors: string[] = [];
+      if (items.length === 0) errors.push('Your cart is empty.');
+      if (!activeRestaurantId) errors.push('No active restaurant associated with the cart.');
+      if (!selectedLocation?.id) errors.push('Please select a campus delivery location.');
+      if (!selectedPaymentMethod) errors.push('Please select a payment method.');
+      if (deliveryTiming === 'SCHEDULED' && !requestedDeliveryIso) {
+        errors.push('Please select a scheduled delivery time slot.');
+      }
+      if (quoteError) errors.push(quoteError);
+      return {
+        valid: errors.length === 0 && !quoteLoading && Boolean(connectedQuote),
+        errors,
+      };
+    }
+    return validateCheckout({
       items,
       activeRestaurantId,
       appliedCoupon,
@@ -368,15 +383,6 @@ export default function CheckoutScreen() {
       poolingQuote,
       schedulingQuote,
     });
-    if (operatingMode === 'connected') {
-      const errors = [...base.errors];
-      if (quoteError) errors.push(quoteError);
-      return {
-        valid: errors.length === 0 && !quoteLoading && Boolean(connectedQuote),
-        errors,
-      };
-    }
-    return base;
   }, [
     activeRestaurantId,
     appliedCoupon,
@@ -388,6 +394,7 @@ export default function CheckoutScreen() {
     poolingQuote,
     quoteError,
     quoteLoading,
+    requestedDeliveryIso,
     schedulingQuote,
     selectedLocation,
     selectedPaymentMethod,
@@ -760,8 +767,7 @@ export default function CheckoutScreen() {
         connected={operatingMode === 'connected'}
         disabled={
           !validation.valid ||
-          needsPoolingReview ||
-          needsSchedulingReview ||
+          (operatingMode === 'demo' && (needsPoolingReview || needsSchedulingReview)) ||
           isBusy
         }
         onPlaceOrder={handlePlaceOrder}
