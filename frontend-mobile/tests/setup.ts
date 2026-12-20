@@ -7,6 +7,7 @@ jest.mock('expo-router', () => ({
   },
   useFocusEffect: jest.fn(),
   useLocalSearchParams: () => ({}),
+  usePathname: () => '/home',
 }));
 
 jest.mock(
