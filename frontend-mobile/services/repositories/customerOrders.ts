@@ -246,7 +246,12 @@ async function open() {
   await SecureStore.setItemAsync(tokenKey, token);
   return token;
 }
-async function request<T>(path: string, body?: unknown, key?: string) {
+async function request<T>(
+  path: string,
+  body?: unknown,
+  key?: string,
+  allowSessionRetry = true,
+): Promise<T> {
   opening ??= open().finally(() => {
     opening = undefined;
   });
@@ -257,8 +262,16 @@ async function request<T>(path: string, body?: unknown, key?: string) {
       ? apiClient.get<T>(prefix + path, opts)
       : apiClient.post<T>(prefix + path, body, opts));
   } catch (e) {
-    if (!web && e instanceof BackendApiError && e.statusCode === 401)
-      await SecureStore.deleteItemAsync(tokenKey);
+    if (e instanceof BackendApiError && e.statusCode === 401) {
+      if (!web) {
+        await SecureStore.deleteItemAsync(tokenKey);
+      }
+      // Retry safe GET reads once after refreshing the customer session
+      if (allowSessionRetry && body === undefined) {
+        opening = undefined;
+        return request<T>(path, undefined, undefined, false);
+      }
+    }
     throw e;
   }
 }
