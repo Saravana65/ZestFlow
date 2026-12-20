@@ -12,6 +12,7 @@ export interface CheckoutHeaderProps {
   itemCount?: number;
   onBack: () => void;
   disabled?: boolean;
+  badgeLabel?: string;
 }
 
 export function CheckoutHeader({
@@ -19,6 +20,7 @@ export function CheckoutHeader({
   itemCount,
   onBack,
   disabled = false,
+  badgeLabel = 'DEMO',
 }: CheckoutHeaderProps) {
   const { light } = useHaptics();
 
@@ -57,7 +59,7 @@ export function CheckoutHeader({
 
       <View style={styles.prototypePill}>
         <AppText variant="badge" color={colors.brand.primary}>
-          DEMO
+          {badgeLabel}
         </AppText>
       </View>
     </View>

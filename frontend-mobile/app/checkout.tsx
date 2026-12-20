@@ -552,6 +552,7 @@ export default function CheckoutScreen() {
         itemCount={items.reduce((sum, line) => sum + line.quantity, 0)}
         onBack={() => router.back()}
         disabled={isBusy}
+        badgeLabel={operatingMode === 'connected' ? 'CONNECTED' : 'DEMO'}
       />
 
       <KeyboardAvoidingView
@@ -756,6 +757,7 @@ export default function CheckoutScreen() {
         totalPayable={bill.totalPayable}
         paymentMethod={selectedPaymentMethod}
         checkoutStatus={checkoutStatus}
+        connected={operatingMode === 'connected'}
         disabled={
           !validation.valid ||
           needsPoolingReview ||
