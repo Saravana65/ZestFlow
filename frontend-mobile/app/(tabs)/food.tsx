@@ -1,4 +1,4 @@
-import HomeScreen from './home';
+import { ConnectedDiscovery } from '@/components/connected/ConnectedDiscovery';
 import { useConnectionStore } from '@/stores/useConnectionStore';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -33,7 +33,7 @@ import { colors, layout, spacing } from '@/theme';
 
 export default function FoodDiscoveryScreen() {
   const connected = useConnectionStore(state => state.operatingMode === 'connected');
-  return connected ? <HomeScreen /> : <DemoFoodScreen />;
+  return connected ? <ConnectedDiscovery discovery /> : <DemoFoodScreen />;
 }
 
 function DemoFoodScreen() {

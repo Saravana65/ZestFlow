@@ -52,6 +52,9 @@ export interface BackendRestaurantSummary {
   live_pulse_score: number | null;
   review_tags: string[];
   is_demo_catalogue: boolean;
+  starting_price_inr?: number | null;
+  is_veg_only?: boolean | null;
+  available_menu_count?: number | null;
   review_summary?: BackendReviewSummary | null;
 }
 

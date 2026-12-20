@@ -1,7 +1,5 @@
-import { customerOrders } from '@/services/repositories/customerOrders';
-import { Redirect as ConnectedRedirect } from 'expo-router';
+import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
 import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
-import {AppText as ConnectedText} from '@/components/common/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -63,7 +61,7 @@ import { colors, radius, spacing } from '@/theme';
 export default function CheckoutScreen() {
   const connected = useCheckoutMode(s=>s.operatingMode==='connected');
   
-  if (connected) return <ConnectedCheckoutEntry/>;
+  if (connected) return <ConnectedFlow initialPage="cart" />;
   return <LegacyScreen />;
 }
 
@@ -648,17 +646,3 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
 });
-
-function ConnectedCheckoutEntry() {
-  const [empty, setEmpty] = React.useState<boolean>();
-  React.useEffect(() => {
-    let active = true;
-    customerOrders.load().then(
-      saved => { if (active) setEmpty(!saved?.cart.items.length); },
-      () => { if (active) setEmpty(false); }
-    );
-    return () => { active = false; };
-  }, []);
-  if (empty === false) return <ConnectedRedirect href="/connected?screen=cart" />;
-  return <ConnectedText>{empty ? 'Your cart is empty' : 'Loading connected cart...'}</ConnectedText>;
-}

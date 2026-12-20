@@ -1,3 +1,5 @@
+import { ConnectedLocationPicker } from '@/components/connected/ConnectedLocationPicker';
+import { useConnectionStore } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -34,6 +36,11 @@ const DEFAULT_CAMPUS_COORD: GeoCoordinate = {
 const ADDRESS_LABELS = ['Hostel', 'Home', 'Campus', 'Other'] as const;
 
 export default function RealLocationPickerScreen() {
+  const connected = useConnectionStore(s => s.operatingMode === "connected");
+  return connected ? <ConnectedLocationPicker /> : <LegacyScreen />;
+}
+
+function LegacyScreen() {
   const { palette } = useAppTheme();
   const haptics = useHaptics();
   const completeFirstLaunch = useAppStore((s) => s.completeFirstLaunch);

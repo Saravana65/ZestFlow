@@ -1,4 +1,4 @@
-import { Redirect as ConnectedRedirect } from 'expo-router';
+import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
 import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -35,7 +35,8 @@ import { formatISTTimeLabel, systemSchedulingClock } from '@/utils';
 export default function OrderTrackingScreen() {
   const connected = useCheckoutMode(s=>s.operatingMode==='connected');
   
-  if (connected) return <ConnectedRedirect href="/connected?screen=orders" />;
+  const { orderId } = useLocalSearchParams<{ orderId: string }>();
+  if (connected) return <ConnectedFlow key={orderId} initialPage="detail" orderId={orderId} />;
   return <LegacyScreen />;
 }
 

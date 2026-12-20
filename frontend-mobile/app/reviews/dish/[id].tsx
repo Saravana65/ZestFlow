@@ -1,3 +1,5 @@
+import { useConnectionStore } from '@/stores/useConnectionStore';
+import { AppButton } from '@/components/common';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
@@ -18,6 +20,13 @@ import { useReviewStore } from '@/stores';
 import { colors, iconSizes, radius, spacing } from '@/theme';
 
 export default function DishReviewsScreen() {
+  const connected = useConnectionStore(s => s.operatingMode === 'connected');
+
+  if (connected) return <ScreenContainer><AppText>Dish-level reviews are not available in Connected Mode.</AppText><AppButton label="Open restaurants" onPress={() => router.replace("/(tabs)/food")} /></ScreenContainer>;
+  return <DemoScreen />;
+}
+
+function DemoScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [infoVisible, setInfoVisible] = useState(false);
   const reviews = useReviewStore((s) => s.reviews);

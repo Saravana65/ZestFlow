@@ -1,3 +1,5 @@
+import { useConnectionStore } from '@/stores/useConnectionStore';
+import { ConnectedDiscovery } from '@/components/connected/ConnectedDiscovery';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useMemo } from 'react';
@@ -16,6 +18,14 @@ import { colors, iconSizes, radius, shadows, spacing } from '@/theme';
 import { formatINR } from '@/utils';
 
 export default function RecentlyViewedScreen() {
+  const connected = useConnectionStore(s => s.operatingMode === 'connected');
+  const ids = useSearchStore(s => s.recentRestaurantIds);
+  const dishes = useSearchStore(s => s.recentDishIds);
+  if (connected) return <ConnectedDiscovery restaurantIds={ids} dishIds={dishes} />;
+  return <DemoScreen />;
+}
+
+function DemoScreen() {
   const recentRestaurantIds = useSearchStore((s) => s.recentRestaurantIds);
   const recentDishIds = useSearchStore((s) => s.recentDishIds);
   const clearRecentlyViewed = useSearchStore((s) => s.clearRecentlyViewed);

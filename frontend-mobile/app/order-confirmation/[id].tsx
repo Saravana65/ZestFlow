@@ -1,3 +1,5 @@
+import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
+import { useConnectionStore } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import React from 'react';
@@ -16,6 +18,12 @@ import { colors, radius, spacing } from '@/theme';
 import { formatINR, formatISTDateLabel, formatISTTimeLabel } from '@/utils';
 
 export default function OrderConfirmationScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const connected = useConnectionStore(s => s.operatingMode === "connected");
+  return connected ? <ConnectedFlow key={id} initialPage="confirmed" orderId={id} /> : <LegacyScreen />;
+}
+
+function LegacyScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const order = useOrderStore((s) => (id ? s.getOrderById(id) : undefined));
 

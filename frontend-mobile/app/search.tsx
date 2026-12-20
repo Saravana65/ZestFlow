@@ -1,4 +1,4 @@
-import { Redirect as ConnectedRedirect } from 'expo-router';
+import { ConnectedDiscovery } from '@/components/connected/ConnectedDiscovery';
 import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -61,7 +61,8 @@ const PAGE_SIZE = 20;
 export default function SearchScreen() {
   const connected = useCheckoutMode(s=>s.operatingMode==='connected');
   
-  if (connected) return <ConnectedRedirect href="/connected?screen=shop" />;
+  const { q } = useLocalSearchParams<{ q?: string }>();
+  if (connected) return <ConnectedDiscovery initialQuery={q} />;
   return <LegacyScreen />;
 }
 

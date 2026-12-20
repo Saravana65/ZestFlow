@@ -101,9 +101,11 @@ export class ConnectedCatalogueRepository {
     dietary?: 'VEG' | 'NON_VEG',
     signal?: AbortSignal,
     baseUrlOverride?: string,
+    maxPriceInr?: number,
   ): Promise<ConnectedSearchResults> {
     const params = new URLSearchParams({ q: query });
     if (dietary) params.set('dietary', dietary);
+    if (maxPriceInr !== undefined && maxPriceInr > 0) params.set('max_price_inr', String(maxPriceInr));
     const res = await apiClient.get<BackendSearchResponse>(
       `/search?${params.toString()}`,
       {

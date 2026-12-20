@@ -1,3 +1,5 @@
+import { useConnectionStore } from '@/stores/useConnectionStore';
+import { ConnectedDiscovery } from '@/components/connected/ConnectedDiscovery';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
@@ -17,6 +19,13 @@ import { useFavoritesStore } from '@/stores';
 import { colors, iconSizes, spacing } from '@/theme';
 
 export default function FavouritesScreen() {
+  const connected = useConnectionStore(s => s.operatingMode === 'connected');
+  const ids = useFavoritesStore(s => s.favoriteRestaurantIds);
+  if (connected) return <ConnectedDiscovery discovery restaurantIds={ids} />;
+  return <DemoScreen />;
+}
+
+function DemoScreen() {
   const favoriteIds = useFavoritesStore((s) => s.favoriteRestaurantIds);
   const [availableOnly, setAvailableOnly] = useState(false);
 

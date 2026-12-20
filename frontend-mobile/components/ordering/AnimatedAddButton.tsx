@@ -15,6 +15,7 @@ export interface AnimatedAddButtonProps {
   onCustomizePress?: (item: FoodItem) => void;
   onRestaurantConflict?: (item: FoodItem, existingRestaurantId: string) => void;
   style?: StyleProp<ViewStyle>;
+  controlled?: { quantity: number; onChange: (quantity: number) => void };
 }
 
 export function AnimatedAddButton({
@@ -23,16 +24,18 @@ export function AnimatedAddButton({
   onCustomizePress,
   onRestaurantConflict,
   style,
+  controlled,
 }: AnimatedAddButtonProps) {
   const haptics = useHaptics();
   const reducedMotion = useReducedMotion();
-  const quantity = useCartStore(
+  const localQuantity = useCartStore(
     (s) => s.items.find((entry) => entry.foodItem.id === item.id)?.quantity ?? 0,
   );
   const tryAddItem = useCartStore((s) => s.tryAddItem);
   const incrementItem = useCartStore((s) => s.incrementItem);
   const decrementItem = useCartStore((s) => s.decrementItem);
 
+  const quantity = controlled?.quantity ?? localQuantity;
   const isDisabled = restaurantClosed || !item.isAvailable;
 
   if (isDisabled) {
@@ -48,7 +51,7 @@ export function AnimatedAddButton({
     );
   }
 
-  if (item.customizationAvailable && quantity === 0 && onCustomizePress) {
+  if (!controlled && item.customizationAvailable && quantity === 0 && onCustomizePress) {
     return (
       <AnimatedPressable
         onPress={() => {
@@ -70,6 +73,7 @@ export function AnimatedAddButton({
   }
 
   const handleAdd = () => {
+    if (controlled) { controlled.onChange(1); return; }
     const res = tryAddItem(item);
     if (!res.added && res.reason === 'different_restaurant' && res.conflictRestaurantId) {
       onRestaurantConflict?.(item, res.conflictRestaurantId);
@@ -103,7 +107,8 @@ export function AnimatedAddButton({
       <AnimatedPressable
         onPress={() => {
           haptics.selection();
-          decrementItem(item.id);
+          if (controlled) controlled.onChange(quantity - 1);
+          else decrementItem(item.id);
         }}
         hitSlop={6}
         accessibilityRole="button"
@@ -120,7 +125,8 @@ export function AnimatedAddButton({
       <AnimatedPressable
         onPress={() => {
           haptics.selection();
-          if (item.customizationAvailable && onCustomizePress) {
+          if (controlled) controlled.onChange(quantity + 1);
+          else if (item.customizationAvailable && onCustomizePress) {
             onCustomizePress(item);
           } else {
             incrementItem(item.id);

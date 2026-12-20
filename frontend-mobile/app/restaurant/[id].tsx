@@ -1,4 +1,4 @@
-import { Redirect as ConnectedRedirect } from 'expo-router';
+import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
 import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -46,7 +46,7 @@ export default function RestaurantDetailsScreen() {
   const connected = useCheckoutMode(s=>s.operatingMode==='connected');
   
   const { id } = useLocalSearchParams<{ id: string }>();
-  if (connected) return <ConnectedRedirect href={{ pathname: "/connected", params: { restaurant: id } }} />;
+  if (connected) return <ConnectedFlow initialPage="menu" restaurant={id} key={id} />;
   return <LegacyScreen />;
 }
 

@@ -12,6 +12,7 @@ export interface MenuItemCardProps {
   item: FoodItem;
   restaurantClosed?: boolean;
   onPressDish: (item: FoodItem) => void;
+  controlledQuantity?: { quantity: number; onChange: (quantity: number) => void };
   onRestaurantConflict?: (item: FoodItem, existingRestaurantId: string) => void;
 }
 
@@ -20,6 +21,7 @@ export const MenuItemCard = React.memo(function MenuItemCard({
   restaurantClosed = false,
   onPressDish,
   onRestaurantConflict,
+  controlledQuantity,
 }: MenuItemCardProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -111,6 +113,7 @@ export const MenuItemCard = React.memo(function MenuItemCard({
         <View style={styles.addBtnOverlap}>
           <AnimatedAddButton
             item={item}
+            controlled={controlledQuantity}
             restaurantClosed={restaurantClosed}
             onCustomizePress={onPressDish}
             onRestaurantConflict={onRestaurantConflict}

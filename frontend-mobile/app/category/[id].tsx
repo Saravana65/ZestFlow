@@ -1,4 +1,4 @@
-import { Redirect as ConnectedRedirect } from 'expo-router';
+import { ConnectedDiscovery } from '@/components/connected/ConnectedDiscovery';
 import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -28,7 +28,8 @@ import { colors, iconSizes, layout, spacing } from '@/theme';
 export default function CategoryResultsScreen() {
   const connected = useCheckoutMode(s=>s.operatingMode==='connected');
   
-  if (connected) return <ConnectedRedirect href="/connected?screen=shop" />;
+  const { id } = useLocalSearchParams<{id: string}>();
+  if (connected) return <ConnectedDiscovery initialQuery={demoRepository.getCategoryByIdOrSlug(id ?? '')?.name ?? ''} />;
   return <LegacyScreen />;
 }
 

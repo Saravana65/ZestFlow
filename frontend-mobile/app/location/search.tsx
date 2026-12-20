@@ -1,3 +1,5 @@
+import { ConnectedLocationPicker } from '@/components/connected/ConnectedLocationPicker';
+import { useConnectionStore } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
@@ -21,6 +23,11 @@ import { useAppStore, useLocationStore } from '@/stores';
 import { colors, iconSizes, radius, spacing } from '@/theme';
 
 export default function LocationSearchScreen() {
+  const connected = useConnectionStore(s => s.operatingMode === "connected");
+  return connected ? <ConnectedLocationPicker /> : <LegacyScreen />;
+}
+
+function LegacyScreen() {
   const haptics = useHaptics();
   const completeFirstLaunch = useAppStore((s) => s.completeFirstLaunch);
   const {

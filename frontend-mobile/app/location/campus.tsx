@@ -1,3 +1,5 @@
+import { ConnectedLocationPicker } from '@/components/connected/ConnectedLocationPicker';
+import { useConnectionStore } from '@/stores/useConnectionStore';
 import { router } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -17,6 +19,11 @@ import { useAppStore, useLocationStore } from '@/stores';
 import { colors, radius, spacing } from '@/theme';
 
 export default function CampusLocationsScreen() {
+  const connected = useConnectionStore(s => s.operatingMode === "connected");
+  return connected ? <ConnectedLocationPicker /> : <LegacyScreen />;
+}
+
+function LegacyScreen() {
   const haptics = useHaptics();
   const completeFirstLaunch = useAppStore((s) => s.completeFirstLaunch);
   const { selectedLocation, confirmLocation } = useLocationStore();

@@ -457,13 +457,22 @@ def test_websocket_connection_schema_and_reset(client):
                 "target_time": None,
             },
         )
-        created_msg = ws.receive_json()
-        assert_snapshot_valid(created_msg)
+        # Periodic snapshots can already be queued when a command is sent.
+        # Verify every frame and require the requested state within a bounded
+        # number of ticks, rather than assuming the next frame is the reply.
+        for _ in range(10):
+            created_msg = ws.receive_json()
+            assert_snapshot_valid(created_msg)
+            if len(created_msg["orders"]) == 1:
+                break
         assert len(created_msg["orders"]) == 1
 
         ws.send_text("RESET")
-        reset_msg = ws.receive_json()
-        assert_snapshot_valid(reset_msg)
+        for _ in range(10):
+            reset_msg = ws.receive_json()
+            assert_snapshot_valid(reset_msg)
+            if reset_msg["orders"] == []:
+                break
         assert reset_msg["orders"] == []
 
 

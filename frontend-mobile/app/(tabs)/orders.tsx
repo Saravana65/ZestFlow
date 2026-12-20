@@ -1,4 +1,4 @@
-import { Redirect as ConnectedRedirect } from 'expo-router';
+import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
 import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -34,7 +34,7 @@ const ACTIVE_SET = new Set<OrderStatus>([
 export default function OrdersTabScreen() {
   const connected = useCheckoutMode(s=>s.operatingMode==='connected');
   
-  if (connected) return <ConnectedRedirect href="/connected?screen=orders" />;
+  if (connected) return <ConnectedFlow initialPage="orders" />;
   return <LegacyScreen />;
 }
 

@@ -76,6 +76,7 @@ from models.catalogue import (
     RestaurantDetailResponse,
     RestaurantMenuResponse,
     RestaurantPulseResponse,
+    RestaurantSummary,
     RestaurantsListResponse,
     SearchResponse,
 )
@@ -1806,6 +1807,17 @@ def _to_order_detail_view(rec: Any) -> OrderDetailView:
     )
 
 
+def _with_customer_catalogue_metadata(restaurant: RestaurantSummary) -> RestaurantSummary:
+    """Derive display facts from the authoritative menu, not the UI demo fixtures."""
+    menu = catalogue_service.get_menu(restaurant.restaurant_id, available_only=False)
+    orderable = [item for item in menu if item.available and restaurant.available]
+    return restaurant.model_copy(update={
+        "starting_price_inr": min((item.price_inr for item in orderable), default=None),
+        "is_veg_only": all(item.dietary_type == "VEG" for item in menu) if menu else None,
+        "available_menu_count": len(orderable),
+    })
+
+
 @app.get("/restaurants", response_model=RestaurantsListResponse)
 async def list_restaurants(
     cuisine: Optional[str] = Query(default=None, max_length=64),
@@ -1847,7 +1859,7 @@ async def list_restaurants(
             eval_time=max(engine.sim_clock, datetime.now(settings.timezone)),
         )
         enriched.append(
-            r.model_copy(
+            _with_customer_catalogue_metadata(r).model_copy(
                 update={
                     "live_pulse_score": pulse.live_pulse_score,
                     "review_tags": pulse.review_tags,
@@ -1909,7 +1921,7 @@ async def get_restaurant_detail(
         coords=r.coords,
         include_demo=include_demo_pulse,
     )
-    summary = r.model_copy(
+    summary = _with_customer_catalogue_metadata(r).model_copy(
         update={
             "live_pulse_score": pulse.live_pulse_score,
             "review_tags": pulse.review_tags,
@@ -1984,6 +1996,8 @@ async def search_catalogue(
     cuisine: Optional[str] = Query(default=None, max_length=64),
     category: Optional[str] = Query(default=None, max_length=64),
     available_only: bool = Query(default=True),
+    dietary: Optional[DietaryType] = Query(default=None),
+    max_price_inr: Optional[float] = Query(default=None, gt=0, le=100000),
 ) -> SearchResponse:
     restaurants, items = catalogue_service.search(
         q=q,
@@ -1991,9 +2005,16 @@ async def search_catalogue(
         category=category,
         available_only=available_only,
     )
+    if dietary is not None or max_price_inr is not None:
+        def matches(item):
+            return (dietary is None or item.dietary_type == dietary) and (max_price_inr is None or item.price_inr <= max_price_inr)
+        items = [item for item in items if matches(item)]
+        restaurants = [restaurant for restaurant in restaurants if any(
+            matches(item) for item in catalogue_service.get_menu(restaurant.restaurant_id, available_only=available_only)
+        )]
     return SearchResponse(
         query=q.strip(),
-        restaurants=restaurants,
+        restaurants=[_with_customer_catalogue_metadata(r) for r in restaurants],
         items=items,
         total_restaurants=len(restaurants),
         total_items=len(items),

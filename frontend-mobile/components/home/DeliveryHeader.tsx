@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AnimatedPressable, AppText, IconButton } from '@/components/common';
 import { useAppTheme } from '@/hooks/useAppTheme';
-import { useFavoritesStore, useLocationStore } from '@/stores';
+import { useFavoritesStore, useLocationStore, useConnectionStore } from '@/stores';
+import { customerOrders } from '@/services/repositories/customerOrders';
 import { iconSizes, radius, spacing } from '@/theme';
 
 export interface DeliveryHeaderProps {
@@ -25,9 +26,20 @@ export function DeliveryHeader({
   const selectedLocation = useLocationStore((s) => s.selectedLocation);
   const favoriteCount = useFavoritesStore((s) => s.favoriteRestaurantIds.length);
 
-  const primaryLabel = selectedLocation?.label ?? 'Select delivery location';
-  const secondaryLabel =
-    selectedLocation?.buildingOrGate ?? 'Campus delivery location';
+  const connected = useConnectionStore(s => s.operatingMode === 'connected');
+  const [connectedLocation, setConnectedLocation] = React.useState<string>();
+  useFocusEffect(React.useCallback(() => {
+    if (!connected) return;
+    let active = true;
+    void customerOrders.load().then(async saved => {
+      const id = saved?.cart.location_id;
+      const label = id ? (await customerOrders.locations()).find(location => location.location_id === id)?.name : undefined;
+      if (active) setConnectedLocation(label);
+    }).catch(() => { if (active) setConnectedLocation(undefined); });
+    return () => { active = false; };
+  }, [connected]));
+  const primaryLabel = connected ? connectedLocation ?? 'Select campus delivery gate' : selectedLocation?.label ?? 'Select delivery location';
+  const secondaryLabel = connected ? 'Connected campus delivery' : selectedLocation?.buildingOrGate ?? 'Campus delivery location';
 
   return (
     <View style={styles.container}>
@@ -55,7 +67,7 @@ export function DeliveryHeader({
           <AppText variant="caption" color={palette.text.tertiary} numberOfLines={1} style={styles.secondaryText}>
             {secondaryLabel}
           </AppText>
-          {savingsBadgeLabel ? (
+          {savingsBadgeLabel && !connected ? (
             <View style={[styles.savingsChip, { backgroundColor: palette.surface.successTint }]}>
               <AppText variant="overline" color={palette.status.successDark}>
                 {savingsBadgeLabel}

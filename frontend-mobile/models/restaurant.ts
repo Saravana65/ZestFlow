@@ -64,6 +64,13 @@ export interface Restaurant {
   distanceKm: number;
   costForTwo: number;
   minOrderAmount?: number;
+  /** Server-backed facts; absent on offline catalogue entries. */
+  connectedPresentation?: {
+    startingPrice: number | null;
+    prepMinutes: number;
+    rating: number | null;
+    availableMenuCount: number | null;
+  };
   imageUrl: ImageAssetSource;
   galleryImages?: ImageAssetSource[];
   isVegOnly: boolean;

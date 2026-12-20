@@ -1,3 +1,5 @@
+import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
+import { useConnectionStore } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
@@ -38,6 +40,12 @@ interface DishDraftState {
 }
 
 export default function OrderReviewScreen() {
+  const { orderId } = useLocalSearchParams<{ orderId: string }>();
+  const connected = useConnectionStore(s => s.operatingMode === "connected");
+  return connected ? <ConnectedFlow key={orderId} initialPage="detail" orderId={orderId} /> : <LegacyScreen />;
+}
+
+function LegacyScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
   const { success } = useHaptics();
 

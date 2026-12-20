@@ -39,12 +39,14 @@ export function RestaurantCard({
   );
   const toggleFavorite = useFavoritesStore((s) => s.toggleFavorite);
 
-  const etaLabel = formatEtaRange(restaurant.etaMinutesMin, restaurant.etaMinutesMax);
+  const connected = restaurant.connectedPresentation;
+  const etaLabel = connected ? `Prep ~${Math.round(connected.prepMinutes)} mins` : formatEtaRange(restaurant.etaMinutesMin, restaurant.etaMinutesMax);
+  const ratingLabel = connected && connected.rating === null ? "No recent rating" : `rated ${connected?.rating ?? restaurant.rating}`;
   const distanceLabel = formatDistanceKm(restaurant.distanceKm);
   const isClosed = restaurant.isAvailable === false || !restaurant.branch.isOpen;
   const innerImageRadius = getConcentricRadius(radius.lg, 4);
   const benefit = !isClosed ? getDeliveryBenefitInfo(restaurant) : null;
-  const startingPrice = getRestaurantStartingPrice(restaurant.id);
+  const startingPrice = connected ? connected.startingPrice : getRestaurantStartingPrice(restaurant.id);
 
   return (
     <View
@@ -64,7 +66,7 @@ export function RestaurantCard({
         onPress={() => onPress?.(restaurant)}
         hapticFeedback
         accessibilityRole="button"
-        accessibilityLabel={`${restaurant.name}, rated ${restaurant.rating}, ${etaLabel}${isClosed ? ', currently closed' : ''}`}
+        accessibilityLabel={`${restaurant.name}, ${ratingLabel}, ${etaLabel}${isClosed ? ', currently closed' : ''}`}
       >
         <View style={styles.imagePad}>
           <FoodImage
@@ -128,11 +130,15 @@ export function RestaurantCard({
           </View>
 
           <View style={styles.metaRow}>
-            <RatingBadge
-              rating={restaurant.rating}
-              countLabel={restaurant.ratingCountLabel}
-              compact
-            />
+            {connected && connected.rating === null ? (
+              <AppText variant="caption" color={palette.text.tertiary}>No recent rating</AppText>
+            ) : (
+              <RatingBadge
+                rating={connected?.rating ?? restaurant.rating}
+                countLabel={restaurant.ratingCountLabel}
+                compact
+              />
+            )}
             <AppText variant="captionBold" color={palette.text.primary}>
               • {etaLabel}
             </AppText>
@@ -154,11 +160,11 @@ export function RestaurantCard({
             <View style={styles.locationRow}>
               <Ionicons name="location-outline" size={iconSizes.xs} color={palette.text.tertiary} />
               <AppText variant="caption" color={palette.text.tertiary} numberOfLines={1}>
-                {restaurant.branch.branchName} • {distanceLabel}
+                {connected ? restaurant.branch.locality ?? restaurant.branch.branchName : `${restaurant.branch.branchName} • ${distanceLabel}`}
               </AppText>
             </View>
             <AppText variant="caption" color={palette.text.tertiary}>
-              {formatINR(restaurant.costForTwo)} for two
+              {connected ? (connected.availableMenuCount === null ? "View menu" : `${connected.availableMenuCount} items`) : `${formatINR(restaurant.costForTwo)} for two`}
             </AppText>
           </View>
         </View>

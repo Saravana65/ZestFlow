@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-
 from models.responses import OrderState
 import main as main_module
 
@@ -36,7 +34,10 @@ def test_full_grounded_order_lifecycle_idempotency_and_verified_review(client):
             if main_module.engine.orders[order_id].state == OrderState.DELIVERED:
                 break
 
-    asyncio.run(_advance_to_delivery())
+    # Advance on the API lifespan loop, where the engine lock is owned.
+    # A separate asyncio.run loop can race the background simulation tick.
+    assert client.portal is not None
+    client.portal.call(_advance_to_delivery)
     rec = main_module.engine.orders[order_id]
     assert rec.state == OrderState.DELIVERED
     assert rec.review_token is not None

@@ -1,3 +1,5 @@
+import { useConnectionStore } from '@/stores/useConnectionStore';
+import { ConnectedDishEntry } from '@/components/connected/ConnectedDishEntry';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
@@ -19,6 +21,13 @@ import { useCartStore } from '@/stores';
 import { colors, iconSizes, spacing } from '@/theme';
 
 export default function DishDetailsScreen() {
+  const connected = useConnectionStore(s => s.operatingMode === 'connected');
+  const { id } = useLocalSearchParams<{id: string}>();
+  if (connected) return <ConnectedDishEntry id={id ?? ""} />;
+  return <DemoScreen />;
+}
+
+function DemoScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const item = demoRepository.getFoodItemById(id ?? '');
   const restaurant = item ? demoRepository.getRestaurantById(item.restaurantId) : undefined;

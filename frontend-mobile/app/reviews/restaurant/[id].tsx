@@ -1,3 +1,5 @@
+import { useConnectionStore } from '@/stores/useConnectionStore';
+import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
@@ -23,6 +25,13 @@ import { colors, iconSizes, radius, spacing } from '@/theme';
 type ReviewFilter = '48h' | 'all' | 'highest' | 'lowest';
 
 export default function RestaurantReviewsScreen() {
+  const connected = useConnectionStore(s => s.operatingMode === 'connected');
+  const { id } = useLocalSearchParams<{id: string}>();
+  if (connected) return <ConnectedFlow initialPage="menu" restaurant={id} />;
+  return <DemoScreen />;
+}
+
+function DemoScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [filter, setFilter] = useState<ReviewFilter>('48h');
   const reviews = useReviewStore((s) => s.reviews);

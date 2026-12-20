@@ -14,6 +14,7 @@ export interface DishSearchCardProps {
   query: string;
   onPressDish: (item: FoodItem) => void;
   onPressRestaurant: (restaurantId: string) => void;
+  connected?: boolean;
 }
 
 export function DishSearchCard({
@@ -21,6 +22,7 @@ export function DishSearchCard({
   query,
   onPressDish,
   onPressRestaurant,
+  connected = false,
 }: DishSearchCardProps) {
   const { item, restaurant } = match;
   const quantity = useCartStore(
@@ -99,7 +101,7 @@ export function DishSearchCard({
           hitSlop={4}
         >
           <AppText variant="caption" color={colors.text.tertiary} numberOfLines={1}>
-            By {restaurant?.name ?? item.restaurantName ?? 'Demo Kitchen'}
+            By {restaurant?.name ?? item.restaurantName ?? (connected ? 'Campus restaurant' : 'Demo Kitchen')}
           </AppText>
         </AnimatedPressable>
       </View>
@@ -120,6 +122,8 @@ export function DishSearchCard({
               {item.availabilityStatus === 'sold_out' ? 'SOLD OUT' : 'UNAVAILABLE'}
             </AppText>
           </View>
+        ) : connected ? (
+          <AppButton label="View menu" size="sm" variant="outline" onPress={() => onPressRestaurant(item.restaurantId)} />
         ) : item.customizationAvailable ? (
           <AppButton
             label="CUSTOMIZE"

@@ -80,7 +80,10 @@ export function useOrderUpdates(
     let timer: ReturnType<typeof setTimeout>;
     let socket: WebSocket | undefined;
     let revision = 0;
+    let connecting = false;
     async function connect() {
+      if (closed || connecting || (socket && socket.readyState !== WebSocket.CLOSED)) return;
+      connecting = true;
       try {
         socket = await customerOrders.watch(orderId, (next) => {
           if (!closed && AppState.currentState !== "background") {
@@ -92,6 +95,8 @@ export function useOrderUpdates(
         if (closed) socket.close();
       } catch {
         /* Polling remains available. */
+      } finally {
+        connecting = false;
       }
     }
     void connect();

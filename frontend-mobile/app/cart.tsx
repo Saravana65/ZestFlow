@@ -1,4 +1,4 @@
-import { Redirect as ConnectedRedirect } from 'expo-router';
+import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
 import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -41,7 +41,7 @@ import { colors, iconSizes, layout, radius, spacing } from '@/theme';
 export default function CartScreen() {
   const connected = useCheckoutMode(s=>s.operatingMode==='connected');
   
-  if (connected) return <ConnectedRedirect href="/connected?screen=cart" />;
+  if (connected) return <ConnectedFlow initialPage="cart" />;
   return <LegacyScreen />;
 }
 

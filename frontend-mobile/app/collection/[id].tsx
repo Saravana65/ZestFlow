@@ -1,3 +1,5 @@
+import { useConnectionStore } from '@/stores/useConnectionStore';
+import { ConnectedDiscovery } from '@/components/connected/ConnectedDiscovery';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -25,6 +27,13 @@ import {
 import { colors, iconSizes, layout, spacing } from '@/theme';
 
 export default function CollectionResultsScreen() {
+  const connected = useConnectionStore(s => s.operatingMode === 'connected');
+
+  if (connected) return <ConnectedDiscovery />;
+  return <DemoScreen />;
+}
+
+function DemoScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const restaurantCol = demoRepository.getRestaurantCollectionById(id ?? '');
