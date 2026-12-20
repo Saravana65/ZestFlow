@@ -1,0 +1,132 @@
+[
+  [
+    "01-system",
+    "ZestFlow system architecture",
+    "The synchronized rehearsal uses one process on one machine.",
+    [
+      "Expo customer web · localhost:8092",
+      "Customer API · localhost:8293",
+      "Shared FastAPI simulator · one engine",
+      "Engineering API · localhost:8294",
+      "Vite Simulation Lab · localhost:5173",
+      "SQLite receipts and cache · disposable"
+    ]
+  ],
+  [
+    "02-interfaces",
+    "Customer and engineering interfaces",
+    "Both screens show the same order ID in the local rehearsal.",
+    [
+      "Customer selects campus and restaurant",
+      "Menu quantities and options",
+      "Server quote and simulated order",
+      "Shared order ID and lifecycle",
+      "Dashboard watches state and ETA",
+      "Authorized local operator controls"
+    ]
+  ],
+  [
+    "03-api",
+    "Shared backend and API boundaries",
+    "The engineering listener stays on loopback.",
+    [
+      "Customer catalogue and /v1/customer",
+      "HttpOnly session cookie",
+      "Quote ownership and idempotency",
+      "One simulation and clock",
+      "Engineering /simulation/state",
+      "Engineering /ws/simulation"
+    ]
+  ],
+  [
+    "04-lifecycle",
+    "Order lifecycle",
+    "A confirmed order can be scheduled or sent to the kitchen immediately.",
+    [
+      "Validated cart and accepted quote",
+      "Order persisted with idempotency key",
+      "Scheduled hold or immediate KOT",
+      "Preparation and rider arrival",
+      "Pickup, route and campus handover",
+      "Delivered, eligible review"
+    ]
+  ],
+  [
+    "05-routing",
+    "A* and GBFS switching",
+    "The selector threshold uses active zone orders. Dijkstra benchmarks the result.",
+    [
+      "Directed graph with time weights",
+      "Count active orders in zone",
+      "Under four → A* · g + h",
+      "Four or more → GBFS · h",
+      "Failed or infeasible GBFS → A*",
+      "Record executed mode and route cost"
+    ]
+  ],
+  [
+    "06-pooling",
+    "Campus Food Pooling",
+    "The simulator compares compatible shared stops with independent delivery.",
+    [
+      "Eligible order and rider candidates",
+      "Build dedicated and pooled plans",
+      "Check capacity, detour and timing",
+      "Evaluate freshness at drop",
+      "Compare feasible plans and cost",
+      "Assign shared rider or dedicated delivery"
+    ]
+  ],
+  [
+    "07-reverse-kot",
+    "Reverse KOT scheduling",
+    "Work backwards from the target and release the order on the simulation clock.",
+    [
+      "Choose a server-provided target",
+      "Estimate prep, approach and transit",
+      "Include operational buffer",
+      "Compute kitchen release time",
+      "Hold until trigger, then dispatch",
+      "Compare actual delivery to target"
+    ]
+  ],
+  [
+    "08-eta",
+    "Dynamic ETA by delivery state",
+    "Each tick recomputes the remaining time using the current state.",
+    [
+      "Scheduled · add remaining hold",
+      "Preparing · prep and approach overlap",
+      "Waiting · remaining kitchen wait",
+      "On route · remaining travel and stops",
+      "Traffic and delays update inputs",
+      "Delivery · remaining ETA reaches zero"
+    ]
+  ],
+  [
+    "09-live-pulse",
+    "Live-Pulse review engine",
+    "Recent eligible feedback receives exponential time weighting.",
+    [
+      "Accept eligible delivered-order review",
+      "Choose restaurant or dish scope",
+      "Select eligible records within 48 hours",
+      "Weight by age · half-life six hours",
+      "Aggregate stars and confidence",
+      "Show current score or insufficient data"
+    ]
+  ],
+  [
+    "10-sockets",
+    "WebSocket synchronization",
+    "Customer updates are scoped to the owned order. The dashboard reads engineering telemetry.",
+    [
+      "Customer establishes checkout session",
+      "Authorized order event subscription",
+      "Shared engine advances simulation",
+      "Customer receives owned order changes",
+      "Dashboard receives simulation snapshots",
+      "HTTP polling and retry recover reads"
+    ]
+  ]
+]

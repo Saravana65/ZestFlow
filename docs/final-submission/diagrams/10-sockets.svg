@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="1152pt" height="648pt" viewBox="0 0 1152 648" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.10.9, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 648
+L 1152 648
+L 1152 0
+L 0 0
+z
+" style="fill: #f7f8fa"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 73.728 286.416
+L 352.512 286.416
+Q 370.944 286.416 370.944 276.048
+L 370.944 180.792
+Q 370.944 170.424 352.512 170.424
+L 73.728 170.424
+Q 55.296 170.424 55.296 180.792
+L 55.296 276.048
+Q 55.296 286.416 73.728 286.416
+z
+" clip-path="url(#p066d81a477)" style="fill: #ffffff; stroke: #ccd3dc; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 430.848 286.416
+L 709.632 286.416
+Q 728.064 286.416 728.064 276.048
+L 728.064 180.792
+Q 728.064 170.424 709.632 170.424
+L 430.848 170.424
+Q 412.416 170.424 412.416 180.792
+L 412.416 276.048
+Q 412.416 286.416 430.848 286.416
+z
+" clip-path="url(#p066d81a477)" style="fill: #ffffff; stroke: #ccd3dc; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 787.968 286.416
+L 1066.752 286.416
+Q 1085.184 286.416 1085.184 276.048
+L 1085.184 180.792
+Q 1085.184 170.424 1066.752 170.424
+L 787.968 170.424
+Q 769.536 170.424 769.536 180.792
+L 769.536 276.048
+Q 769.536 286.416 787.968 286.416
+z
+" clip-path="url(#p066d81a477)" style="fill: #ffffff; stroke: #ccd3dc; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 787.968 506.736
+L 1066.752 506.736
+Q 1085.184 506.736 1085.184 496.368
+L 1085.184 401.112
+Q 1085.184 390.744 1066.752 390.744
+L 787.968 390.744
+Q 769.536 390.744 769.536 401.112
+L 769.536 496.368
+Q 769.536 506.736 787.968 506.736
+z
+" clip-path="url(#p066d81a477)" style="fill: #ffffff; stroke: #ccd3dc; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 430.848 506.736
+L 709.632 506.736
+Q 728.064 506.736 728.064 496.368
+L 728.064 401.112
+Q 728.064 390.744 709.632 390.744
+L 430.848 390.744
+Q 412.416 390.744 412.416 401.112
+L 412.416 496.368
+Q 412.416 506.736 430.848 506.736
+z
+" clip-path="url(#p066d81a477)" style="fill: #ffffff; stroke: #ccd3dc; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 73.728 506.736
+L 352.512 506.736
+Q 370.944 506.736 370.944 496.368
+L 370.944 401.112
+Q 370.944 390.744 352.512 390.744
+L 73.728 390.744
+Q 55.296 390.744 55.296 401.112
+L 55.296 496.368
+Q 55.296 506.736 73.728 506.736
+z
+" clip-path="url(#p066d81a477)" style="fill: #ffffff; stroke: #ccd3dc; stroke-width: 1.2; stroke-linejoin: miter"/>
+   </g>
+   <g id="text_1">
+    <text style="font-weight: 700; font-size: 13px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #a83a11" x="69.12" y="48.6" transform="rotate(-0 69.12 48.6)">ZESTFLOW / ENGINEERING</text>
+   </g>
+   <g id="text_2">
+    <text style="font-weight: 700; font-size: 33px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #172235" x="69.12" y="90.72" transform="rotate(-0 69.12 90.72)">WebSocket synchronization</text>
+   </g>
+   <g id="text_3">
+    <text style="font-size: 15px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #45546a" x="69.12" y="129.6" transform="rotate(-0 69.12 129.6)">Customer updates are scoped to the owned order. The dashboard reads engineering telemetry.</text>
+   </g>
+   <g id="text_4">
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(85.248 228.165879)">Customer establishes checkout</text>
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(85.248 246.672246)">session</text>
+   </g>
+   <g id="text_5">
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(442.368 228.165879)">Authorized order event</text>
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(442.368 246.672246)">subscription</text>
+   </g>
+   <g id="text_6">
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(799.488 228.165879)">Shared engine advances</text>
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(799.488 246.672246)">simulation</text>
+   </g>
+   <g id="text_7">
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(799.488 448.485879)">Customer receives owned order</text>
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(799.488 466.992246)">changes</text>
+   </g>
+   <g id="text_8">
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(442.368 448.485879)">Dashboard receives simulation</text>
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(442.368 466.992246)">snapshots</text>
+   </g>
+   <g id="text_9">
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(85.248 448.485879)">HTTP polling and retry recover</text>
+    <text style="font-weight: 500; font-size: 15px; font-family: 'DejaVu Sans'; fill: #172235" transform="translate(85.248 466.992246)">reads</text>
+   </g>
+   <g id="patch_8">
+    <path d="M 375.248953 228.744
+Q 391.102445 228.744 404.496263 228.744
+" style="fill: none; stroke: #af461f; stroke-width: 2.2; stroke-linecap: round"/>
+    <path d="M 400.496263 226.744
+L 404.496263 228.744
+L 400.496263 230.744
+z
+" style="fill: #af461f; stroke: #af461f; stroke-width: 2.2; stroke-linecap: round"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 732.368953 228.744
+Q 748.222445 228.744 761.616263 228.744
+" style="fill: none; stroke: #af461f; stroke-width: 2.2; stroke-linecap: round"/>
+    <path d="M 757.616263 226.744
+L 761.616263 228.744
+L 757.616263 230.744
+z
+" style="fill: #af461f; stroke: #af461f; stroke-width: 2.2; stroke-linecap: round"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 927.36 293.600834
+Q 927.36 338.905374 927.36 381.75024
+" style="fill: none; stroke: #af461f; stroke-width: 2.2; stroke-linecap: round"/>
+    <path d="M 929.36 377.75024
+L 927.36 381.75024
+L 925.36 377.75024
+z
+" style="fill: #af461f; stroke: #af461f; stroke-width: 2.2; stroke-linecap: round"/>
+   </g>
+   <g id="patch_11">
+    <path d="M 764.076094 449.064
+Q 748.797541 449.064 735.978663 449.064
+" style="fill: none; stroke: #af461f; stroke-width: 2.2; stroke-linecap: round"/>
+    <path d="M 739.978663 451.064
+L 735.978663 449.064
+L 739.978663 447.064
+z
+" style="fill: #af461f; stroke: #af461f; stroke-width: 2.2; stroke-linecap: round"/>
+   </g>
+   <g id="patch_12">
+    <path d="M 406.956094 449.064
+Q 391.677541 449.064 378.858663 449.064
+" style="fill: none; stroke: #af461f; stroke-width: 2.2; stroke-linecap: round"/>
+    <path d="M 382.858663 451.064
+L 378.858663 449.064
+L 382.858663 447.064
+z
+" style="fill: #af461f; stroke: #af461f; stroke-width: 2.2; stroke-linecap: round"/>
+   </g>
+   <g id="text_10">
+    <text style="font-size: 12px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #45546a" x="69.12" y="596.16" transform="rotate(-0 69.12 596.16)">Hackathon submission  |  Isolated simulation  |  December 2026</text>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p066d81a477">
+   <rect x="0" y="0" width="1152" height="648"/>
+  </clipPath>
+ </defs>
+</svg>

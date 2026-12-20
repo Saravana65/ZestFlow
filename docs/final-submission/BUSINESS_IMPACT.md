@@ -1,0 +1,7 @@
+# Business impact and feasibility
+
+Students benefit from a campus-gate delivery choice, a selectable time slot, visibility into delay, and recent quality signals. The simulator suggests a targeted tradeoff. Combining three hot meals delivered to the same gate reduced modeled cost by 56.85% per student while mean delivery took 1.5 minutes longer. A mixed-temperature fixture also flagged lost freshness. These are illustrative model outputs. A commercial deployment would need to measure actual fulfillment costs, rider earnings, arrival error, meal quality and opt-in rates.
+
+A small campus pilot could start with verified gate locations, eligible restaurants and repeated delivery windows. Capacity and freshness constraints should remain central to evaluating pooled orders. Report dedicated and pooled trips with comparable routes, food categories and demand. Include canceled orders and missed handovers when measuring outcomes. Use actual pickup and kitchen events to calibrate ETA and timing buffers.
+
+The current SQLite and single-process simulator are workable for a local demonstration. A hosted pilot would require durable event storage, authenticated engineering access, independently scoped customer streams, monitoring and controlled traffic. Additional scale work includes reproducible load testing, disconnected route coverage, demand variation, and comparing decision latency against route cost. Estimated deployment feasibility and product impact remain proposals.
