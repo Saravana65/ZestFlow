@@ -1,9 +1,8 @@
-import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
 import { useConnectionStore } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import React from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 
 import {
   AppButton,
@@ -12,20 +11,90 @@ import {
   OrderConfirmationCard,
   ScreenContainer,
 } from '@/components';
-import { fromPaise } from '@/services';
+import { Order } from '@/models';
+import { formatConnectedError, fromPaise, mapReceiptToOrder } from '@/services';
+import { customerOrders } from '@/services/repositories/customerOrders';
 import { useOrderStore } from '@/stores';
 import { colors, radius, spacing } from '@/theme';
 import { formatINR, formatISTDateLabel, formatISTTimeLabel } from '@/utils';
 
 export default function OrderConfirmationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const connected = useConnectionStore(s => s.operatingMode === "connected");
-  return connected ? <ConnectedFlow key={id} initialPage="confirmed" orderId={id} /> : <LegacyScreen />;
-}
+  const operatingMode = useConnectionStore((s) => s.operatingMode);
+  const localOrder = useOrderStore((s) => (id ? s.getOrderById(id) : undefined));
 
-function LegacyScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const order = useOrderStore((s) => (id ? s.getOrderById(id) : undefined));
+  const [connectedOrder, setConnectedOrder] = useState<Order | undefined>(undefined);
+  const [loading, setLoading] = useState(operatingMode === 'connected');
+  const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  useEffect(() => {
+    if (operatingMode !== 'connected' || !id) {
+      setConnectedOrder(undefined);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setError(null);
+    customerOrders
+      .detail(id)
+      .then((receipt) => {
+        if (active) {
+          setConnectedOrder(mapReceiptToOrder(receipt));
+          setLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setConnectedOrder(undefined);
+          setError(formatConnectedError(err, 'Could not load order confirmation from the server.'));
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, operatingMode, retryTick]);
+
+  const order = operatingMode === 'connected' ? connectedOrder : localOrder;
+
+  if (operatingMode === 'connected' && loading) {
+    return (
+      <ScreenContainer edges={['top', 'bottom']} style={styles.root}>
+        <View style={styles.missingBox}>
+          <ActivityIndicator size="large" color={colors.brand.primary} />
+          <AppText variant="bodySmall" color={colors.text.secondary} align="center">
+            Confirming your order with ZestFlow server…
+          </AppText>
+        </View>
+      </ScreenContainer>
+    );
+  }
+
+  if (operatingMode === 'connected' && error) {
+    return (
+      <ScreenContainer edges={['top', 'bottom']} style={styles.root}>
+        <View style={styles.missingBox}>
+          <Ionicons name="alert-circle-outline" size={48} color={colors.status.error} />
+          <AppText variant="h3" align="center">
+            Could not load confirmation
+          </AppText>
+          <AppText variant="bodySmall" color={colors.status.error} align="center">
+            {error}
+          </AppText>
+          <AppButton label="Retry" fullWidth onPress={() => setRetryTick((n) => n + 1)} />
+          <AppButton
+            label="View Orders"
+            variant="secondary"
+            fullWidth
+            onPress={() => router.replace('/(tabs)/orders')}
+          />
+        </View>
+      </ScreenContainer>
+    );
+  }
 
   if (!order) {
     return (
@@ -36,7 +105,9 @@ function LegacyScreen() {
             Order not found
           </AppText>
           <AppText variant="bodySmall" color={colors.text.secondary} align="center">
-            We could not find a local demo order matching "{id ?? 'unknown'}".
+            {operatingMode === 'connected'
+              ? `We could not find a connected order matching "${id ?? 'unknown'}".`
+              : `We could not find a local demo order matching "${id ?? 'unknown'}".`}
           </AppText>
           <AppButton
             label="View Orders"

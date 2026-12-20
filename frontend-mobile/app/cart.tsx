@@ -1,14 +1,13 @@
-import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
-import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   AnimatedPressable,
+  AppButton,
   AppText,
   BillDetails,
   CartCheckoutBar,
@@ -28,26 +27,26 @@ import {
   StagedFocusContainer,
   UndoSnackbar,
 } from '@/components';
-import { CustomizedCartItem, FoodItem } from '@/models';
+import { CustomizedCartItem, DemoCoupon, FoodItem, Restaurant } from '@/models';
 import {
+  buildConnectedCoupons,
   calculateCartBill,
+  connectedCatalogueRepository,
   demoRepository,
+  formatConnectedError,
+  mapCartToCustomerCart,
+  mapQuoteToCartBillBreakdown,
   validateCartForCheckout,
 } from '@/services';
+import { customerOrders, Quote } from '@/services/repositories/customerOrders';
 import { useAppTheme, useResponsive } from '@/hooks';
-import { useCartStore, useLocationStore } from '@/stores';
+import { useCartStore, useConnectionStore, useLocationStore } from '@/stores';
 import { colors, iconSizes, layout, radius, spacing } from '@/theme';
 
 export default function CartScreen() {
-  const connected = useCheckoutMode(s=>s.operatingMode==='connected');
-  
-  if (connected) return <ConnectedFlow initialPage="cart" />;
-  return <LegacyScreen />;
-}
-
-function LegacyScreen() {
   const { palette, isDark } = useAppTheme();
   const { isWide, narrowMaxWidth } = useResponsive();
+  const operatingMode = useConnectionStore((s) => s.operatingMode);
   const {
     items,
     activeRestaurantId,
@@ -75,28 +74,175 @@ function LegacyScreen() {
   const [removedLine, setRemovedLine] = useState<CustomizedCartItem | null>(null);
   const [celebrationDismissed, setCelebrationDismissed] = useState(false);
 
-  const restaurant = activeRestaurantId
-    ? demoRepository.getRestaurantById(activeRestaurantId)
-    : undefined;
+  const [connectedDetail, setConnectedDetail] = useState<{
+    restaurant: Restaurant;
+    menu: FoodItem[];
+  } | null>(null);
+  const [connectedCoupons, setConnectedCoupons] = useState<DemoCoupon[] | undefined>(undefined);
+  const [connectedQuote, setConnectedQuote] = useState<Quote | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteRetryTick, setQuoteRetryTick] = useState(0);
 
-  const bill = useMemo(
-    () => calculateCartBill(items, appliedCoupon, activeRestaurantId),
-    [activeRestaurantId, appliedCoupon, items],
-  );
+  useEffect(() => {
+    if (operatingMode !== 'connected' || !activeRestaurantId) {
+      setConnectedDetail(null);
+      return;
+    }
+    const controller = new AbortController();
+    connectedCatalogueRepository
+      .getRestaurantDetail(activeRestaurantId, controller.signal)
+      .then((detail) => {
+        if (!controller.signal.aborted) {
+          setConnectedDetail({ restaurant: detail.restaurant, menu: detail.menu });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setConnectedDetail(null);
+        }
+      });
+    return () => controller.abort();
+  }, [activeRestaurantId, operatingMode]);
 
-  const validation = useMemo(
-    () => validateCartForCheckout(items, activeRestaurantId, appliedCoupon),
-    [activeRestaurantId, appliedCoupon, items],
-  );
+  useEffect(() => {
+    if (operatingMode !== 'connected') {
+      setConnectedCoupons(undefined);
+      return;
+    }
+    let active = true;
+    customerOrders
+      .options()
+      .then((opts) => {
+        if (active) setConnectedCoupons(buildConnectedCoupons(opts));
+      })
+      .catch(() => {
+        // Options will be retried when quote runs
+      });
+    return () => {
+      active = false;
+    };
+  }, [operatingMode]);
+
+  useEffect(() => {
+    if (operatingMode !== 'connected') {
+      setConnectedQuote(null);
+      setQuoteLoading(false);
+      setQuoteError(null);
+      return;
+    }
+    if (!activeRestaurantId || items.length === 0) {
+      setConnectedQuote(null);
+      setQuoteLoading(false);
+      setQuoteError(null);
+      return;
+    }
+    if (!selectedLocation?.id) {
+      setConnectedQuote(null);
+      setQuoteLoading(false);
+      setQuoteError('Select a campus delivery location to calculate server totals.');
+      return;
+    }
+
+    let cancelled = false;
+    setQuoteLoading(true);
+    setQuoteError(null);
+
+    const mappedCart = mapCartToCustomerCart({
+      items,
+      restaurantId: activeRestaurantId,
+      locationId: selectedLocation.id,
+      deliveryMode: 'standard',
+      deliveryTiming: 'IMMEDIATE',
+      couponCode: appliedCoupon?.code ?? null,
+      deliveryNote: deliveryDraft.deliveryInstructions || cookingInstructions,
+    });
+
+    customerOrders
+      .quote(mappedCart)
+      .then((q) => {
+        if (!cancelled) {
+          setConnectedQuote(q);
+          setQuoteLoading(false);
+          setQuoteError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setConnectedQuote(null);
+          setQuoteLoading(false);
+          setQuoteError(formatConnectedError(err, 'Could not verify cart totals with the server.'));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeRestaurantId,
+    appliedCoupon?.code,
+    cookingInstructions,
+    deliveryDraft.deliveryInstructions,
+    items,
+    operatingMode,
+    quoteRetryTick,
+    selectedLocation?.id,
+  ]);
+
+  const restaurant =
+    operatingMode === 'connected'
+      ? connectedDetail?.restaurant
+      : activeRestaurantId
+        ? demoRepository.getRestaurantById(activeRestaurantId)
+        : undefined;
+
+  const bill = useMemo(() => {
+    if (operatingMode === 'connected' && connectedQuote) {
+      return mapQuoteToCartBillBreakdown(connectedQuote);
+    }
+    return calculateCartBill(items, appliedCoupon, activeRestaurantId);
+  }, [activeRestaurantId, appliedCoupon, connectedQuote, items, operatingMode]);
+
+  const validation = useMemo(() => {
+    const base = validateCartForCheckout(items, activeRestaurantId, appliedCoupon);
+    if (operatingMode === 'connected') {
+      const errors = [...base.errors];
+      if (!selectedLocation?.id) {
+        errors.push('Select a campus delivery location before checkout.');
+      }
+      if (quoteError && selectedLocation?.id) {
+        errors.push(quoteError);
+      }
+      return {
+        valid: errors.length === 0 && !quoteLoading && Boolean(connectedQuote),
+        errors,
+      };
+    }
+    return base;
+  }, [
+    activeRestaurantId,
+    appliedCoupon,
+    connectedQuote,
+    items,
+    operatingMode,
+    quoteError,
+    quoteLoading,
+    selectedLocation?.id,
+  ]);
 
   const recommendations = useMemo(() => {
     if (!activeRestaurantId) return [];
     const inCartIds = new Set(items.map((i) => i.foodItem.id));
+    if (operatingMode === 'connected') {
+      return (connectedDetail?.menu ?? [])
+        .filter((item) => item.isAvailable && !inCartIds.has(item.id))
+        .slice(0, 6);
+    }
     return demoRepository
       .getFoodItems(activeRestaurantId)
       .filter((item) => item.isAvailable && !inCartIds.has(item.id))
       .slice(0, 6);
-  }, [activeRestaurantId, items]);
+  }, [activeRestaurantId, connectedDetail?.menu, items, operatingMode]);
 
   const totalItems = getTotalItems();
 
@@ -257,6 +403,38 @@ function LegacyScreen() {
                 testID="hold-clear-cart-button"
               />
 
+              {operatingMode === 'connected' && quoteLoading ? (
+                <View style={styles.locationCard}>
+                  <ActivityIndicator size="small" color={colors.brand.primary} />
+                  <AppText variant="caption" color={colors.text.secondary}>
+                    Verifying server quote & delivery charges…
+                  </AppText>
+                </View>
+              ) : null}
+
+              {operatingMode === 'connected' && quoteError ? (
+                <View style={styles.validationBox} testID="cart-connected-quote-error">
+                  <AppText variant="captionBold" color={colors.status.error}>
+                    {quoteError}
+                  </AppText>
+                  {selectedLocation?.id ? (
+                    <AppButton
+                      label="Retry Server Quote"
+                      size="sm"
+                      variant="outline"
+                      onPress={() => setQuoteRetryTick((n) => n + 1)}
+                    />
+                  ) : (
+                    <AppButton
+                      label="Select Campus Location"
+                      size="sm"
+                      variant="outline"
+                      onPress={() => router.push('/location')}
+                    />
+                  )}
+                </View>
+              ) : null}
+
               {!validation.valid ? (
                 <View style={styles.validationBox}>
                   {validation.errors.map((err) => (
@@ -285,6 +463,7 @@ function LegacyScreen() {
         subtotal={bill.itemSubtotal + bill.customizationTotal}
         restaurantId={activeRestaurantId}
         appliedCoupon={appliedCoupon}
+        coupons={connectedCoupons}
         onClose={() => setCouponSheetVisible(false)}
         onApplyCoupon={(coupon) => {
           applyCoupon(coupon);

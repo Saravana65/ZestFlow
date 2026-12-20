@@ -1,9 +1,7 @@
-import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
-import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useRef, useState } from 'react';
-import { FlatList, SectionList, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, SectionList, StyleSheet, TextInput, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -32,6 +30,7 @@ import {
   connectedCatalogueRepository,
   DEFAULT_MENU_FILTERS,
   demoRepository,
+  formatConnectedError,
   getRecommendedBestsellers,
   getRestaurantMenuSections,
   getRestaurantOffers,
@@ -43,44 +42,47 @@ import { useCartStore, useConnectionStore } from '@/stores';
 import { colors, imageAspectRatios, layout, radius, spacing } from '@/theme';
 
 export default function RestaurantDetailsScreen() {
-  const connected = useCheckoutMode(s=>s.operatingMode==='connected');
-  
-  const { id } = useLocalSearchParams<{ id: string }>();
-  if (connected) return <ConnectedFlow initialPage="menu" restaurant={id} key={id} />;
-  return <LegacyScreen />;
-}
-
-function LegacyScreen() {
   const { palette, isDark } = useAppTheme();
   const { isWide, contentMaxWidth } = useResponsive();
   const { id } = useLocalSearchParams<{ id: string }>();
   const operatingMode = useConnectionStore((s) => s.operatingMode);
-  const localRestaurant = demoRepository.getRestaurantById(id ?? '');
+  const localRestaurant =
+    operatingMode === 'demo' ? demoRepository.getRestaurantById(id ?? '') : undefined;
   const [connectedDetail, setConnectedDetail] = useState<{
     restaurant: ReturnType<typeof demoRepository.getRestaurantById>;
     menu: FoodItem[];
   } | null>(null);
+  const [connectedLoading, setConnectedLoading] = useState(operatingMode === 'connected');
+  const [connectedError, setConnectedError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   React.useEffect(() => {
     if (operatingMode !== 'connected' || !id) {
       setConnectedDetail(null);
+      setConnectedLoading(false);
+      setConnectedError(null);
       return;
     }
     const controller = new AbortController();
+    setConnectedLoading(true);
+    setConnectedError(null);
     connectedCatalogueRepository
       .getRestaurantDetail(id, controller.signal)
       .then((detail) => {
         if (!controller.signal.aborted) {
           setConnectedDetail({ restaurant: detail.restaurant, menu: detail.menu });
+          setConnectedLoading(false);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!controller.signal.aborted) {
           setConnectedDetail(null);
+          setConnectedError(formatConnectedError(err, 'Could not load restaurant menu.'));
+          setConnectedLoading(false);
         }
       });
     return () => controller.abort();
-  }, [id, operatingMode]);
+  }, [id, operatingMode, retryTick]);
 
   const restaurant =
     operatingMode === 'connected' ? connectedDetail?.restaurant : localRestaurant;
@@ -148,8 +150,43 @@ function LegacyScreen() {
 
   const bestsellers = useMemo(() => {
     if (!restaurant) return [];
+    if (operatingMode === 'connected') {
+      return (connectedDetail?.menu ?? []).filter((item) => item.isAvailable).slice(0, 6);
+    }
     return getRecommendedBestsellers(restaurant.id, 6);
-  }, [restaurant]);
+  }, [connectedDetail, operatingMode, restaurant]);
+
+  if (operatingMode === 'connected' && connectedLoading) {
+    return (
+      <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <View style={styles.notFoundBox}>
+          <ActivityIndicator size="large" color={colors.brand.primary} />
+          <AppText variant="bodySmall" color={colors.text.secondary} align="center">
+            Loading restaurant menu from ZestFlow server…
+          </AppText>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (operatingMode === 'connected' && connectedError) {
+    return (
+      <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <View style={styles.notFoundBox}>
+          <AppText variant="h3" align="center">
+            Could not load restaurant
+          </AppText>
+          <AppText variant="bodySmall" color={colors.status.error} align="center">
+            {connectedError}
+          </AppText>
+          <AppButton label="Retry" onPress={() => setRetryTick((n) => n + 1)} />
+          <AppButton label="Back to Home" variant="outline" onPress={() => router.replace('/(tabs)/home')} />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   if (!restaurant) {
     return (
@@ -160,7 +197,9 @@ function LegacyScreen() {
             Restaurant not found
           </AppText>
           <AppText variant="bodySmall" color={colors.text.secondary} align="center">
-            This restaurant ID is not present in the local demonstration catalogue.
+            {operatingMode === 'connected'
+              ? 'This restaurant ID is not available in the connected campus catalogue.'
+              : 'This restaurant ID is not present in the local demonstration catalogue.'}
           </AppText>
           <AppButton label="Back to Home" onPress={() => router.replace('/(tabs)/home')} />
         </View>
@@ -212,7 +251,10 @@ function LegacyScreen() {
     selections?: CustomizationSelection[],
     quantity?: number,
   ) => {
-    const existingRest = demoRepository.getRestaurantById(existingRestaurantId);
+    const existingRest =
+      operatingMode === 'demo'
+        ? demoRepository.getRestaurantById(existingRestaurantId)
+        : undefined;
     setConflictItem({
       item,
       selections,

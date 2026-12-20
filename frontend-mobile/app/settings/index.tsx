@@ -153,9 +153,9 @@ export default function SettingsScreen() {
               </AppText>
               {operatingMode === 'connected' && connectionStatus === 'connected' ? (
                 <AppButton
-                  label="Open connected restaurants"
+                  label="Browse Campus Restaurants"
                   variant="primary"
-                  onPress={() => router.replace('/connected')}
+                  onPress={() => router.replace('/(tabs)/food')}
                 />
               ) : null}
               {operatingMode === 'connected' ? (

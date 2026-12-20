@@ -1,9 +1,7 @@
-import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
-import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import React, { ComponentRef, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, TextInput, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import React, { ComponentRef, useCallback, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, StyleSheet, TextInput, View } from 'react-native';
 
 import {
   AnimatedPressable,
@@ -16,7 +14,9 @@ import {
 } from '@/components';
 import { useAppTheme } from '@/hooks';
 import { Order, OrderStatus } from '@/models';
-import { useOrderStore } from '@/stores';
+import { formatConnectedError, mapReceiptToOrder } from '@/services';
+import { customerOrders } from '@/services/repositories/customerOrders';
+import { useConnectionStore, useOrderStore } from '@/stores';
 import { colors, radius, spacing, typographyVariants } from '@/theme';
 
 type OrderFilter = 'all' | 'active' | 'scheduled' | 'delivered' | 'cancelled';
@@ -32,15 +32,46 @@ const ACTIVE_SET = new Set<OrderStatus>([
 ]);
 
 export default function OrdersTabScreen() {
-  const connected = useCheckoutMode(s=>s.operatingMode==='connected');
-  
-  if (connected) return <ConnectedFlow initialPage="orders" />;
-  return <LegacyScreen />;
-}
-
-function LegacyScreen() {
   const { palette } = useAppTheme();
-  const orders = useOrderStore((s) => s.orders);
+  const operatingMode = useConnectionStore((s) => s.operatingMode);
+  const demoOrders = useOrderStore((s) => s.orders);
+
+  const [connectedOrders, setConnectedOrders] = useState<Order[]>([]);
+  const [connectedLoading, setConnectedLoading] = useState(operatingMode === 'connected');
+  const [connectedError, setConnectedError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (operatingMode !== 'connected') {
+        setConnectedLoading(false);
+        setConnectedError(null);
+        return;
+      }
+      let active = true;
+      setConnectedLoading(true);
+      setConnectedError(null);
+      customerOrders
+        .history()
+        .then((receipts) => {
+          if (active) {
+            setConnectedOrders(receipts.map(mapReceiptToOrder));
+            setConnectedLoading(false);
+          }
+        })
+        .catch((err) => {
+          if (active) {
+            setConnectedError(formatConnectedError(err, 'Unable to load your orders from the server.'));
+            setConnectedLoading(false);
+          }
+        });
+      return () => {
+        active = false;
+      };
+    }, [operatingMode, retryTick]),
+  );
+
+  const orders = operatingMode === 'connected' ? connectedOrders : demoOrders;
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<OrderFilter>('all');
   const [sortBy, setSortBy] = useState<OrderSort>('recent');
@@ -100,7 +131,9 @@ function LegacyScreen() {
           Orders
         </AppText>
         <AppText variant="caption" color={palette.text.secondary}>
-          Local demonstration orders stored on this device
+          {operatingMode === 'connected'
+            ? 'Live campus orders synced with ZestFlow backend'
+            : 'Local demonstration orders stored on this device'}
         </AppText>
 
         <View
@@ -184,15 +217,39 @@ function LegacyScreen() {
         onClose={() => setSortMenuVisible(false)}
       />
 
-      {filteredOrders.length === 0 ? (
+      {operatingMode === 'connected' && connectedLoading && orders.length === 0 ? (
+        <View style={styles.emptyState}>
+          <ActivityIndicator size="large" color={colors.brand.primary} />
+          <AppText variant="bodySmall" color={colors.text.secondary} align="center">
+            Loading your orders from ZestFlow server…
+          </AppText>
+        </View>
+      ) : operatingMode === 'connected' && connectedError && orders.length === 0 ? (
+        <View style={styles.emptyState} testID="orders-connected-error">
+          <Ionicons name="cloud-offline-outline" size={48} color={colors.status.error} />
+          <AppText variant="h3" align="center">
+            Could not load orders
+          </AppText>
+          <AppText variant="bodySmall" color={colors.status.error} align="center">
+            {connectedError}
+          </AppText>
+          <AppButton label="Retry" onPress={() => setRetryTick((n) => n + 1)} />
+        </View>
+      ) : filteredOrders.length === 0 ? (
         <View style={styles.emptyState} testID="orders-empty-state">
           <Ionicons name="receipt-outline" size={52} color={colors.text.tertiary} />
           <AppText variant="h3" align="center">
-            {orders.length === 0 ? 'No demo orders yet' : 'No matching orders'}
+            {orders.length === 0
+              ? operatingMode === 'connected'
+                ? 'No orders yet'
+                : 'No demo orders yet'
+              : 'No matching orders'}
           </AppText>
           <AppText variant="bodySmall" color={colors.text.secondary} align="center">
             {orders.length === 0
-              ? 'Place a simulated order from any restaurant menu to see it here.'
+              ? operatingMode === 'connected'
+                ? 'Place an order from any campus restaurant to track it here.'
+                : 'Place a simulated order from any restaurant menu to see it here.'
               : 'Try clearing your search or switching order filters.'}
           </AppText>
           <AppButton

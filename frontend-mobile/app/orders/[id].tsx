@@ -1,9 +1,8 @@
-import { ConnectedFlow } from '@/components/connected/ConnectedFlow';
-import { useConnectionStore as useCheckoutMode } from '@/stores/useConnectionStore';
+import { useConnectionStore } from '@/stores/useConnectionStore';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import {
   AppButton,
@@ -17,24 +16,24 @@ import {
   ScreenContainer,
 } from '@/components';
 import { useHaptics } from '@/hooks';
-import { prepareReorder } from '@/services';
+import { Order } from '@/models';
+import {
+  connectedCatalogueRepository,
+  formatConnectedError,
+  mapReceiptToOrder,
+  prepareReorder,
+} from '@/services';
+import { customerOrders, Receipt } from '@/services/repositories/customerOrders';
 import { useCartStore, useOrderStore } from '@/stores';
 import { colors, iconSizes, radius, spacing, typographyVariants } from '@/theme';
 import { formatINR, formatISTTimeLabel } from '@/utils';
 
 export default function OrderDetailsScreen() {
-  const connected = useCheckoutMode(s=>s.operatingMode==='connected');
-  
   const { id } = useLocalSearchParams<{ id: string }>();
-  if (connected) return <ConnectedFlow key={id} initialPage="detail" orderId={id} />;
-  return <LegacyScreen />;
-}
-
-function LegacyScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const operatingMode = useConnectionStore((s) => s.operatingMode);
   const { success } = useHaptics();
 
-  const order = useOrderStore((s) => (id ? s.getOrderById(id) : undefined));
+  const localOrder = useOrderStore((s) => (id ? s.getOrderById(id) : undefined));
   const cancelOrder = useOrderStore((s) => s.cancelOrder);
   const isOrderEligibleForReview = useOrderStore((s) => s.isOrderEligibleForReview);
 
@@ -42,14 +41,101 @@ function LegacyScreen() {
   const clearCart = useCartStore((s) => s.clearCart);
   const tryAddItem = useCartStore((s) => s.tryAddItem);
 
+  const [connectedReceipt, setConnectedReceipt] = useState<Receipt | null>(null);
+  const [connectedLoading, setConnectedLoading] = useState(operatingMode === 'connected');
+  const [connectedError, setConnectedError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+
   const [reorderVisible, setReorderVisible] = useState(false);
   const [cancelVisible, setCancelVisible] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
 
-  const reorderPreview = useMemo(
-    () => (order ? prepareReorder(order, activeCartRestaurantId) : null),
-    [activeCartRestaurantId, order],
-  );
+  useEffect(() => {
+    if (operatingMode !== 'connected' || !id) {
+      setConnectedReceipt(null);
+      setConnectedLoading(false);
+      setConnectedError(null);
+      return;
+    }
+    let active = true;
+    let socket: WebSocket | undefined;
+    setConnectedLoading(true);
+    setConnectedError(null);
+    customerOrders
+      .detail(id)
+      .then((r) => {
+        if (!active) return;
+        setConnectedReceipt(r);
+        setConnectedLoading(false);
+        if (r.live) {
+          customerOrders
+            .watch(id, (next) => {
+              if (active) setConnectedReceipt(next);
+            })
+            .then((ws) => {
+              if (active) socket = ws;
+              else ws.close();
+            })
+            .catch(() => {});
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setConnectedReceipt(null);
+        setConnectedError(formatConnectedError(err, 'Could not load order details.'));
+        setConnectedLoading(false);
+      });
+    return () => {
+      active = false;
+      socket?.close();
+    };
+  }, [id, operatingMode, retryTick]);
+
+  const order: Order | undefined = useMemo(() => {
+    if (operatingMode === 'connected') {
+      return connectedReceipt ? mapReceiptToOrder(connectedReceipt) : undefined;
+    }
+    return localOrder;
+  }, [connectedReceipt, localOrder, operatingMode]);
+
+  const reorderPreview = useMemo(() => {
+    if (!order || operatingMode === 'connected') return null;
+    return prepareReorder(order, activeCartRestaurantId);
+  }, [activeCartRestaurantId, operatingMode, order]);
+
+  if (operatingMode === 'connected' && connectedLoading) {
+    return (
+      <ScreenContainer edges={['top', 'bottom']} style={styles.root}>
+        <View style={styles.missingBox}>
+          <ActivityIndicator size="large" color={colors.brand.primary} />
+          <AppText variant="bodySmall" color={colors.text.secondary}>
+            Loading order details from ZestFlow server…
+          </AppText>
+        </View>
+      </ScreenContainer>
+    );
+  }
+
+  if (operatingMode === 'connected' && connectedError) {
+    return (
+      <ScreenContainer edges={['top', 'bottom']} style={styles.root}>
+        <View style={styles.missingBox}>
+          <AppText variant="h3">Could not load order</AppText>
+          <AppText variant="bodySmall" color={colors.status.error} align="center">
+            {connectedError}
+          </AppText>
+          <AppButton label="Retry" onPress={() => setRetryTick((n) => n + 1)} />
+          <AppButton
+            label="Back to Orders"
+            variant="outline"
+            onPress={() => router.replace('/(tabs)/orders')}
+          />
+        </View>
+      </ScreenContainer>
+    );
+  }
 
   if (!order) {
     return (
@@ -68,7 +154,28 @@ function LegacyScreen() {
     order.status === 'ORDER_PLACED' ||
     order.status === 'ORDER_CONFIRMED';
 
-  const handleConfirmReorder = () => {
+  const handleConfirmReorder = async () => {
+    if (operatingMode === 'connected') {
+      try {
+        const detail = await connectedCatalogueRepository.getRestaurantDetail(order.restaurantId);
+        if (activeCartRestaurantId && activeCartRestaurantId !== order.restaurantId) {
+          clearCart();
+        }
+        for (const line of order.items) {
+          const menuMatch = detail.menu.find((m) => m.id === line.foodItemId);
+          if (menuMatch && menuMatch.isAvailable) {
+            tryAddItem(menuMatch, [], line.quantity);
+          }
+        }
+        success();
+        setReorderVisible(false);
+        router.push('/cart');
+      } catch (err) {
+        setActionError(formatConnectedError(err, 'Could not load restaurant menu to reorder.'));
+      }
+      return;
+    }
+
     if (!reorderPreview || !reorderPreview.canReorder) return;
     if (reorderPreview.hasCartConflict) {
       clearCart();
@@ -86,7 +193,24 @@ function LegacyScreen() {
     router.push('/cart');
   };
 
-  const handleConfirmCancel = () => {
+  const handleConfirmCancel = async () => {
+    if (operatingMode === 'connected') {
+      if (cancelling) return;
+      setCancelling(true);
+      setActionError(null);
+      try {
+        const updated = await customerOrders.cancel(order.id);
+        setConnectedReceipt(updated);
+        success();
+        setCancelVisible(false);
+      } catch (err) {
+        setActionError(formatConnectedError(err, 'Could not cancel this order on the server.'));
+      } finally {
+        setCancelling(false);
+      }
+      return;
+    }
+
     const res = cancelOrder(order.id, cancelReason);
     if (res.ok) {
       success();
@@ -163,9 +287,15 @@ function LegacyScreen() {
         <BillDetails bill={order.bill} />
 
         <View style={styles.actions}>
+          {actionError ? (
+            <AppText variant="captionBold" color={colors.status.error}>
+              {actionError}
+            </AppText>
+          ) : null}
+
           {!isTerminal ? (
             <AppButton
-              label="Track Demo Order"
+              label={operatingMode === 'connected' ? 'Track Live Order' : 'Track Demo Order'}
               fullWidth
               onPress={() => router.push(`/tracking/${order.id}`)}
             />
@@ -176,9 +306,15 @@ function LegacyScreen() {
               <AppButton
                 label="Reorder Items"
                 fullWidth
-                onPress={() => setReorderVisible(true)}
+                onPress={() => {
+                  if (operatingMode === 'connected') {
+                    void handleConfirmReorder();
+                  } else {
+                    setReorderVisible(true);
+                  }
+                }}
               />
-              {isOrderEligibleForReview(order.id) ? (
+              {operatingMode === 'connected' || isOrderEligibleForReview(order.id) ? (
                 <AppButton
                   label="Rate Your Order"
                   variant="secondary"
@@ -191,7 +327,7 @@ function LegacyScreen() {
 
           {isCancellable ? (
             <AppButton
-              label="Cancel Demo Order"
+              label={operatingMode === 'connected' ? 'Cancel Order' : 'Cancel Demo Order'}
               variant="outline"
               fullWidth
               onPress={() => setCancelVisible(true)}
