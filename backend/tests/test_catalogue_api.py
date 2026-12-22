@@ -11,8 +11,8 @@ def test_restaurants_categories_search_and_locations(client):
     resp = client.get("/restaurants")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["total"] == 5
-    assert len(data["restaurants"]) == 5
+    assert data["total"] == 10
+    assert len(data["restaurants"]) == 10
     first = data["restaurants"][0]
     assert first["restaurant_id"] == "REST_MEHFIL"
     assert first["live_pulse_score"] is None
