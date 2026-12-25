@@ -26,19 +26,20 @@ import numpy as np
 from core.advanced_routing import (
     ALTIndex,
     RoutingObjective,
-    astar_route,
+    alt_astar,
     bidirectional_astar,
     bidirectional_dijkstra,
-    dijkstra_route,
-    gbfs_route,
-    yens_k_shortest,
+    make_edge_cost_fn,
+    yens_k_shortest_paths,
 )
 from core.allocation import hungarian_solve
 from core.batching_vrp import BatchOrder, BatchRider, BatchingStrategy, optimize_batches
 from core.des_simulator import DiscreteEventSimulator, DispatchStrategy, ScenarioConfig
+from core.graph import GraphNode
+from core.graph_search import a_star, dijkstra, greedy_best_first_search
 from core.ml_dataset import ALL_FEATURES, generate_synthetic_delivery_dataset
 from core.ml_inference import ETAPredictionMode, ml_inference_service
-from core.road_network import RoadEdge, RoadNetworkGraph, RoadNode
+from core.road_network import RoadNetworkGraph
 
 
 def _pct(vals: list[float], p: float) -> float:
@@ -84,7 +85,7 @@ def build_grid_graph(n_nodes: int) -> tuple[RoadNetworkGraph, str, str]:
     for r in range(side):
         for c in range(side):
             nid = f"N_{r}_{c}"
-            g.add_node(RoadNode(nid, 17.50 + r * 0.001, 78.60 + c * 0.001))
+            g.add_node(GraphNode(node_id=nid, lat=17.50 + r * 0.001, lon=78.60 + c * 0.001))
     for r in range(side):
         for c in range(side):
             u = f"N_{r}_{c}"
@@ -93,7 +94,7 @@ def build_grid_graph(n_nodes: int) -> tuple[RoadNetworkGraph, str, str]:
                 if 0 <= nr < side and 0 <= nc < side:
                     v = f"N_{nr}_{nc}"
                     dist = 110.0 + rng.uniform(0.0, 40.0)
-                    g.add_edge(RoadEdge(u, v, dist, dist / 8.0))
+                    g.add_road_edge(u, v, dist, one_way=True)
     return g, "N_0_0", f"N_{side - 1}_{side - 1}"
 
 
@@ -102,23 +103,23 @@ def run_routing_benchmarks() -> list[dict[str, Any]]:
     for n_nodes in (100, 1000, 10000, 50000):
         g, src, dst = build_grid_graph(n_nodes)
         t_alt0 = time.perf_counter()
-        alt = ALTIndex.build(g, k_landmarks=4) if n_nodes <= 10000 else None
+        alt = ALTIndex(g, num_landmarks=4, cost_fn=make_edge_cost_fn(RoutingObjective.DISTANCE)) if n_nodes <= 10000 else None
         alt_prep_ms = round((time.perf_counter() - t_alt0) * 1000.0, 2)
 
-        ref_res = dijkstra_route(g, src, dst, RoutingObjective.DISTANCE)
-        ref_dist = ref_res.total_distance_m if ref_res.found else 0.0
+        ref_res = bidirectional_dijkstra(g, src, dst, objective=RoutingObjective.DISTANCE)
+        ref_dist = ref_res.total_distance_meters if ref_res.found else 0.0
 
         algos = [
-            ("dijkstra", lambda: dijkstra_route(g, src, dst, RoutingObjective.DISTANCE)),
-            ("astar", lambda: astar_route(g, src, dst, RoutingObjective.DISTANCE)),
-            ("gbfs", lambda: gbfs_route(g, src, dst, RoutingObjective.DISTANCE)),
-            ("bidir_dijkstra", lambda: bidirectional_dijkstra(g, src, dst, RoutingObjective.DISTANCE)),
-            ("bidir_astar", lambda: bidirectional_astar(g, src, dst, RoutingObjective.DISTANCE)),
+            ("dijkstra", lambda: dijkstra(g, src, dst)),
+            ("astar", lambda: a_star(g, src, dst)),
+            ("gbfs", lambda: greedy_best_first_search(g, src, dst)),
+            ("bidir_dijkstra", lambda: bidirectional_dijkstra(g, src, dst, objective=RoutingObjective.DISTANCE)),
+            ("bidir_astar", lambda: bidirectional_astar(g, src, dst, objective=RoutingObjective.DISTANCE)),
         ]
         if alt is not None:
-            algos.append(("alt", lambda: alt.route(g, src, dst, RoutingObjective.DISTANCE)))
+            algos.append(("alt", lambda: alt_astar(g, src, dst, alt_index=alt, objective=RoutingObjective.DISTANCE)))
         if n_nodes <= 1000:
-            algos.append(("yens_k3", lambda: yens_k_shortest(g, src, dst, k=3, objective=RoutingObjective.DISTANCE)))
+            algos.append(("yens_k3", lambda: yens_k_shortest_paths(g, src, dst, k=3, objective=RoutingObjective.DISTANCE)))
 
         for name, fn in algos:
             tracemalloc.start()
@@ -128,7 +129,7 @@ def run_routing_benchmarks() -> list[dict[str, Any]]:
             _, peak = tracemalloc.get_traced_memory()
             tracemalloc.stop()
             res = out[0] if isinstance(out, list) and out else out
-            dist = getattr(res, "total_distance_m", 0.0)
+            dist = getattr(res, "total_distance_meters", getattr(res, "total_distance_m", 0.0))
             exp = getattr(res, "nodes_expanded", 0)
             gap = round(((dist - ref_dist) / ref_dist) * 100.0, 3) if ref_dist > 0 and dist > 0 else 0.0
             rows.append({

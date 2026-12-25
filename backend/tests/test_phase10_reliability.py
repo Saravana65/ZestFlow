@@ -8,35 +8,36 @@ import random
 from fastapi.testclient import TestClient
 import pytest
 
-from core.advanced_routing import RoutingObjective, astar_route, dijkstra_route
+from core.advanced_routing import RoutingObjective, bidirectional_astar, bidirectional_dijkstra
 from core.allocation import AllocationOrder, AllocationRider, AllocationStrategy, allocate_riders
 from core.batching_vrp import BatchOrder, BatchRider, BatchingStrategy, optimize_batches
 from core.des_simulator import SCENARIO_LIBRARY, DiscreteEventSimulator, DispatchStrategy
+from core.graph import GraphNode
 from core.ml_inference import ETAPredictionMode, MLInferenceService
-from core.road_network import RoadEdge, RoadNetworkGraph, RoadNode
+from core.road_network import RoadNetworkGraph
 from database.pg_engine import PostgresEngineManager
 from database.postgres_config import DatabaseSettings
 import main
 
 
 def test_property_routing_astar_matches_dijkstra_and_nonnegative() -> None:
-    """Property check across 10 random directed graphs: A* distance equals Dijkstra and >= 0."""
+    """Property check across 10 random directed graphs: Bidirectional A* distance equals Bidirectional Dijkstra and >= 0."""
     for seed in range(10):
         rng = random.Random(1000 + seed)
         g = RoadNetworkGraph(graph_version=f"prop_{seed}")
         for i in range(15):
-            g.add_node(RoadNode(f"N{i}", 17.50 + rng.uniform(0, 0.02), 78.60 + rng.uniform(0, 0.02)))
+            g.add_node(GraphNode(node_id=f"N{i}", lat=17.50 + rng.uniform(0, 0.02), lon=78.60 + rng.uniform(0, 0.02)))
         for i in range(15):
             for j in range(15):
                 if i != j and rng.random() < 0.35:
                     d = rng.uniform(80.0, 500.0)
-                    g.add_edge(RoadEdge(f"N{i}", f"N{j}", d, d / 8.0))
-        rd = dijkstra_route(g, "N0", "N14", RoutingObjective.DISTANCE)
-        ra = astar_route(g, "N0", "N14", RoutingObjective.DISTANCE)
+                    g.add_road_edge(f"N{i}", f"N{j}", d, one_way=True)
+        rd = bidirectional_dijkstra(g, "N0", "N14", objective=RoutingObjective.DISTANCE)
+        ra = bidirectional_astar(g, "N0", "N14", objective=RoutingObjective.DISTANCE)
         assert rd.found == ra.found
         if rd.found:
-            assert rd.total_distance_m >= 0.0
-            assert abs(rd.total_distance_m - ra.total_distance_m) < 1e-6
+            assert rd.total_distance_meters >= 0.0
+            assert abs(rd.total_distance_meters - ra.total_distance_meters) < 1e-6
 
 
 def test_property_allocation_and_batching_invariants() -> None:
