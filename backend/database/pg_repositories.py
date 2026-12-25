@@ -18,12 +18,12 @@ from database.pg_engine import PostgresEngineManager
 from database.review_repository import (
     DuplicateExternalReviewError,
     DuplicateOrderReviewError,
-    OrderTelemetryRecord,
     _parse_iso_ts,
     compute_content_hash,
 )
 from models.reviews import (
-    AspectTag,
+    AspectSentiment,
+    OrderTelemetryRecord,
     ReviewScope,
     ReviewSentimentFilter,
     ReviewSortOption,
@@ -531,7 +531,7 @@ class PostgresReviewRepository:
     @staticmethod
     def _row_to_record(row: Any) -> StoredReviewRecord:
         aspects_raw = json.loads(row[17] or "[]")
-        aspects = [AspectTag.model_validate(a) for a in aspects_raw]
+        aspects = [AspectSentiment.model_validate(a) for a in aspects_raw]
         quality_tags = list(json.loads(row[22] or "[]"))
         structured_raw = row[24]
         structured = (
