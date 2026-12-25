@@ -69,8 +69,8 @@ async def test_pg_connectivity_and_postgis_extension():
 
 def test_alembic_upgrade_downgrade_repeatability():
     cfg = _alembic_cfg()
-    command.downgrade(cfg, "base")
-    command.upgrade(cfg, "head")
+    await asyncio.to_thread(command.downgrade, cfg, "base")
+    await asyncio.to_thread(command.upgrade, cfg, "head")
     command.upgrade(cfg, "head")
 
 
@@ -79,8 +79,8 @@ async def test_sqlite_migration_and_idempotency():
     if not BACKUP_DIR.exists():
         pytest.skip("SQLite backup directory not present")
     cfg = _alembic_cfg()
-    command.downgrade(cfg, "base")
-    command.upgrade(cfg, "head")
+    await asyncio.to_thread(command.downgrade, cfg, "base")
+    await asyncio.to_thread(command.upgrade, cfg, "head")
 
     first = await execute_migration(BACKUP_DIR, TEST_DB_URL, skip_existing=False)
     assert sum(r.source_rows for r in first) == 56
@@ -167,7 +167,7 @@ async def test_postgis_spatial_queries_and_gist_index():
                     )
                 )
             ).scalar_one()
-            assert "USING gist" in idx.lower()
+            assert "using gist" in idx.lower()
 
             # Insert known campus coordinates (lon=X, lat=Y)
             await repo.upsert_location(
