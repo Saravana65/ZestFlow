@@ -103,23 +103,23 @@ def run_routing_benchmarks() -> list[dict[str, Any]]:
     for n_nodes in (100, 1000, 10000, 50000):
         g, src, dst = build_grid_graph(n_nodes)
         t_alt0 = time.perf_counter()
-        alt = ALTIndex(g, num_landmarks=4, cost_fn=make_edge_cost_fn(RoutingObjective.DISTANCE)) if n_nodes <= 10000 else None
+        alt = ALTIndex(g, num_landmarks=4, cost_fn=make_edge_cost_fn(RoutingObjective.SHORTEST_DISTANCE)) if n_nodes <= 10000 else None
         alt_prep_ms = round((time.perf_counter() - t_alt0) * 1000.0, 2)
 
-        ref_res = bidirectional_dijkstra(g, src, dst, objective=RoutingObjective.DISTANCE)
+        ref_res = bidirectional_dijkstra(g, src, dst, objective=RoutingObjective.SHORTEST_DISTANCE)
         ref_dist = ref_res.total_distance_meters if ref_res.found else 0.0
 
         algos = [
             ("dijkstra", lambda: dijkstra(g, src, dst)),
             ("astar", lambda: a_star(g, src, dst)),
             ("gbfs", lambda: greedy_best_first_search(g, src, dst)),
-            ("bidir_dijkstra", lambda: bidirectional_dijkstra(g, src, dst, objective=RoutingObjective.DISTANCE)),
-            ("bidir_astar", lambda: bidirectional_astar(g, src, dst, objective=RoutingObjective.DISTANCE)),
+            ("bidir_dijkstra", lambda: bidirectional_dijkstra(g, src, dst, objective=RoutingObjective.SHORTEST_DISTANCE)),
+            ("bidir_astar", lambda: bidirectional_astar(g, src, dst, objective=RoutingObjective.SHORTEST_DISTANCE)),
         ]
         if alt is not None:
-            algos.append(("alt", lambda: alt_astar(g, src, dst, alt_index=alt, objective=RoutingObjective.DISTANCE)))
+            algos.append(("alt", lambda: alt_astar(g, src, dst, alt_index=alt, objective=RoutingObjective.SHORTEST_DISTANCE)))
         if n_nodes <= 1000:
-            algos.append(("yens_k3", lambda: yens_k_shortest_paths(g, src, dst, k=3, objective=RoutingObjective.DISTANCE)))
+            algos.append(("yens_k3", lambda: yens_k_shortest_paths(g, src, dst, k=3, objective=RoutingObjective.SHORTEST_DISTANCE)))
 
         for name, fn in algos:
             tracemalloc.start()

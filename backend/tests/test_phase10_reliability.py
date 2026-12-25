@@ -32,8 +32,8 @@ def test_property_routing_astar_matches_dijkstra_and_nonnegative() -> None:
                 if i != j and rng.random() < 0.35:
                     d = rng.uniform(80.0, 500.0)
                     g.add_road_edge(f"N{i}", f"N{j}", d, one_way=True)
-        rd = bidirectional_dijkstra(g, "N0", "N14", objective=RoutingObjective.DISTANCE)
-        ra = bidirectional_astar(g, "N0", "N14", objective=RoutingObjective.DISTANCE)
+        rd = bidirectional_dijkstra(g, "N0", "N14", objective=RoutingObjective.SHORTEST_DISTANCE)
+        ra = bidirectional_astar(g, "N0", "N14", objective=RoutingObjective.SHORTEST_DISTANCE)
         assert rd.found == ra.found
         if rd.found:
             assert rd.total_distance_meters >= 0.0
