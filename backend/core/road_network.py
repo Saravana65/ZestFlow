@@ -109,6 +109,26 @@ class RoadNetworkGraph(DirectedWeightedGraph):
     def edge_count(self) -> int:
         return sum(len(edges) for edges in self.adj.values())
 
+    def set_edge_availability(self, edge_id: str, available: bool) -> bool:
+        updated = False
+        for edges in self.adj.values():
+            for e in edges:
+                if e.edge_id == edge_id:
+                    e.available = available
+                    updated = True
+        return updated
+
+    def set_edge_traffic_multiplier(self, edge_id: str, traffic_multiplier: float) -> bool:
+        if not math.isfinite(traffic_multiplier) or traffic_multiplier < 1.0:
+            raise ValueError(f"Invalid traffic_multiplier: {traffic_multiplier!r}")
+        updated = False
+        for edges in self.adj.values():
+            for e in edges:
+                if e.edge_id == edge_id:
+                    e.traffic_multiplier = float(traffic_multiplier)
+                    updated = True
+        return updated
+
     def bounding_box(self) -> Optional[dict[str, float]]:
         if not self.nodes:
             return None

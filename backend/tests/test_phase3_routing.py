@@ -89,9 +89,14 @@ def test_invalid_coordinates_and_weights_rejected():
 
 
 def test_alt_bidirectional_and_yens_match_dijkstra_on_synthetic_and_campus():
-    for g in (build_hyderabad_campus_road_network(), generate_synthetic_road_graph(120, seed=7)):
-        nodes = list(g.nodes.keys())
-        s, t = nodes[0], nodes[-1]
+    campus = build_hyderabad_campus_road_network()
+    synth = generate_synthetic_road_graph(120, seed=7)
+    s_nodes = list(synth.nodes.keys())
+    cases = [
+        (campus, "n_mehfil", "n_gate_2"),
+        (synth, s_nodes[0], s_nodes[-1]),
+    ]
+    for g, s, t in cases:
         alt_idx = ALTIndex(g, num_landmarks=6)
 
         d_res = dijkstra(g, s, t)
