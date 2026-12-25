@@ -69,8 +69,8 @@ async def test_pg_connectivity_and_postgis_extension():
 
 def test_alembic_upgrade_downgrade_repeatability():
     cfg = _alembic_cfg()
-    await asyncio.to_thread(command.downgrade, cfg, "base")
-    await asyncio.to_thread(command.upgrade, cfg, "head")
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")
     command.upgrade(cfg, "head")
 
 
