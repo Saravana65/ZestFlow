@@ -3054,3 +3054,141 @@ async def ml_health():
     from core.ml_inference import ml_inference_service
 
     return ml_inference_service.health_summary()
+
+
+# ---------------------------------------------------------------------------
+# Phase 8: Discrete-Event Simulation (DES) & Logistics Digital Twin APIs
+# ---------------------------------------------------------------------------
+_DES_SEMAPHORE = asyncio.Semaphore(2)
+
+
+class DESRunRequest(_PydanticBaseModel):
+    scenario_id: str = "small_campus"
+    strategy: str = "STRATEGY_F_INTEGRATED_ML"
+    seed: Optional[int] = _PydanticField(default=None, ge=0, le=1_000_000)
+    duration_mins: Optional[float] = _PydanticField(default=None, ge=5.0, le=240.0)
+    persist: bool = True
+
+
+class DESCompareRequest(_PydanticBaseModel):
+    scenario_id: str = "small_campus"
+    strategies: list[str] = _PydanticField(
+        default_factory=lambda: ["BASELINE_A_FIRST_AVAILABLE", "STRATEGY_F_INTEGRATED_ML"],
+        min_length=1,
+        max_length=6,
+    )
+    seeds: list[int] = _PydanticField(default_factory=lambda: [101, 102, 103], min_length=1, max_length=10)
+
+
+@app.get("/des/scenarios")
+async def des_list_scenarios():
+    from dataclasses import asdict
+    from core.des_simulator import SCENARIO_LIBRARY
+
+    return {"scenarios": [asdict(s) for s in SCENARIO_LIBRARY.values()]}
+
+
+@app.post("/des/run")
+async def des_run_simulation(req: DESRunRequest):
+    from dataclasses import asdict
+    from core.des_simulator import (
+        SCENARIO_LIBRARY,
+        DiscreteEventSimulator,
+        DispatchStrategy,
+        ScenarioConfig,
+    )
+    from database.des_repository import DESRepository
+
+    if req.scenario_id not in SCENARIO_LIBRARY:
+        raise HTTPException(status_code=404, detail=f"Unknown scenario_id: {req.scenario_id}")
+    try:
+        strat = DispatchStrategy(req.strategy)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid strategy: {req.strategy}") from exc
+
+    base_cfg = SCENARIO_LIBRARY[req.scenario_id]
+    cfg_dict = asdict(base_cfg)
+    if req.seed is not None:
+        cfg_dict["seed"] = req.seed
+    if req.duration_mins is not None:
+        cfg_dict["duration_mins"] = req.duration_mins
+    cfg = ScenarioConfig(**cfg_dict)
+
+    async with _DES_SEMAPHORE:
+        def _exec():
+            sim = DiscreteEventSimulator(cfg, strategy=strat, record_events=True)
+            metrics = sim.run()
+            return metrics, sim.event_log
+
+        metrics, events = await asyncio.to_thread(_exec)
+
+    run_id = f"des_{uuid.uuid4().hex[:12]}"
+    persisted = False
+    if req.persist and pg_engine_manager is not None:
+        repo = DESRepository(pg_engine_manager.engine)
+        await repo.save_run(
+            run_id=run_id,
+            scenario_id=cfg.scenario_id,
+            strategy=strat.value,
+            seed=cfg.seed,
+            config=cfg_dict,
+            metrics=metrics,
+            events=events,
+        )
+        persisted = True
+
+    await manager.broadcast(
+        {"type": "des_simulation_completed", "run_id": run_id, "scenario_id": cfg.scenario_id, "strategy": strat.value, "metrics": metrics}
+    )
+    return {"run_id": run_id, "persisted": persisted, "is_synthetic": True, "metrics": metrics}
+
+
+@app.post("/des/compare")
+async def des_compare_strategies(req: DESCompareRequest):
+    from core.des_simulator import SCENARIO_LIBRARY, DispatchStrategy, run_monte_carlo_comparison
+
+    if req.scenario_id not in SCENARIO_LIBRARY:
+        raise HTTPException(status_code=404, detail=f"Unknown scenario_id: {req.scenario_id}")
+    try:
+        strats = [DispatchStrategy(s) for s in req.strategies]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    async with _DES_SEMAPHORE:
+        res = await asyncio.to_thread(run_monte_carlo_comparison, req.scenario_id, strats, seeds=req.seeds)
+    res["is_synthetic"] = True
+    return res
+
+
+@app.get("/des/runs")
+async def des_list_runs(limit: int = Query(default=20, ge=1, le=100)):
+    from database.des_repository import DESRepository
+
+    if pg_engine_manager is None:
+        return {"backend": "sqlite", "runs": []}
+    repo = DESRepository(pg_engine_manager.engine)
+    return {"backend": "postgresql", "runs": await repo.list_runs(limit=limit)}
+
+
+@app.get("/des/runs/{run_id}")
+async def des_get_run(run_id: str):
+    from database.des_repository import DESRepository
+
+    if pg_engine_manager is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL backend is required for DES run retrieval")
+    repo = DESRepository(pg_engine_manager.engine)
+    row = await repo.get_run(run_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+    return row
+
+
+@app.get("/des/runs/{run_id}/replay")
+async def des_replay_run(run_id: str, limit: int = Query(default=500, ge=1, le=5000)):
+    from database.des_repository import DESRepository
+
+    if pg_engine_manager is None:
+        raise HTTPException(status_code=503, detail="PostgreSQL backend is required for DES replay")
+    repo = DESRepository(pg_engine_manager.engine)
+    events = await repo.get_replay_events(run_id, limit=limit)
+    return {"run_id": run_id, "event_count": len(events), "events": events}
