@@ -1,0 +1,10 @@
+[
+ {
+  "src": "N_0_0",
+  "goal": "N_11_11",
+  "nodes": 144,
+  "found": true,
+  "distance_m": 5940.0,
+  "cost_min": 15.004286
+ }
+]

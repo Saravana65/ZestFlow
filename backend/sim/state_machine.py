@@ -1,4 +1,5 @@
 from __future__ import annotations
+import secrets
 
 import asyncio
 from dataclasses import dataclass, field
@@ -153,6 +154,7 @@ class OrderRecord:
     pooling_delay_mins: float = 0.0
     review_token: Optional[str] = None
     customer_session_id: Optional[str] = None
+    allow_pool: bool = True
     order_uid: str = field(default_factory=lambda: uuid.uuid4().hex)
     schedule_plan: Optional[ScheduledOrderPlan] = None
     delivery_prediction: Optional[DeliveryPrediction] = None
@@ -630,7 +632,12 @@ class SimulationEngine:
         self._update_active_algorithm()
         active_count = self._active_order_count()
         new_spec = self._order_to_stop_spec(order)
-        candidates = self._build_rider_candidate_states()
+        candidates = [
+            candidate for candidate in self._build_rider_candidate_states()
+            if candidate.is_idle or (order.allow_pool and all(
+                self.orders[item.order_id].allow_pool for item in candidate.existing_orders
+            ))
+        ]
 
         # Run intelligent pooling + rider assignment (skip geometry reconstruction until needed)
         assignment = await self.rider_assignment.assign_order(
@@ -1025,6 +1032,8 @@ class SimulationEngine:
         initial_traffic_multipliers: Optional[list[float]] = None,
         weather_uncertainty_factor: float = 0.0,
         customer_session_id: Optional[str] = None,
+        customer_checkout: bool = False,
+        allow_pool: bool = True,
     ) -> dict[str, Any]:
         async with self.lock:
             resolved_route, resolved_kpt, resolved_freshness = (
@@ -1053,7 +1062,7 @@ class SimulationEngine:
                 target_dt = target_time.astimezone(self.timezone)
 
             self._order_seq += 1
-            order_id = f"ORD_{self._order_seq}"
+            order_id = "ORD_" + secrets.token_hex(12) if customer_checkout else f"ORD_{self._order_seq}"
 
             transit_mins = (
                 sum(seg_durs_s[i] * max(1.0, env_mults[i]) for i in range(len(seg_durs_s)))
@@ -1161,6 +1170,7 @@ class SimulationEngine:
                     else None
                 ),
                 customer_session_id=customer_session_id,
+                allow_pool=allow_pool,
             )
             self.orders[order_id] = order
 

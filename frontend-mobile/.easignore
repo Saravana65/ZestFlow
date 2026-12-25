@@ -1,0 +1,21 @@
+node_modules/
+.expo/
+.expo-verify-dist/
+dist/
+build/
+coverage/
+.git/
+../ZestFlow/
+../ZestFlow Versions/
+.env
+.env.local
+.env*.local
+*.log
+
+releases/
+*.apk
+*.aab
+*.key
+*.jks
+*.keystore
+credentials.json

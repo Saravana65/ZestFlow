@@ -1,0 +1,202 @@
+[
+ {
+  "src": "N_0_0",
+  "goal": "N_11_11",
+  "nodes": 144,
+  "found": true,
+  "distance_m": 5940.0,
+  "cost_min": 15.004286
+ },
+ {
+  "src": "N_4_5",
+  "goal": "N_6_8",
+  "nodes": 14,
+  "found": true,
+  "distance_m": 1470.0,
+  "cost_min": 3.565714
+ },
+ {
+  "src": "N_5_5",
+  "goal": "N_11_9",
+  "nodes": 43,
+  "found": true,
+  "distance_m": 2860.0,
+  "cost_min": 7.17
+ },
+ {
+  "src": "N_5_4",
+  "goal": "N_8_11",
+  "nodes": 46,
+  "found": true,
+  "distance_m": 2860.0,
+  "cost_min": 7.47
+ },
+ {
+  "src": "N_4_0",
+  "goal": "N_8_6",
+  "nodes": 46,
+  "found": true,
+  "distance_m": 2775.0,
+  "cost_min": 7.185
+ },
+ {
+  "src": "N_2_3",
+  "goal": "N_7_11",
+  "nodes": 69,
+  "found": true,
+  "distance_m": 3600.0,
+  "cost_min": 9.287143
+ },
+ {
+  "src": "N_0_4",
+  "goal": "N_10_8",
+  "nodes": 78,
+  "found": true,
+  "distance_m": 3905.0,
+  "cost_min": 9.932143
+ },
+ {
+  "src": "N_1_1",
+  "goal": "N_6_8",
+  "nodes": 64,
+  "found": true,
+  "distance_m": 3435.0,
+  "cost_min": 8.781429
+ },
+ {
+  "src": "N_0_4",
+  "goal": "N_11_11",
+  "nodes": 96,
+  "found": true,
+  "distance_m": 4910.0,
+  "cost_min": 12.561429
+ },
+ {
+  "src": "N_4_3",
+  "goal": "N_9_6",
+  "nodes": 30,
+  "found": true,
+  "distance_m": 2235.0,
+  "cost_min": 5.783571
+ },
+ {
+  "src": "N_2_4",
+  "goal": "N_6_10",
+  "nodes": 45,
+  "found": true,
+  "distance_m": 2785.0,
+  "cost_min": 7.036286
+ },
+ {
+  "src": "N_2_1",
+  "goal": "N_8_6",
+  "nodes": 56,
+  "found": true,
+  "distance_m": 3040.0,
+  "cost_min": 8.095714
+ },
+ {
+  "src": "N_4_3",
+  "goal": "N_6_9",
+  "nodes": 30,
+  "found": true,
+  "distance_m": 2295.0,
+  "cost_min": 5.775
+ },
+ {
+  "src": "N_0_0",
+  "goal": "N_11_9",
+  "nodes": 138,
+  "found": true,
+  "distance_m": 5530.0,
+  "cost_min": 13.714286
+ },
+ {
+  "src": "N_2_2",
+  "goal": "N_9_7",
+  "nodes": 64,
+  "found": true,
+  "distance_m": 3465.0,
+  "cost_min": 8.88
+ },
+ {
+  "src": "N_5_3",
+  "goal": "N_8_7",
+  "nodes": 25,
+  "found": true,
+  "distance_m": 2080.0,
+  "cost_min": 5.352857
+ },
+ {
+  "src": "N_3_1",
+  "goal": "N_6_8",
+  "nodes": 44,
+  "found": true,
+  "distance_m": 2825.0,
+  "cost_min": 7.262143
+ },
+ {
+  "src": "N_3_4",
+  "goal": "N_9_10",
+  "nodes": 58,
+  "found": true,
+  "distance_m": 3445.0,
+  "cost_min": 8.674286
+ },
+ {
+  "src": "N_4_4",
+  "goal": "N_7_11",
+  "nodes": 44,
+  "found": true,
+  "distance_m": 2820.0,
+  "cost_min": 7.2
+ },
+ {
+  "src": "N_0_3",
+  "goal": "N_10_10",
+  "nodes": 101,
+  "found": true,
+  "distance_m": 4765.0,
+  "cost_min": 11.980714
+ },
+ {
+  "src": "N_2_5",
+  "goal": "N_11_6",
+  "nodes": 48,
+  "found": true,
+  "distance_m": 2960.0,
+  "cost_min": 7.768286
+ },
+ {
+  "src": "N_4_4",
+  "goal": "N_11_9",
+  "nodes": 58,
+  "found": true,
+  "distance_m": 3385.0,
+  "cost_min": 8.522143
+ },
+ {
+  "src": "N_5_0",
+  "goal": "N_10_8",
+  "nodes": 64,
+  "found": true,
+  "distance_m": 3570.0,
+  "cost_min": 9.201429
+ },
+ {
+  "src": "N_1_2",
+  "goal": "N_9_8",
+  "nodes": 81,
+  "found": true,
+  "distance_m": 3880.0,
+  "cost_min": 9.683571
+ },
+ {
+  "src": "N_3_5",
+  "goal": "N_11_9",
+  "nodes": 57,
+  "found": true,
+  "distance_m": 3470.0,
+  "cost_min": 8.687143
+ }
+]

@@ -1,0 +1,26 @@
+[
+ {
+  "src": "N_0_0",
+  "goal": "N_11_11",
+  "nodes": 144,
+  "found": true,
+  "distance_m": 5940.0,
+  "cost_min": 15.004286
+ },
+ {
+  "src": "N_4_5",
+  "goal": "N_6_8",
+  "nodes": 14,
+  "found": true,
+  "distance_m": 1470.0,
+  "cost_min": 3.565714
+ },
+ {
+  "src": "N_5_5",
+  "goal": "N_11_9",
+  "nodes": 43,
+  "found": true,
+  "distance_m": 2860.0,
+  "cost_min": 7.17
+ }
+]

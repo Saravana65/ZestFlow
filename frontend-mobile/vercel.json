@@ -1,0 +1,43 @@
+{
+  "framework": null,
+  "installCommand": "npm ci",
+  "buildCommand": "npx expo export --platform web && node scripts/prepare-web.cjs",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/campus/table/v1/driving/:pair",
+      "destination": "/api/campus?pair=:pair&kind=table"
+    },
+    {
+      "source": "/campus/route/v1/driving/:pair",
+      "destination": "/api/campus?pair=:pair&kind=route"
+    },
+    {
+      "source": "/v1/customer/:path*",
+      "destination": "https://zestflow-customer-18d.onrender.com/v1/customer/:path*"
+    },
+    {
+      "source": "/((?!assets/|_expo/|v1/|api/|campus/).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "connect-src https://zestflow-customer-18d.onrender.com wss://zestflow-customer-18d.onrender.com 'self' https://tiles.openfreemap.org https://router.project-osrm.org; object-src 'none'; base-uri 'self'"
+        }
+      ]
+    }
+  ]
+}

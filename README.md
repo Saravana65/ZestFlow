@@ -1,3 +1,66 @@
+# ZestFlow - campus food delivery simulator
+
+Students order to shared campus gates. The simulator explores how to combine trips without missing freshness deadlines, schedule food preparation backwards from a requested arrival, and show recent verified kitchen feedback.
+
+## Unified development checkout
+
+| Directory | Role |
+| --- | --- |
+| frontend-mobile/ | Expo Router 58, React Native and TypeScript customer app for Android and web |
+| frontend/ | Original React and Vite storefront and engineering dashboard |
+| backend/ | FastAPI, SQLite, shared simulation, Phase 17C checkout and private engineering APIs |
+| contracts/ | Catalogue and simulation schemas plus phase17c.openapi.json |
+| docs/ | Final release report, progress and original engineering material |
+
+Campus Pool uses rider capacity, route cost and freshness constraints. Timely Ordering schedules kitchen work with Reverse KOT. Live-Pulse aggregates verified reviews over 48 hours with a six-hour half-life. The shared engine implements A*, greedy best-first search and Dijkstra. The dashboard exposes simulation controls and telemetry.
+
+## Run the isolated demo
+
+Use a fresh clone on integration/zestflow2. Examples use PowerShell, Python 3.14 and Node 24. Run each block in its own terminal at the repository root. Keep the customer and dashboard ports on loopback.
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+$env:OFFLINE_DEMO_MODE='true'
+$env:CHECKOUT_DB='data/final-demo.db'
+$env:DEVELOPMENT_ORIGINS='http://localhost:8081'
+.\.venv\Scripts\python local_checkout.py
+```
+
+```powershell
+cd frontend
+npm ci
+$env:VITE_API_BASE_URL='http://localhost:8174'
+$env:VITE_WS_URL='ws://localhost:8174/ws/simulation'
+npm run dev
+```
+
+```powershell
+cd frontend-mobile
+npm ci
+$env:EXPO_PUBLIC_ZESTFLOW_BACKEND_URL='http://localhost:8173'
+$env:EXPO_PUBLIC_ZESTFLOW_DEFAULT_MODE='demo'
+npx expo start --web --localhost --port 8081
+```
+
+Open [customer checkout](http://localhost:8081/connected) and [Simulation Lab](http://localhost:5173). Use localhost consistently. Demo Mode provides the full local catalogue, simulated pooling, scheduling, rider movement and reviews. Connected Mode uses only the smaller backend catalogue and a distinct cart. Choose a restaurant, add two dishes, select a gate, review the server quote and choose a simulated payment. Match the order ID with Simulation Lab. No payment is collected.
+
+Connected Mode supports immediate checkout, scoped order history and status polling, and restaurant Live-Pulse reads. The gateway has no customer pool, scheduling, review submission or rider telemetry routes. Use the engineering UI for those engine demonstrations. MapLibre with OpenFreeMap and OpenStreetMap shows tracking stops on web and in Android WebView. Existing OSRM services may be unavailable. Connected tracking never invents a route or a scooter.
+
+## Verification and release
+
+- In frontend-mobile run `npx tsc --noEmit`, `npx jest --maxWorkers=2 --testTimeout=30000`, `npx expo-doctor@latest`, then `npx expo export --platform android` and `npx expo export --platform web` with separate output directories.
+- In frontend run `npm test -- --maxWorkers=1` and `npm run build`.
+- In a separate disposable backend tree run `python -m pytest -q --tb=short`. The fixture and mocked AI modes are described in [the report](docs/FINAL_RELEASE_REPORT.md).
+- For restricted staging serve the Expo web export with SPA fallback and HTTPS on the same site as a protected customer-only reverse proxy to port 8173. Configure explicit DEVELOPMENT_ORIGINS and rebuild with the staging API URL. Keep 8174 and its WebSocket private. The original Procfile serves the combined app and is unsafe for public customer access.
+- For Android preview configure a device-reachable HTTPS customer URL before an authorized EAS preview build. Reuse the existing project and signing certificate. Never use localhost on a physical phone. No new APK is included.
+- Roll back by stopping the isolated processes and switching to the last verified checkout. Preserve the database separately. Existing production services require no rollback.
+
+## Original project reference
+
+The historical deployment links, measurements and single-item examples below describe the original stack. They do not certify the unified release.
+
 # ZestFlow — Intelligent Campus Food Delivery & Logistics Simulator
 
 **Timely Ordering, Freshness-Constrained Food Pooling & Live Kitchen Quality Intelligence at ₹0 Hosting Cost**

@@ -1,3 +1,16 @@
+# Phase 18A security review
+
+- Read-only Render health returned 200. All writes targeted isolated loopback services. Customer requests to simulation state, global orders, pooling and scheduling returned 403. Missing session returned 401. Another session's order detail returned 404. Customer simulation socket rejected. Customer preflight accepted localhost:8081.
+- V1 uses seven-day anonymous capabilities, server-side digest lookup, HttpOnly SameSite cookies on web and SecureStore on native. Browser access must remain same-site, with HTTPS beyond development. No verified account recovery. The legacy engineering listener is privileged by network placement only.
+- The mobile client checks cart, quote and receipt consistency. Status retries are bounded per request. Explicit mutation retry reuses the persisted submission key. SQLite enforces uniqueness. AsyncStorage is not a trusted authority for prices or identity.
+- Mobile URL checks reject non-local cleartext destinations, credentials, queries and fragments. Environment variants, credentials.json, keystores, packages and local artifacts are ignored. The catalogue exception remains tracked. Pattern scan of mobile source identified one existing synthetic key test fixture. No live credential identified. Pattern scanning is not a guarantee.
+- npm audit reported 22 moderate mobile findings and zero high or critical findings. Dashboard audit reported zero. No forced dependency upgrade. Address dependency advisories and repeat the scan before wider distribution.
+- Restrict network exposure, implement authenticated engineering authorization and durable transaction reconciliation before production. No new paid infrastructure.
+
+Historical Phase 10 assessment follows.
+
+---
+
 # ZestFlow — Security Audit Report (Phase 10)
 
 ## Summary

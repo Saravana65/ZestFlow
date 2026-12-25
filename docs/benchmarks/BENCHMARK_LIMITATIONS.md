@@ -1,0 +1,10 @@
+# Scope and interpretation
+
+- Results describe this Windows host and synthetic stimuli. No rider field trial, physical APK test, real user survey or production load test occurred. Host tasks overlapped. Millisecond rankings can vary substantially. Nine timed repeats do not represent nine independent populations.
+- Every search endpoint was reachable by construction. The grid is synthetic. The 100-query batch is distinct from the engine admission workload. No battery, real traffic feed, real road geometry or phone network measurement is supported.
+- Independent delivery uses one fresh engine per order. Concurrent pooling uses a shared engine. The matched gate illustrates high overlap. Savings depend on geography and meal readiness. Costs come from the existing illustrative fee function. No payment, fuel bill, rider payout or student discount was observed.
+- Mixed-temperature pooling violated an ice cream freshness constraint. The three same-input replays agree, but they do not establish population rates. A simulator flag is not evidence of food safety.
+- Normal and delayed schedules each cover one synthetic order. Kitchen delay missed the deadline. The browser verified scheduling through hold only. The first-order ETA checks do not prove all updates survive disconnection. The waiting condition occurs naturally in the normal trace.
+- Delivery tracking showed simulated coordinates. Neither map-tile accuracy nor alternative road routing was validated. No manual pooling selection, cancellation or completed scheduled delivery is claimed for this web run.
+- Application regression tests emitted backend event-loop warnings. Memory uses tracemalloc, which excludes much native allocation and is not process RSS. Successful API reads exclude deliberate authorization denials. Browser UI timing includes test-driver overhead.
+- Physical testing remains deferred. USB staging is restricted to one laptop and depends on the existing private server certificate. Production was not exercised or redeployed. Git checks establish source identity, not the runtime state of an external provider.

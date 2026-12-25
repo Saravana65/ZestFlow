@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: zestflow-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: FRONTEND_ORIGINS
+        value: https://frontend-mobile-ten.vercel.app,http://localhost:8081
+      - key: DATABASE_PATH
+        value: /var/data/zestflow_cache.db
+    disk:
+      name: zestflow-data
+      mountPath: /var/data
+      sizeGB: 1

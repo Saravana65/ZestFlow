@@ -443,7 +443,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.frontend_origins,
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
@@ -491,7 +491,7 @@ def _enforce_chaos_guard(x_admin_key: Optional[str]) -> None:
 
 
 async def _ground_and_create_order(
-    payload: CreateOrderRequest | SpawnPoolOrderRequest,
+    payload: CreateOrderRequest | SpawnPoolOrderRequest, *, customer: str | None = None, allow_pool: bool = True,
 ) -> dict[str, Any]:
     rest_entry = None
     item_entry = None
@@ -567,6 +567,7 @@ async def _ground_and_create_order(
             else:
                 resolved_drop_coords = None
 
+    dispatch_started = False
     try:
         active_kitchen_orders = sum(
             1
@@ -635,7 +636,11 @@ async def _ground_and_create_order(
             else (grounded.restaurant_branch_id or None)
         )
 
+        dispatch_started = True
         order = await engine.create_order(
+            customer_session_id=customer,
+            customer_checkout=customer is not None,
+            allow_pool=allow_pool,
             restaurant=resolved_restaurant,
             food_item=resolved_food_item,
             location=resolved_location,
@@ -700,7 +705,8 @@ async def _ground_and_create_order(
         ) from exc
     except (GeocodingProviderError, RoutingProviderError) as exc:
         logger.warning("External map provider failure: %s", exc)
-        raise HTTPException(
+        error = HTTPException if dispatch_started else BeforeDispatchUnavailable
+        raise error(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
 
@@ -2228,3 +2234,6 @@ async def websocket_simulation(websocket: WebSocket) -> None:
         manager.disconnect(websocket)
     except Exception:
         manager.disconnect(websocket)
+
+from checkout import BeforeDispatchUnavailable, routes
+app.include_router(routes(engine, catalogue_service, _ground_and_create_order, cancel_order, create_order_review, settings))
