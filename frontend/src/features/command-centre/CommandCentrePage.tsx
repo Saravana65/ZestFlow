@@ -18,7 +18,7 @@ import {
   Wifi,
 } from 'lucide-react';
 
-type CommandTab = 'overview' | 'map' | 'sim-lab' | 'quality' | 'ml-health';
+type CommandTab = 'overview' | 'map' | 'sim-lab' | 'quality' | 'ml-health' | 'benchmarks';
 
 interface ScenarioItem {
   scenario_id: string;
@@ -75,6 +75,7 @@ export function CommandCentrePage() {
   const [runs, setRuns] = useState<DesRunSummary[]>([]);
   const [mlComparison, setMlComparison] = useState<Record<string, unknown> | null>(null);
   const [qualityProfiles, setQualityProfiles] = useState<Array<Record<string, unknown>>>([]);
+  const [benchmarkData, setBenchmarkData] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -112,12 +113,13 @@ export function CommandCentrePage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [hRes, sRes, rRes, mRes, qRes] = await Promise.all([
+      const [hRes, sRes, rRes, mRes, qRes, bRes] = await Promise.all([
         fetch(`${API_BASE}/des/health`),
         fetch(`${API_BASE}/des/scenarios`),
         fetch(`${API_BASE}/des/runs?limit=15`),
         fetch(`${API_BASE}/ml/models/comparison`),
         fetch(`${API_BASE}/quality/profiles`),
+        fetch(`${API_BASE}/des/benchmarks`),
       ]);
       if (hRes.ok) setHealth(await hRes.json());
       if (sRes.ok) {
@@ -132,6 +134,10 @@ export function CommandCentrePage() {
       if (qRes.ok) {
         const qj = await qRes.json();
         setQualityProfiles(qj.profiles || []);
+      }
+      if (bRes.ok) {
+        const bj = await bRes.json();
+        if (bj.available && bj.summary) setBenchmarkData(bj.summary as Record<string, unknown>);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to connect to ZestFlow backend');
@@ -405,6 +411,7 @@ export function CommandCentrePage() {
             ['sim-lab', 'Simulation Lab', Play],
             ['quality', 'Food Quality & Profiles', Flame],
             ['ml-health', 'ML & System Health', Brain],
+            ['benchmarks', 'Benchmarks', BarChart3],
           ] as const
         ).map(([id, label, Icon]) => (
           <button
@@ -858,6 +865,87 @@ export function CommandCentrePage() {
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {activeTab === 'benchmarks' && (
+          <div className="space-y-6">
+            {!benchmarkData ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-xs text-slate-400">
+                No Phase 10 benchmark artifact loaded yet. Run `python -m scripts.phase10_benchmark_suite` to generate `phase10_summary.json`.
+              </div>
+            ) : (
+              <>
+                <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 overflow-x-auto">
+                  <h2 className="mb-3 text-sm font-semibold text-slate-200">Fleet Simulation Scaling (Synthetic Workloads)</h2>
+                  <table className="w-full text-left text-xs tabular-nums">
+                    <thead className="border-b border-slate-800 text-slate-400">
+                      <tr>
+                        <th className="py-2 pr-4">Scenario</th>
+                        <th className="py-2 pr-4">Strategy</th>
+                        <th className="py-2 pr-4">Delivered / Eligible</th>
+                        <th className="py-2 pr-4">Events/s</th>
+                        <th className="py-2 pr-4">Wall Time</th>
+                        <th className="py-2">Peak Mem</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {((benchmarkData.fleet_scaling as Array<Record<string, unknown>>) || []).map((r) => (
+                        <tr key={String(r.scenario_id)}>
+                          <td className="py-2 pr-4 font-mono text-cyan-300">{String(r.scenario_id)}</td>
+                          <td className="py-2 pr-4">{String(r.strategy)}</td>
+                          <td className="py-2 pr-4">{String(r.orders_delivered)} / {String(r.orders_eligible)}</td>
+                          <td className="py-2 pr-4">{String(r.events_per_sec)}</td>
+                          <td className="py-2 pr-4">{Number(r.wall_clock_ms).toFixed(1)} ms</td>
+                          <td className="py-2">{Number(r.peak_memory_kib).toFixed(1)} KiB</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 overflow-x-auto">
+                    <h3 className="mb-2 text-sm font-semibold text-slate-200">PostgreSQL + PostGIS Spatial Scaling</h3>
+                    <table className="w-full text-left text-xs tabular-nums">
+                      <thead className="border-b border-slate-800 text-slate-400">
+                        <tr><th className="py-1.5 pr-3">Rows</th><th className="py-1.5 pr-3">Seq Scan</th><th className="py-1.5 pr-3">GiST Index</th><th className="py-1.5">Build</th></tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {(((benchmarkData.postgresql as Record<string, unknown> | undefined)?.spatial_scales as Array<Record<string, unknown>>) || []).map((r) => (
+                          <tr key={String(r.rows)}>
+                            <td className="py-1.5 pr-3">{String(r.rows)}</td>
+                            <td className="py-1.5 pr-3">{Number(r.seq_ms).toFixed(2)} ms</td>
+                            <td className="py-1.5 pr-3 text-emerald-300">{Number(r.gist_ms).toFixed(2)} ms</td>
+                            <td className="py-1.5">{Number(r.index_build_ms).toFixed(1)} ms</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 overflow-x-auto">
+                    <h3 className="mb-2 text-sm font-semibold text-slate-200">API Concurrency &amp; WebSocket Capacity</h3>
+                    <table className="w-full text-left text-xs tabular-nums">
+                      <thead className="border-b border-slate-800 text-slate-400">
+                        <tr><th className="py-1.5 pr-3">Concurrency</th><th className="py-1.5 pr-3">RPS</th><th className="py-1.5 pr-3">P50</th><th className="py-1.5 pr-3">P95</th><th className="py-1.5">Errors</th></tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {(((benchmarkData.api_and_ws as Record<string, unknown> | undefined)?.api_load as Array<Record<string, unknown>>) || []).map((r) => (
+                          <tr key={String(r.concurrency)}>
+                            <td className="py-1.5 pr-3">{String(r.concurrency)}</td>
+                            <td className="py-1.5 pr-3 text-cyan-300">{String(r.rps)}</td>
+                            <td className="py-1.5 pr-3">{Number(r.median).toFixed(1)} ms</td>
+                            <td className="py-1.5 pr-3">{Number(r.p95).toFixed(1)} ms</td>
+                            <td className="py-1.5">{String(r.errors)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>

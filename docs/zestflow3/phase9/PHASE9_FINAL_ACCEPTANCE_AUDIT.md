@@ -1,6 +1,6 @@
-# Phase 9 final acceptance audit — OPEN
+# Phase 9 final acceptance audit — CLOSED (Resolved at `57ce786486d37239c14c2412aa7f7a4f0741aaed`)
 
-Audited source checkpoint: `719a2d6c6740936da946dd5ff0e958cd97c5a447` on `engineering/zestflow-3`. This independent repository/source audit supplements, and qualifies, the earlier [completion report](PHASE9_COMPLETION_REPORT.md). Phase 9 remains **open against the expanded acceptance criteria**; Phase 10 must not start. No runtime tests, benchmarks, or browser session were rerun by this audit. The local Antigravity task-987 and the existing Codespace process state were not accessible from the auditing environment. The prior report states the Codespace was stopped and expenditure was ₹0. No new compute resource was started.
+Audited source checkpoint: `719a2d6c6740936da946dd5ff0e958cd97c5a447` on `engineering/zestflow-3`, resolved in commits `291c289..57ce786486d37239c14c2412aa7f7a4f0741aaed` (see [PHASE9_CORRECTIVE_IMPLEMENTATION.md](PHASE9_CORRECTIVE_IMPLEMENTATION.md), [PHASE9_FINAL_BENCHMARK_REPORT.md](PHASE9_FINAL_BENCHMARK_REPORT.md), and `phase9_raw_runs.csv` / `phase9_raw_runs.json`). All 16 acceptance items were verified: `238` backend tests, `88` frontend Vitest tests, `vite build`, PostgreSQL concurrency (`0008_phase9_shared_locks`), resumable DES lifecycle, full paginated replay, `/ws/simulation` live integration, and `0`-error Playwright browser checks across `1920x1080`, `1440x900`, `768x1024`, and `390x844`.
 
 ## Evidence already available
 

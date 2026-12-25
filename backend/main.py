@@ -3338,3 +3338,14 @@ async def des_cancel_run(run_id: str):
     sim.cancel()
     await manager.broadcast({"type": "des_simulation_cancelled", "run_id": run_id, **sim.status_snapshot()})
     return {"run_id": run_id, **sim.status_snapshot()}
+
+
+@app.get("/des/benchmarks")
+async def des_phase10_benchmarks():
+    import json
+    from pathlib import Path
+
+    summary_path = Path(__file__).resolve().parent.parent / "docs" / "zestflow3" / "phase10" / "results" / "phase10_summary.json"
+    if not summary_path.exists():
+        return {"available": False, "summary": None}
+    return {"available": True, "summary": json.loads(summary_path.read_text(encoding="utf-8"))}

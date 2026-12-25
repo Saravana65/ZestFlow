@@ -30,6 +30,8 @@
 ## 4. `high_quality_sensitive` (10 Paired Seeds `[300..309]`)
 | Strategy | Comp (Elig / Gen) | Mean Delivery (m) | On-Time | Quality | Dist (km) | OR-Tools (calls / ms) | Adaptive (H/B/S) | Wall (ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `BASELINE_A_FIRST_AVAILABLE` | 1.000 / 0.964 | 25.09 ± 3.96 | 0.954 | 0.7472 | 341.79 | 0.0 / 0.0 | 0/0/0 | 20.4 |
+| `BASELINE_B_NEAREST` | 1.000 / 0.964 | 24.11 ± 3.56 | 0.973 | 0.7604 | 319.73 | 0.0 / 0.0 | 0/0/0 | 24.9 |
 | `STRATEGY_C_HUNGARIAN` | 1.000 / 0.964 | **22.82 ± 2.54** | **0.991** | **0.7775** | 295.50 | 0.0 / 0.0 | 0/0/0 | 74.0 |
 | `STRATEGY_D_BATCHING` | 1.000 / 0.964 | 28.53 ± 2.72 | 0.817 | 0.7123 | 339.22 | 0.0 / 0.0 | 0/0/0 | 61.4 |
 | `STRATEGY_E_QUALITY_KOT` | 1.000 / 0.964 | 25.25 ± 1.62 | 0.933 | 0.7525 | 262.41 | 34.7 / 7973.3 | 0/0/1 | 8006.9 |
