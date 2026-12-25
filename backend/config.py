@@ -125,6 +125,7 @@ class Settings:
     environment_fallback_enabled: bool = True
     chaos_enabled: bool = True
     admin_api_key: str = ""
+    websocket_send_timeout_seconds: float = 0.5
     max_request_body_bytes: int = 262_144
     timezone: tzinfo = IST_TZ
 
@@ -266,6 +267,7 @@ def load_settings() -> Settings:
         ),
         chaos_enabled=_parse_bool(os.getenv("CHAOS_ENABLED"), True),
         admin_api_key=os.getenv("ADMIN_API_KEY", "").strip(),
+        websocket_send_timeout_seconds=float(os.getenv("WEBSOCKET_SEND_TIMEOUT_SECONDS", "0.5")),
         max_request_body_bytes=max(
             4096, int(os.getenv("MAX_REQUEST_BODY_BYTES", "262144"))
         ),
