@@ -14,9 +14,22 @@ async def _register_in_pg(registry: dict) -> None:
     if not db_url:
         return
     from database.pg_engine import PostgresEngineManager
+    from database.postgres_config import DatabaseSettings
     from database.ml_repository import MLRepository
 
-    mgr = PostgresEngineManager(db_url)
+    settings = DatabaseSettings(
+        backend="postgresql",
+        database_url=db_url,
+        test_database_url=db_url,
+        pool_size=5,
+        max_overflow=5,
+        pool_timeout_seconds=10.0,
+        pool_recycle_seconds=300,
+        connect_timeout_seconds=5.0,
+        echo_sql=False,
+        postgis_enabled=True,
+    )
+    mgr = PostgresEngineManager(settings)
     repo = MLRepository(mgr.engine)
     try:
         for key in ("rf_eta", "xgb_eta", "xgb_prep", "xgb_delay"):

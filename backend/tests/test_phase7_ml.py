@@ -153,9 +153,22 @@ async def test_postgres_ml_repository_persistence(tmp_path: Path) -> None:
         pytest.skip("PostgreSQL TEST_DATABASE_URL not configured")
 
     from database.pg_engine import PostgresEngineManager
+    from database.postgres_config import DatabaseSettings
     from database.ml_repository import MLRepository
 
-    mgr = PostgresEngineManager(pg_url)
+    settings = DatabaseSettings(
+        backend="postgresql",
+        database_url=pg_url,
+        test_database_url=pg_url,
+        pool_size=5,
+        max_overflow=5,
+        pool_timeout_seconds=10.0,
+        pool_recycle_seconds=300,
+        connect_timeout_seconds=5.0,
+        echo_sql=False,
+        postgis_enabled=True,
+    )
+    mgr = PostgresEngineManager(settings)
     repo = MLRepository(mgr.engine)
     try:
         await repo.register_model(
