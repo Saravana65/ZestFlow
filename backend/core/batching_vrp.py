@@ -60,7 +60,7 @@ class BatchOrder:
     deadline_mins: float = 35.0
     demand: int = 1
     service_mins: float = 1.5
-    max_detour_factor: float = 2.0
+    max_detour_factor: float = 3.5
     status: str = "PENDING"  # PENDING | PICKED_UP | DELIVERED | CANCELLED
     assigned_rider_id: Optional[str] = None
 
@@ -386,7 +386,7 @@ def _solve_ortools_vrp(
         routing.AddDisjunction([d_idx], unassigned_penalty)
 
     search_params = pywrapcp.DefaultRoutingSearchParameters()
-    search_params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PARALLEL_CHEAPEST_INSERTION
+    search_params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.AUTOMATIC
     search_params.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
     search_params.time_limit.FromMilliseconds(max(100, int(time_limit_seconds * 1000)))
 
