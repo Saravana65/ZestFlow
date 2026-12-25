@@ -327,9 +327,10 @@ class DiscreteEventSimulator:
         if rest.active_prep < rest.prep_capacity:
             rest.active_prep += 1
             order.prep_started_at_mins = self.clock_mins
+            order.prep_ready_at_mins = self.clock_mins + order.true_prep_mins
             self._transition_order(order, SimOrderState.PREPARING)
             rest.busy_mins += order.true_prep_mins
-            self.schedule(self.clock_mins + order.true_prep_mins, "PREP_COMPLETED", order_id=order.order_id, restaurant_id=rest.restaurant_id)
+            self.schedule(order.prep_ready_at_mins, "PREP_COMPLETED", order_id=order.order_id, restaurant_id=rest.restaurant_id)
         else:
             rest.prep_queue.append(order.order_id)
             rest.max_queue_len = max(rest.max_queue_len, len(rest.prep_queue))
@@ -390,7 +391,7 @@ class DiscreteEventSimulator:
         avail_riders = [r for r in self.riders.values() if r.state == SimRiderState.AVAILABLE]
         pending_orders = [
             o for o in self.orders.values()
-            if o.assigned_rider_id is None and o.state in (SimOrderState.ACCEPTED, SimOrderState.PREPARING, SimOrderState.READY)
+            if o.assigned_rider_id is None and o.state in (SimOrderState.PREPARING, SimOrderState.READY)
         ]
         if not avail_riders or not pending_orders:
             return
