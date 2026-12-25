@@ -108,7 +108,7 @@ def run_routing_benchmarks() -> list[dict[str, Any]]:
         alt_prep_ms = round((time.perf_counter() - t_alt0) * 1000.0, 2)
 
         ref_res = bidirectional_dijkstra(g, src, dst, cost_fn=dist_fn)
-        ref_dist = ref_res.total_distance_meters if ref_res.found else 0.0
+        ref_dist = ref_res.total_distance_meters if ref_res.path_found else 0.0
 
         algos = [
             ("dijkstra", lambda: dijkstra(g, src, dst)),
@@ -131,7 +131,7 @@ def run_routing_benchmarks() -> list[dict[str, Any]]:
             tracemalloc.stop()
             res = out[0] if isinstance(out, list) and out else out
             dist = getattr(res, "total_distance_meters", getattr(res, "total_distance_m", 0.0))
-            exp = getattr(res, "nodes_expanded", 0)
+            exp = getattr(res, "nodes_explored", getattr(res, "nodes_expanded", 0))
             gap = round(((dist - ref_dist) / ref_dist) * 100.0, 3) if ref_dist > 0 and dist > 0 else 0.0
             rows.append({
                 "nodes": len(g.nodes),

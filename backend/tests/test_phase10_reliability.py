@@ -35,8 +35,8 @@ def test_property_routing_astar_matches_dijkstra_and_nonnegative() -> None:
         dist_fn = make_edge_cost_fn(RoutingObjective.SHORTEST_DISTANCE)
         rd = bidirectional_dijkstra(g, "N0", "N14", cost_fn=dist_fn)
         ra = bidirectional_astar(g, "N0", "N14", objective=RoutingObjective.SHORTEST_DISTANCE, cost_fn=dist_fn)
-        assert rd.found == ra.found
-        if rd.found:
+        assert rd.path_found == ra.path_found
+        if rd.path_found:
             assert rd.total_distance_meters >= 0.0
             assert abs(rd.total_distance_meters - ra.total_distance_meters) < 1e-6
 
