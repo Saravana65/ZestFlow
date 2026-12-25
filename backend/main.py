@@ -32,6 +32,7 @@ from agents.traffic_provider import TomTomTrafficProvider, TrafficAPIBudgetGuard
 from agents.weather_provider import OpenMeteoWeatherProvider
 from agents.web_grounding import WebGroundingAgent
 from config import settings
+from services.websocket_manager import ConnectionManager
 from core.ai_budget import AIBudgetConfig, AIBudgetGuard
 from core.catalogue import catalogue_service
 from core.clustering import ClusteringConfig, ClusterOrderPoint, find_geographic_pool_candidates
@@ -134,31 +135,6 @@ from sim.state_machine import (
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("zestflow.api")
-
-
-class ConnectionManager:
-    """Manages active WebSocket simulation subscribers."""
-
-    def __init__(self) -> None:
-        self.active_connections: list[WebSocket] = []
-
-    async def connect(self, websocket: WebSocket) -> None:
-        await websocket.accept()
-        self.active_connections.append(websocket)
-
-    def disconnect(self, websocket: WebSocket) -> None:
-        if websocket in self.active_connections:
-            self.active_connections.remove(websocket)
-
-    async def broadcast(self, payload: dict[str, Any]) -> None:
-        stale: list[WebSocket] = []
-        for connection in list(self.active_connections):
-            try:
-                await connection.send_json(payload)
-            except Exception:
-                stale.append(connection)
-        for conn in stale:
-            self.disconnect(conn)
 
 
 cache_manager = SQLiteCacheManager(
@@ -328,7 +304,7 @@ engine = SimulationEngine(
         cooldown_seconds=settings.rerouting_cooldown_seconds,
     ),
 )
-manager = ConnectionManager()
+manager = ConnectionManager(send_timeout_seconds=settings.websocket_send_timeout_seconds)
 _simulation_task: Optional[asyncio.Task[None]] = None
 _env_refresh_task: Optional[asyncio.Task[None]] = None
 
@@ -2236,9 +2212,9 @@ async def websocket_simulation(websocket: WebSocket) -> None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    await manager.connect(websocket)
+    if not await manager.connect(websocket, engine.get_snapshot()):
+        return
     try:
-        await websocket.send_json(engine.get_snapshot())
         while True:
             message = await websocket.receive_text()
             if message.strip().upper() == "RESET":
@@ -2246,14 +2222,17 @@ async def websocket_simulation(websocket: WebSocket) -> None:
                 try:
                     _enforce_chaos_guard(ws_admin_key)
                 except HTTPException as exc:
-                    await websocket.send_json({"type": "error", "detail": exc.detail})
+                    if not await manager.send(websocket, {"type": "error", "detail": exc.detail}):
+                        break
                     continue
                 _idempotency_cache.clear()
                 await engine.reset()
                 await manager.broadcast(engine.get_snapshot())
     except WebSocketDisconnect:
-        manager.disconnect(websocket)
+        pass
     except Exception:
+        logger.exception("Simulation WebSocket failed")
+    finally:
         manager.disconnect(websocket)
 
 from checkout import BeforeDispatchUnavailable, routes
