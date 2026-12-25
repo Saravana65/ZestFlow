@@ -191,3 +191,18 @@ class DynamicETAEngine:
             remaining_transit_mins=round(remaining_transit_mins, 2),
             handover_mins=round(handover, 2),
         )
+
+    def compute_ml_enhanced_eta(
+        self,
+        features: dict[str, Any],
+        *,
+        mode: str = "AUTO",
+        service: Any = None,
+    ) -> dict[str, Any]:
+        """Integrate verified Phase 7 ML ETA prediction with explicit rule-based fallback."""
+        from dataclasses import asdict
+        from core.ml_inference import ETAPredictionMode, ml_inference_service
+
+        svc = service or ml_inference_service
+        res = svc.predict_single(features, mode=ETAPredictionMode(mode))
+        return asdict(res)

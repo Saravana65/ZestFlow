@@ -2878,3 +2878,176 @@ async def websocket_simulation(websocket: WebSocket) -> None:
 
 from checkout import BeforeDispatchUnavailable, routes
 app.include_router(routes(engine, catalogue_service, _ground_and_create_order, cancel_order, create_order_review, settings))
+
+
+# ---------------------------------------------------------------------------
+# Phase 7: Predictive ML, Intelligent ETA & Model Monitoring Endpoints
+# ---------------------------------------------------------------------------
+class MLPredictETARequest(BaseModel):
+    order_id: Optional[str] = None
+    mode: str = Field(default="AUTO", pattern="^(AUTO|RULE_BASED|RANDOM_FOREST|XGBOOST)$")
+    road_distance_km: float = Field(default=2.5, ge=0.0, le=100.0)
+    rider_to_rest_km: float = Field(default=1.0, ge=0.0, le=50.0)
+    baseline_routing_eta_mins: float = Field(default=10.0, ge=0.0, le=180.0)
+    estimated_prep_mins: float = Field(default=10.0, ge=0.0, le=120.0)
+    restaurant_hist_prep_std: float = Field(default=2.0, ge=0.0, le=30.0)
+    rider_avg_speed_kmh: float = Field(default=22.0, ge=1.0, le=80.0)
+    traffic_multiplier: float = Field(default=1.1, ge=0.5, le=5.0)
+    hour_of_day: float = Field(default=13.0, ge=0.0, le=23.0)
+    day_of_week: float = Field(default=2.0, ge=0.0, le=6.0)
+    is_weekend: float = Field(default=0.0, ge=0.0, le=1.0)
+    is_peak_hour: float = Field(default=1.0, ge=0.0, le=1.0)
+    batch_size: float = Field(default=1.0, ge=1.0, le=10.0)
+    route_stop_count: float = Field(default=2.0, ge=2.0, le=20.0)
+    estimated_detour_km: float = Field(default=0.0, ge=0.0, le=50.0)
+    rider_active_load: float = Field(default=0.0, ge=0.0, le=10.0)
+    quoted_sla_mins: float = Field(default=26.0, ge=1.0, le=240.0)
+    vehicle_type: str = "BIKE"
+    weather_condition: str = "CLEAR"
+    food_category: str = "BIRYANI"
+    persist: bool = True
+
+
+class MLPredictBatchRequest(BaseModel):
+    mode: str = Field(default="AUTO", pattern="^(AUTO|RULE_BASED|RANDOM_FOREST|XGBOOST)$")
+    items: list[MLPredictETARequest] = Field(..., min_length=1, max_length=200)
+
+
+@app.post("/ml/predict-eta")
+async def ml_predict_eta(req: MLPredictETARequest):
+    from dataclasses import asdict
+    from core.ml_inference import ETAPredictionMode, ml_inference_service
+    from database.ml_repository import MLRepository
+
+    feat = req.model_dump(exclude={"order_id", "mode", "persist"})
+    mode = ETAPredictionMode(req.mode)
+    res = await asyncio.to_thread(ml_inference_service.predict_single, feat, mode=mode)
+    out = asdict(res)
+    out["order_id"] = req.order_id
+    out["persisted"] = False
+
+    if req.persist and pg_engine_manager is not None:
+        repo = MLRepository(pg_engine_manager.engine)
+        log_id = await repo.log_prediction(
+            order_id=req.order_id,
+            model_version=res.model_version,
+            prediction_source=res.prediction_source,
+            predicted_eta_mins=res.predicted_eta_mins,
+            eta_lower_mins=res.eta_lower_mins,
+            eta_upper_mins=res.eta_upper_mins,
+            predicted_prep_mins=res.predicted_prep_mins,
+            delay_risk_prob=res.delay_risk_prob,
+            delay_risk_label=res.delay_risk_label,
+            rule_based_eta_mins=res.rule_based_eta_mins,
+            fallback_used=res.fallback_used,
+            latency_ms=res.latency_ms,
+            is_synthetic_trained=res.is_synthetic_trained,
+        )
+        out["persisted"] = True
+        out["prediction_log_id"] = log_id
+    return out
+
+
+@app.post("/ml/predict-batch")
+async def ml_predict_batch(req: MLPredictBatchRequest):
+    from dataclasses import asdict
+    from core.ml_inference import ETAPredictionMode, ml_inference_service
+
+    mode = ETAPredictionMode(req.mode)
+    feats = [item.model_dump(exclude={"order_id", "mode", "persist"}) for item in req.items]
+    results = await asyncio.to_thread(ml_inference_service.predict_batch, feats, mode=mode)
+    return {
+        "count": len(results),
+        "predictions": [
+            {**asdict(r), "order_id": item.order_id}
+            for r, item in zip(results, req.items)
+        ],
+    }
+
+
+@app.post("/ml/predict-prep")
+async def ml_predict_prep(req: MLPredictETARequest):
+    from core.ml_inference import ETAPredictionMode, ml_inference_service
+
+    feat = req.model_dump(exclude={"order_id", "mode", "persist"})
+    res = await asyncio.to_thread(ml_inference_service.predict_single, feat, mode=ETAPredictionMode(req.mode))
+    return {
+        "order_id": req.order_id,
+        "predicted_prep_mins": res.predicted_prep_mins,
+        "baseline_estimated_prep_mins": req.estimated_prep_mins,
+        "model_version": res.model_version,
+        "is_synthetic_trained": res.is_synthetic_trained,
+        "fallback_used": res.fallback_used,
+    }
+
+
+@app.post("/ml/predict-delay-risk")
+async def ml_predict_delay_risk(req: MLPredictETARequest):
+    from core.ml_inference import ETAPredictionMode, ml_inference_service
+
+    feat = req.model_dump(exclude={"order_id", "mode", "persist"})
+    res = await asyncio.to_thread(ml_inference_service.predict_single, feat, mode=ETAPredictionMode(req.mode))
+    return {
+        "order_id": req.order_id,
+        "delay_risk_prob": res.delay_risk_prob,
+        "delay_risk_label": res.delay_risk_label,
+        "predicted_eta_mins": res.predicted_eta_mins,
+        "quoted_sla_mins": req.quoted_sla_mins,
+        "model_version": res.model_version,
+        "is_synthetic_trained": res.is_synthetic_trained,
+    }
+
+
+@app.get("/ml/models")
+async def ml_models_info():
+    from core.ml_inference import ml_inference_service
+    from database.ml_repository import MLRepository
+
+    ml_inference_service.load()
+    db_models = []
+    if pg_engine_manager is not None:
+        repo = MLRepository(pg_engine_manager.engine)
+        db_models = await repo.list_models()
+    return {
+        "active_registry": {
+            "version": ml_inference_service._registry.get("version"),
+            "dataset_version": ml_inference_service._registry.get("dataset_version"),
+            "dataset_provenance": ml_inference_service._registry.get("dataset_provenance"),
+            "is_synthetic": ml_inference_service._registry.get("is_synthetic", True),
+            "selected_eta_algorithm": ml_inference_service._registry.get("selected_eta_algorithm"),
+            "top_feature_importance": ml_inference_service._registry.get("top_feature_importance", []),
+        },
+        "db_registered_models": db_models,
+    }
+
+
+@app.get("/ml/models/comparison")
+async def ml_models_comparison():
+    from core.ml_inference import ml_inference_service
+
+    ml_inference_service.load()
+    metrics = ml_inference_service._registry.get("metrics", {})
+    return {
+        "is_synthetic_trained": True,
+        "eta_regression": metrics.get("eta_regression", {}),
+        "prep_regression": metrics.get("prep_regression", {}),
+        "delay_classification": metrics.get("delay_classification", {}),
+    }
+
+
+@app.get("/ml/predictions/history")
+async def ml_predictions_history(limit: int = Query(default=25, ge=1, le=200)):
+    from database.ml_repository import MLRepository
+
+    if pg_engine_manager is None:
+        return {"backend": "sqlite", "predictions": []}
+    repo = MLRepository(pg_engine_manager.engine)
+    rows = await repo.list_predictions(limit=limit)
+    return {"backend": "postgresql", "predictions": rows}
+
+
+@app.get("/ml/health")
+async def ml_health():
+    from core.ml_inference import ml_inference_service
+
+    return ml_inference_service.health_summary()

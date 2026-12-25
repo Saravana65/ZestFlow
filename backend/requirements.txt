@@ -16,3 +16,6 @@ alembic
 geoalchemy2
 ortools
 scipy
+scikit-learn
+xgboost
+joblib
