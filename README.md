@@ -9,7 +9,7 @@ ZestFlow simulates campus food delivery with a student ordering experience and a
 - Campus Food Pooling compares eligible shared trips with dedicated plans.
 - Timely Ordering uses Reverse KOT to calculate kitchen release from the requested arrival.
 - Dynamic ETA recomputes remaining work using preparation, travel and stop state.
-- Adaptive routing chooses A* or GBFS by active zone load, with Dijkstra as a reference.
+- Adaptive routing chooses A* or GBFS by active zone load, with Dijkstra as a reference; ZestFlow 3.0 Phase 3 (`engineering/zestflow-3`) adds Bidirectional Dijkstra/A*, Yen's K-shortest paths, ALT landmark routing, multi-objective/FIFO time-dependent cost models, and PostGIS road-network snapping.
 - Live-Pulse weights eligible reviews over a rolling 48-hour window.
 
 The customer app uses Expo, React Native Web and TypeScript. The engineering interface uses React and Vite. FastAPI supports the simulation and customer APIs, with SQLite compatibility retained and PostgreSQL 16.4 + PostGIS 3.4.3 persistence, Alembic migrations, and GiST spatial queries verified in ZestFlow 3.0 Phase 2 (`engineering/zestflow-3`). MapLibre, OpenStreetMap and OpenFreeMap are used for browser mapping where available.
