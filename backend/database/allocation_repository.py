@@ -53,6 +53,20 @@ class AllocationRepository:
             )
             for pair in result.assignments:
                 aid = f"asgn_{uuid.uuid4().hex[:12]}"
+                await session.execute(
+                    text(
+                        "INSERT INTO active_rider_locks (rider_id, owner_type, owner_id) "
+                        "VALUES (:rid, 'ALLOCATION', :aid)"
+                    ),
+                    {"rid": pair.rider_id, "aid": aid},
+                )
+                await session.execute(
+                    text(
+                        "INSERT INTO active_order_locks (order_id, owner_type, owner_id) "
+                        "VALUES (:oid, 'ALLOCATION', :aid)"
+                    ),
+                    {"oid": pair.order_id, "aid": aid},
+                )
                 bd_json = json.dumps(
                     {
                         "pickup_travel_mins": pair.breakdown.pickup_travel_mins,
@@ -107,7 +121,7 @@ class AllocationRepository:
                 UPDATE rider_assignments
                 SET status = 'CANCELLED', updated_at = NOW()
                 WHERE order_id = :oid AND status = 'ASSIGNED'
-                RETURNING assignment_id
+                RETURNING assignment_id, rider_id
                 """
             ),
             {"oid": order_id},
@@ -116,6 +130,14 @@ class AllocationRepository:
         if row is None:
             await session.rollback()
             return False
+        await session.execute(
+            text("DELETE FROM active_order_locks WHERE order_id = :oid AND owner_id = :aid"),
+            {"oid": order_id, "aid": row[0]},
+        )
+        await session.execute(
+            text("DELETE FROM active_rider_locks WHERE rider_id = :rid AND owner_id = :aid"),
+            {"rid": row[1], "aid": row[0]},
+        )
         await session.execute(
             text("INSERT INTO assignment_events (assignment_id, event_type, detail) VALUES (:aid, 'CANCELLED', :d)"),
             {"aid": row[0], "d": reason},

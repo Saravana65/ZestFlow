@@ -33,6 +33,21 @@ class BatchingRepository:
                 batch_ids.append(bid)
                 await session.execute(
                     text(
+                        "INSERT INTO active_rider_locks (rider_id, owner_type, owner_id) "
+                        "VALUES (:rid, 'BATCH', :bid)"
+                    ),
+                    {"rid": route.rider_id, "bid": bid},
+                )
+                for oid in route.order_ids:
+                    await session.execute(
+                        text(
+                            "INSERT INTO active_order_locks (order_id, owner_type, owner_id) "
+                            "VALUES (:oid, 'BATCH', :bid)"
+                        ),
+                        {"oid": oid, "bid": bid},
+                    )
+                await session.execute(
+                    text(
                         """
                         INSERT INTO delivery_batches (
                             batch_id, strategy, rider_id, route_version, status,
@@ -86,6 +101,38 @@ class BatchingRepository:
             raise DuplicateBatchAssignmentError(
                 "Concurrent or duplicate active batch assignment rejected"
             ) from exc
+
+    async def release_batch(
+        self,
+        session: AsyncSession,
+        batch_id: str,
+        *,
+        status: str = "COMPLETED",
+    ) -> bool:
+        res = await session.execute(
+            text(
+                "UPDATE delivery_batches SET status = :st WHERE batch_id = :bid AND status = 'ACTIVE' RETURNING rider_id"
+            ),
+            {"st": status, "bid": batch_id},
+        )
+        row = res.first()
+        if row is None:
+            await session.rollback()
+            return False
+        await session.execute(
+            text("UPDATE delivery_batch_orders SET status = :st WHERE batch_id = :bid"),
+            {"st": status, "bid": batch_id},
+        )
+        await session.execute(
+            text("DELETE FROM active_rider_locks WHERE rider_id = :rid AND owner_id = :bid"),
+            {"rid": row[0], "bid": batch_id},
+        )
+        await session.execute(
+            text("DELETE FROM active_order_locks WHERE owner_id = :bid"),
+            {"bid": batch_id},
+        )
+        await session.commit()
+        return True
 
     async def list_batches(self, session: AsyncSession, limit: int = 20) -> list[dict[str, Any]]:
         rows = (

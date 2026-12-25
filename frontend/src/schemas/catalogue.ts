@@ -57,6 +57,9 @@ export const RestaurantSummarySchema = z.strictObject({
   review_tags: z.array(z.string()),
   is_demo_catalogue: z.boolean(),
   review_summary: ReviewSummaryResponseSchema.nullable().optional(),
+  starting_price_inr: z.number().nullable().optional(),
+  is_veg_only: z.boolean().nullable().optional(),
+  available_menu_count: z.int().min(0).nullable().optional(),
 });
 
 export const RestaurantsListResponseSchema = z.strictObject({

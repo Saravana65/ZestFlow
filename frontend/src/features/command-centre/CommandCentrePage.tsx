@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -8,10 +8,14 @@ import {
   Flame,
   Gauge,
   Map as MapIcon,
+  Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   Server,
   ShieldAlert,
+  Square,
+  Wifi,
 } from 'lucide-react';
 
 type CommandTab = 'overview' | 'map' | 'sim-lab' | 'quality' | 'ml-health';
@@ -44,6 +48,8 @@ interface ReplayEvent {
   order_id?: string | null;
   rider_id?: string | null;
   restaurant_id?: string | null;
+  lat?: number | null;
+  lon?: number | null;
 }
 
 const STRATEGIES = [
@@ -60,6 +66,8 @@ const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ||
   'http://localhost:8000';
 
+const WS_BASE = API_BASE.replace(/^http/, 'ws');
+
 export function CommandCentrePage() {
   const [activeTab, setActiveTab] = useState<CommandTab>('overview');
   const [health, setHealth] = useState<Record<string, unknown> | null>(null);
@@ -70,19 +78,29 @@ export function CommandCentrePage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Simulation Lab state
+  // Live WebSocket state
+  const [wsConnected, setWsConnected] = useState(false);
+  const [wsMessages, setWsMessages] = useState<Array<{ id: string; type: string; summary: string }>>([]);
+  const wsSeenRef = useRef<Set<string>>(new Set());
+
+  // Simulation Lab & Background Lifecycle state
   const [selScenario, setSelScenario] = useState('weekday_lunch');
   const [selStrategy, setSelStrategy] = useState<string>('STRATEGY_G_ADAPTIVE');
   const [selSeed, setSelSeed] = useState(301);
   const [selDuration, setSelDuration] = useState(60);
+  const [selSpeed, setSelSpeed] = useState(5.0);
   const [simRunning, setSimRunning] = useState(false);
+  const [activeBgRunId, setActiveBgRunId] = useState<string | null>(null);
+  const [activeBgStatus, setActiveBgStatus] = useState<Record<string, unknown> | null>(null);
   const [lastRun, setLastRun] = useState<Record<string, unknown> | null>(null);
   const [compareData, setCompareData] = useState<Record<string, unknown> | null>(null);
 
-  // Replay state
+  // Full Paginated Replay & Playback state
   const [replayEvents, setReplayEvents] = useState<ReplayEvent[]>([]);
   const [replayTotal, setReplayTotal] = useState(0);
   const [replayStep, setReplayStep] = useState(0);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replayFilter, setReplayFilter] = useState<string>('ALL');
 
   // ML Predictor state
   const [mlDistKm, setMlDistKm] = useState(3.2);
@@ -126,6 +144,85 @@ export function CommandCentrePage() {
     void loadDashboardData();
   }, [loadDashboardData]);
 
+  // Genuine WebSocket subscription to /ws/simulation with deduplication & bounded buffer
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let alive = true;
+    try {
+      ws = new WebSocket(`${WS_BASE}/ws/simulation`);
+      ws.onopen = () => {
+        if (alive) setWsConnected(true);
+      };
+      ws.onclose = () => {
+        if (alive) setWsConnected(false);
+      };
+      ws.onmessage = (ev) => {
+        if (!alive) return;
+        try {
+          const data = JSON.parse(String(ev.data)) as Record<string, unknown>;
+          const mType = String(data.type || 'snapshot');
+          if (!mType.startsWith('des_')) return;
+          const sig = `${mType}:${String(data.run_id || '')}:${String(data.events_processed || '')}:${String(data.lifecycle_state || '')}`;
+          if (wsSeenRef.current.has(sig)) return;
+          wsSeenRef.current.add(sig);
+          if (data.run_id && data.run_id === activeBgRunId) {
+            setActiveBgStatus(data);
+            if (mType === 'des_simulation_completed') {
+              void loadDashboardData();
+            }
+          }
+          setWsMessages((prev) => [
+            { id: sig, type: mType, summary: `run=${String(data.run_id || '-')} clock=${String(data.clock_mins ?? '-')}m state=${String(data.lifecycle_state ?? mType)}` },
+            ...prev.slice(0, 49),
+          ]);
+        } catch {
+          // ignore malformed non-JSON messages
+        }
+      };
+    } catch {
+      setWsConnected(false);
+    }
+    return () => {
+      alive = false;
+      ws?.close();
+    };
+  }, [activeBgRunId, loadDashboardData]);
+
+  // Full paginated replay retrieval (fetches all pages, not capped at 500)
+  const loadFullReplay = useCallback(async (runId: string) => {
+    const allEvents: ReplayEvent[] = [];
+    let offset = 0;
+    const limit = 500;
+    let total = 0;
+    while (offset < 25_000) {
+      const rep = await fetch(`${API_BASE}/des/runs/${runId}/replay?offset=${offset}&limit=${limit}`);
+      if (!rep.ok) break;
+      const rj = await rep.json();
+      const pageEvents = (rj.events || []) as ReplayEvent[];
+      total = Number(rj.total_events ?? pageEvents.length);
+      allEvents.push(...pageEvents);
+      if (!rj.has_more || pageEvents.length === 0) break;
+      offset += pageEvents.length;
+    }
+    setReplayEvents(allEvents);
+    setReplayTotal(total || allEvents.length);
+    setReplayStep(Math.min(25, allEvents.length));
+  }, []);
+
+  useEffect(() => {
+    if (!replayPlaying) return;
+    const timer = window.setInterval(() => {
+      setReplayStep((s) => {
+        if (s >= replayEvents.length) {
+          setReplayPlaying(false);
+          return s;
+        }
+        return s + 1;
+      });
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [replayPlaying, replayEvents.length]);
+
   const handleRunSimulation = async () => {
     setSimRunning(true);
     setErrorMsg(null);
@@ -138,28 +235,58 @@ export function CommandCentrePage() {
           strategy: selStrategy,
           seed: selSeed,
           duration_mins: selDuration,
+          speed_multiplier: selSpeed,
           persist: true,
         }),
       });
-      if (!res.ok) {
-        throw new Error(`Simulation failed (${res.status})`);
-      }
+      if (!res.ok) throw new Error(`Simulation failed (${res.status})`);
       const data = await res.json();
       setLastRun(data);
       if (data.persisted && data.run_id) {
-        const rep = await fetch(`${API_BASE}/des/runs/${data.run_id}/replay?offset=0&limit=500`);
-        if (rep.ok) {
-          const rj = await rep.json();
-          setReplayEvents(rj.events || []);
-          setReplayTotal(rj.total_events || 0);
-          setReplayStep(Math.min(15, (rj.events || []).length));
-        }
+        await loadFullReplay(String(data.run_id));
       }
       void loadDashboardData();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Simulation execution error');
     } finally {
       setSimRunning(false);
+    }
+  };
+
+  const handleStartBackground = async () => {
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`${API_BASE}/des/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scenario_id: selScenario,
+          strategy: selStrategy,
+          seed: selSeed,
+          duration_mins: selDuration,
+          speed_multiplier: selSpeed,
+          persist: true,
+        }),
+      });
+      if (!res.ok) throw new Error(`Background start failed (${res.status})`);
+      const data = await res.json();
+      setActiveBgRunId(String(data.run_id));
+      setActiveBgStatus(data.status as Record<string, unknown>);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Background start error');
+    }
+  };
+
+  const handleLifecycleAction = async (action: 'pause' | 'resume' | 'stop' | 'cancel') => {
+    if (!activeBgRunId) return;
+    try {
+      const res = await fetch(`${API_BASE}/des/runs/${activeBgRunId}/${action}`, { method: 'POST' });
+      if (res.ok) {
+        setActiveBgStatus(await res.json());
+        if (action === 'cancel' || action === 'stop') setActiveBgRunId(null);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `Lifecycle ${action} failed`);
     }
   };
 
@@ -172,7 +299,7 @@ export function CommandCentrePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           scenario_id: selScenario,
-          strategies: ['BASELINE_B_NEAREST', 'STRATEGY_C_HUNGARIAN', 'STRATEGY_F_INTEGRATED_ML', 'STRATEGY_G_ADAPTIVE'],
+          strategies: [...STRATEGIES],
           seeds: [selSeed, selSeed + 1, selSeed + 2],
         }),
       });
@@ -209,7 +336,11 @@ export function CommandCentrePage() {
   };
 
   const activeMetrics = (lastRun?.metrics as Record<string, unknown> | undefined) ?? runs[0]?.metrics;
-  const visibleEvents = useMemo(() => replayEvents.slice(0, replayStep), [replayEvents, replayStep]);
+  const visibleEvents = useMemo(() => {
+    const slice = replayEvents.slice(0, replayStep);
+    if (replayFilter === 'ALL') return slice;
+    return slice.filter((e) => e.event_type === replayFilter);
+  }, [replayEvents, replayStep, replayFilter]);
 
   const etaModels = (mlComparison?.eta_regression as Record<string, Record<string, unknown>> | undefined) ?? {};
   const mlHealth = (health?.ml as Record<string, unknown> | undefined) ?? {};
@@ -219,7 +350,6 @@ export function CommandCentrePage() {
       aria-label="ZestFlow 3.0 Fleet Command Centre"
       className="min-h-[82vh] rounded-2xl border border-slate-800 bg-[#0B1120] text-slate-100 shadow-2xl"
     >
-      {/* Top Ops Header */}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-6 py-4">
         <div>
           <div className="flex items-center gap-2.5">
@@ -236,7 +366,17 @@ export function CommandCentrePage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium border ${
+              wsConnected
+                ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
+                : 'border-slate-700 bg-slate-900 text-slate-400'
+            }`}
+          >
+            <Wifi className="h-3 w-3" />
+            WS: {wsConnected ? 'Live' : 'Offline'}
+          </span>
           <span
             className={`rounded-md px-2.5 py-1 text-xs font-medium border ${
               health?.postgres_connected
@@ -257,7 +397,6 @@ export function CommandCentrePage() {
         </div>
       </header>
 
-      {/* Navigation Tabs */}
       <nav aria-label="Command Centre Sections" className="flex flex-wrap gap-1 border-b border-slate-800 bg-slate-900/50 px-6 py-2">
         {(
           [
@@ -324,7 +463,7 @@ export function CommandCentrePage() {
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
               <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
                 <Activity className="h-4 w-4 text-cyan-400" />
-                Recent Persisted Simulation Runs (PostgreSQL)
+                Recent Persisted Simulation Runs (PostgreSQL) — Click a Run ID to Load Full Replay
               </h2>
               {runs.length === 0 ? (
                 <p className="text-xs text-slate-400">No persisted runs found yet. Launch a run in Simulation Lab.</p>
@@ -345,7 +484,17 @@ export function CommandCentrePage() {
                     <tbody className="divide-y divide-slate-800/70">
                       {runs.slice(0, 8).map((r) => (
                         <tr key={r.run_id} className="hover:bg-slate-800/30">
-                          <td className="py-2 pr-4 font-mono text-cyan-300">{r.run_id}</td>
+                          <td className="py-2 pr-4 font-mono">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void loadFullReplay(r.run_id).then(() => setActiveTab('map'));
+                              }}
+                              className="text-cyan-300 underline hover:text-cyan-200"
+                            >
+                              {r.run_id}
+                            </button>
+                          </td>
                           <td className="py-2 pr-4">{r.scenario_id}</td>
                           <td className="py-2 pr-4 text-slate-300">{r.strategy}</td>
                           <td className="py-2 pr-4">
@@ -367,43 +516,62 @@ export function CommandCentrePage() {
         {activeTab === 'map' && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <div className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-slate-200">
-                  Synthetic Campus Dispatch &amp; Replay Map
+                  Synthetic Campus Dispatch &amp; Full Event Replay
                 </h2>
-                <span className="text-xs text-slate-400">
-                  Events: {visibleEvents.length} / {replayTotal}
-                </span>
+                <div className="flex items-center gap-2 text-xs">
+                  <select
+                    aria-label="Filter event type"
+                    value={replayFilter}
+                    onChange={(e) => setReplayFilter(e.target.value)}
+                    className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs"
+                  >
+                    {['ALL', 'ORDER_ARRIVAL', 'PREP_COMPLETED', 'PICKUP_COMPLETED', 'DELIVERY_COMPLETED', 'ORDER_CANCELLED'].map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                  <span className="text-slate-400">
+                    Loaded: {replayEvents.length} / {replayTotal}
+                  </span>
+                </div>
               </div>
               <svg viewBox="0 0 600 320" className="h-72 w-full rounded-lg border border-slate-800 bg-[#070B14]" role="img" aria-label="Synthetic fleet topology map">
                 <g stroke="#1E293B" strokeWidth="1">
                   {[80, 160, 240].map((y) => <line key={y} x1="0" y1={y} x2="600" y2={y} />)}
                   {[120, 240, 360, 480].map((x) => <line key={x} x1={x} y1="0" x2={x} y2="320" />)}
                 </g>
-                {/* Synthetic restaurant hubs */}
-                {[
-                  { id: 'R1', x: 140, y: 95 },
-                  { id: 'R2', x: 310, y: 145 },
-                  { id: 'R3', x: 455, y: 105 },
-                  { id: 'R4', x: 230, y: 235 },
-                ].map((hub) => (
-                  <g key={hub.id}>
-                    <circle cx={hub.x} cy={hub.y} r="9" fill="#0EA5E9" fillOpacity="0.25" stroke="#38BDF8" strokeWidth="2" />
-                    <text x={hub.x + 12} y={hub.y + 4} fill="#BAE6FD" fontSize="11">{hub.id}</text>
-                  </g>
-                ))}
-                {/* Replay event markers */}
-                {visibleEvents.slice(-18).map((ev, idx) => {
-                  const cx = 70 + ((ev.seq * 47) % 470);
-                  const cy = 55 + ((ev.seq * 73) % 210);
-                  const col = ev.event_type === 'DELIVERY_COMPLETED' ? '#34D399' : ev.event_type === 'ORDER_CANCELLED' ? '#F87171' : '#FBBF24';
-                  return <circle key={`${ev.seq}-${idx}`} cx={cx} cy={cy} r="4.5" fill={col} opacity="0.9" />;
+                {visibleEvents.slice(-30).map((ev, idx) => {
+                  const hasCoord = typeof ev.lat === 'number' && typeof ev.lon === 'number';
+                  const cx = hasCoord ? Math.max(20, Math.min(580, 300 + ((ev.lon! - 78.625) / 0.025) * 260)) : 70 + ((ev.seq * 47) % 470);
+                  const cy = hasCoord ? Math.max(20, Math.min(300, 160 - ((ev.lat! - 17.515) / 0.025) * 140)) : 55 + ((ev.seq * 73) % 210);
+                  const col = ev.event_type === 'DELIVERY_COMPLETED' ? '#34D399' : ev.event_type === 'PICKUP_COMPLETED' ? '#38BDF8' : ev.event_type === 'ORDER_CANCELLED' ? '#F87171' : '#FBBF24';
+                  return <circle key={`${ev.seq}-${idx}`} cx={cx} cy={cy} r={hasCoord ? 5.5 : 4} fill={col} opacity="0.9" />;
                 })}
               </svg>
-              <div className="mt-3 flex items-center gap-3">
-                <label htmlFor="replay-scrubber" className="text-xs text-slate-400">Replay Step:</label>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReplayPlaying((p) => !p)}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs hover:bg-slate-800"
+                >
+                  {replayPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                  {replayPlaying ? 'Pause' : 'Play'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplayPlaying(false);
+                    setReplayStep(0);
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs hover:bg-slate-800"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Reset
+                </button>
                 <input
                   id="replay-scrubber"
+                  aria-label="Replay timeline scrubber"
                   type="range"
                   min={0}
                   max={Math.max(1, replayEvents.length)}
@@ -416,12 +584,12 @@ export function CommandCentrePage() {
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <h2 className="mb-3 text-sm font-semibold text-slate-200">Bounded Event Stream</h2>
+              <h2 className="mb-3 text-sm font-semibold text-slate-200">Bounded Event Stream ({visibleEvents.length})</h2>
               <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1 text-xs">
                 {visibleEvents.length === 0 ? (
-                  <p className="text-slate-400">Run a simulation in Simulation Lab to stream replay events.</p>
+                  <p className="text-slate-400">Run a simulation or click a Run ID in Overview to replay events.</p>
                 ) : (
-                  visibleEvents.slice(-20).reverse().map((ev) => (
+                  visibleEvents.slice(-30).reverse().map((ev) => (
                     <div key={ev.seq} className="flex items-center justify-between rounded border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
                       <span className="font-mono text-cyan-300">#{ev.seq} {ev.event_type}</span>
                       <span className="tabular-nums text-slate-400">{ev.ts_mins.toFixed(1)}m</span>
@@ -435,7 +603,7 @@ export function CommandCentrePage() {
 
         {activeTab === 'sim-lab' && (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-800 bg-slate-900/60 p-4 md:grid-cols-4">
+            <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-800 bg-slate-900/60 p-4 md:grid-cols-5">
               <div>
                 <label htmlFor="des-scenario" className="block text-xs text-slate-400 mb-1">Scenario</label>
                 <select
@@ -482,7 +650,21 @@ export function CommandCentrePage() {
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
                 />
               </div>
-              <div className="md:col-span-4 flex flex-wrap gap-3 pt-1">
+              <div>
+                <label htmlFor="des-speed" className="block text-xs text-slate-400 mb-1">Speed (x)</label>
+                <input
+                  id="des-speed"
+                  type="number"
+                  step={0.5}
+                  min={0.5}
+                  max={50}
+                  value={selSpeed}
+                  onChange={(e) => setSelSpeed(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                />
+              </div>
+
+              <div className="md:col-span-5 flex flex-wrap gap-2.5 pt-1">
                 <button
                   type="button"
                   disabled={simRunning}
@@ -494,15 +676,47 @@ export function CommandCentrePage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => void handleStartBackground()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                >
+                  Start Live Lifecycle
+                </button>
+                {activeBgRunId && (
+                  <>
+                    <button type="button" onClick={() => void handleLifecycleAction('pause')} className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 px-3 py-2 text-xs text-amber-300"><Pause className="h-3.5 w-3.5" /> Pause</button>
+                    <button type="button" onClick={() => void handleLifecycleAction('resume')} className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 px-3 py-2 text-xs text-emerald-300"><Play className="h-3.5 w-3.5" /> Resume</button>
+                    <button type="button" onClick={() => void handleLifecycleAction('stop')} className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-3 py-2 text-xs text-rose-300"><Square className="h-3.5 w-3.5" /> Stop</button>
+                  </>
+                )}
+                <button
+                  type="button"
                   disabled={simRunning}
                   onClick={() => void handleCompareStrategies()}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
                 >
                   <BarChart3 className="h-3.5 w-3.5" />
-                  Paired 3-Seed Strategy Comparison
+                  Paired 3-Seed All-7 Comparison
                 </button>
               </div>
             </div>
+
+            {activeBgStatus && (
+              <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-3 text-xs flex flex-wrap justify-between gap-2">
+                <span>Live Background Run: <strong className="font-mono text-cyan-300">{activeBgRunId || 'completed'}</strong></span>
+                <span>State: <strong>{String(activeBgStatus.lifecycle_state ?? 'RUNNING')}</strong> • Clock: {String(activeBgStatus.clock_mins ?? 0)}m ({String(activeBgStatus.progress_pct ?? 0)}%)</span>
+              </div>
+            )}
+
+            {wsMessages.length > 0 && (
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs">
+                <h3 className="mb-1.5 font-semibold text-slate-300">Live WebSocket Lifecycle Stream</h3>
+                <div className="max-h-28 overflow-y-auto space-y-1 font-mono text-[11px] text-slate-400">
+                  {wsMessages.slice(0, 8).map((m) => (
+                    <div key={m.id}>{m.type}: {m.summary}</div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {compareData && (
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
