@@ -92,31 +92,41 @@ def chronological_split(
     return ordered.iloc[:i_train].copy(), ordered.iloc[i_train:i_val].copy(), ordered.iloc[i_val:].copy()
 
 
+DEFAULT_FEATURE_VALUES: dict[str, Any] = {
+    "road_distance_km": 2.5,
+    "rider_to_rest_km": 1.0,
+    "baseline_routing_eta_mins": 10.0,
+    "estimated_prep_mins": 10.0,
+    "restaurant_hist_prep_std": 2.0,
+    "rider_avg_speed_kmh": 22.0,
+    "traffic_multiplier": 1.1,
+    "hour_of_day": 13.0,
+    "day_of_week": 2.0,
+    "is_weekend": 0.0,
+    "is_peak_hour": 1.0,
+    "batch_size": 1.0,
+    "route_stop_count": 2.0,
+    "estimated_detour_km": 0.0,
+    "rider_active_load": 0.0,
+    "quoted_sla_mins": 26.0,
+    "vehicle_type": "BIKE",
+    "weather_condition": "CLEAR",
+    "food_category": "BIRYANI",
+}
+
+
+def feature_dicts_to_dataframe(payloads: list[dict[str, Any]]) -> pd.DataFrame:
+    """Convert a batch of feature dicts into one validated DataFrame with safe defaults."""
+    rows: list[dict[str, Any]] = []
+    for payload in payloads:
+        row = {k: payload.get(k, DEFAULT_FEATURE_VALUES[k]) for k in ALL_FEATURES}
+        for col in NUMERIC_FEATURES:
+            if row[col] is None:
+                row[col] = np.nan
+        rows.append(row)
+    return validate_feature_dataframe(pd.DataFrame(rows), require_targets=False)
+
+
 def feature_dict_to_dataframe(payload: dict[str, Any]) -> pd.DataFrame:
     """Convert single API feature dictionary into validated 1-row DataFrame with safe defaults."""
-    defaults: dict[str, Any] = {
-        "road_distance_km": 2.5,
-        "rider_to_rest_km": 1.0,
-        "baseline_routing_eta_mins": 10.0,
-        "estimated_prep_mins": 10.0,
-        "restaurant_hist_prep_std": 2.0,
-        "rider_avg_speed_kmh": 22.0,
-        "traffic_multiplier": 1.1,
-        "hour_of_day": 13.0,
-        "day_of_week": 2.0,
-        "is_weekend": 0.0,
-        "is_peak_hour": 1.0,
-        "batch_size": 1.0,
-        "route_stop_count": 2.0,
-        "estimated_detour_km": 0.0,
-        "rider_active_load": 0.0,
-        "quoted_sla_mins": 26.0,
-        "vehicle_type": "BIKE",
-        "weather_condition": "CLEAR",
-        "food_category": "BIRYANI",
-    }
-    row = {k: payload.get(k, defaults[k]) for k in ALL_FEATURES}
-    for col in NUMERIC_FEATURES:
-        if row[col] is None:
-            row[col] = np.nan
-    return validate_feature_dataframe(pd.DataFrame([row]), require_targets=False)
+    return feature_dicts_to_dataframe([payload])

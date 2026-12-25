@@ -15,7 +15,7 @@ import pandas as pd
 import xgboost as xgb
 
 from core.ml_dataset import ALL_FEATURES
-from core.ml_pipeline import feature_dict_to_dataframe, validate_feature_dataframe
+from core.ml_pipeline import feature_dict_to_dataframe, feature_dicts_to_dataframe, validate_feature_dataframe
 from core.ml_trainer import DEFAULT_ARTIFACT_DIR, compute_sha256
 
 
@@ -203,7 +203,107 @@ class MLInferenceService:
         *,
         mode: ETAPredictionMode = ETAPredictionMode.AUTO,
     ) -> list[ETAPredictionResult]:
-        return [self.predict_single(item, mode=mode) for item in items]
+        """Vectorized batch inference preserving validation, checksums, ordering, and fallback."""
+        if not items:
+            return []
+        t0 = time.perf_counter()
+        n = len(items)
+        self.total_predictions += n
+
+        rule_etas = [self._rule_based_eta(item) for item in items]
+        for item in items:
+            if any(k not in item or item[k] is None for k in ALL_FEATURES):
+                self.missing_feature_events += 1
+
+        if mode == ETAPredictionMode.RULE_BASED or not self.load():
+            self.fallback_count += n
+            total_ms = round((time.perf_counter() - t0) * 1000.0, 4)
+            per_ms = round(total_ms / n, 4)
+            self.latencies_ms.append(total_ms)
+            self.predicted_etas.extend(rule_etas)
+            return [
+                ETAPredictionResult(
+                    predicted_eta_mins=r_eta,
+                    eta_lower_mins=round(max(2.0, r_eta - 4.0), 2),
+                    eta_upper_mins=round(r_eta + 5.0, 2),
+                    predicted_prep_mins=round(float(item.get("estimated_prep_mins") or 10.0), 2),
+                    delay_risk_prob=0.15,
+                    delay_risk_label="LOW",
+                    rule_based_eta_mins=r_eta,
+                    prediction_source="RULE_BASED_FALLBACK" if mode != ETAPredictionMode.RULE_BASED else "RULE_BASED",
+                    model_version="rule_based_v1",
+                    is_synthetic_trained=False,
+                    fallback_used=mode != ETAPredictionMode.RULE_BASED,
+                    latency_ms=per_ms,
+                    top_contributors=[],
+                )
+                for item, r_eta in zip(items, rule_etas)
+            ]
+
+        df = feature_dicts_to_dataframe(items)
+        X = self._prep.transform(df[ALL_FEATURES])
+
+        selected = self._registry.get("selected_eta_algorithm", "xgboost")
+        use_rf = mode == ETAPredictionMode.RANDOM_FOREST or (mode == ETAPredictionMode.AUTO and selected == "random_forest")
+        if use_rf and self._rf_eta is not None:
+            raw_etas = self._rf_eta.predict(X)
+            base_source = "RANDOM_FOREST"
+        else:
+            assert self._xgb_eta is not None
+            raw_etas = self._xgb_eta.predict(X)
+            base_source = "XGBOOST"
+
+        assert self._xgb_prep is not None and self._xgb_delay is not None
+        raw_preps = self._xgb_prep.predict(X)
+        delay_probs = np.clip(self._xgb_delay.predict_proba(X)[:, 1], 0.0, 1.0)
+
+        hw = float(self._registry.get("conformal_90_half_width_mins", 4.5))
+        th = float(self._registry.get("delay_threshold", 0.5))
+        ver = str(self._registry.get("version", "zestflow_ml_v1"))
+        is_syn = bool(self._registry.get("is_synthetic", True))
+        top_c = list(self._registry.get("top_feature_importance", []))[:5]
+        est_preps = df["estimated_prep_mins"].to_numpy(dtype=float)
+
+        total_ms = round((time.perf_counter() - t0) * 1000.0, 4)
+        per_ms = round(total_ms / n, 4)
+        self.latencies_ms.append(total_ms)
+
+        results: list[ETAPredictionResult] = []
+        for i in range(n):
+            raw_eta = float(raw_etas[i])
+            src = base_source
+            if not math.isfinite(raw_eta):
+                raw_eta = rule_etas[i]
+                src = "RULE_BASED_FALLBACK"
+                self.fallback_count += 1
+
+            pred_eta = round(max(2.0, min(240.0, raw_eta)), 2)
+            low_eta = round(max(2.0, pred_eta - hw), 2)
+            high_eta = round(min(240.0, pred_eta + hw), 2)
+            raw_prep = float(raw_preps[i])
+            pred_prep = round(max(1.0, min(180.0, raw_prep if math.isfinite(raw_prep) else float(est_preps[i]))), 2)
+            d_prob = round(float(delay_probs[i]), 4)
+            r_label = "HIGH" if d_prob >= max(0.75, th) else ("MEDIUM" if d_prob >= th else "LOW")
+            self.predicted_etas.append(pred_eta)
+
+            results.append(
+                ETAPredictionResult(
+                    predicted_eta_mins=pred_eta,
+                    eta_lower_mins=low_eta,
+                    eta_upper_mins=high_eta,
+                    predicted_prep_mins=pred_prep,
+                    delay_risk_prob=d_prob,
+                    delay_risk_label=r_label,
+                    rule_based_eta_mins=rule_etas[i],
+                    prediction_source=src,
+                    model_version=ver,
+                    is_synthetic_trained=is_syn,
+                    fallback_used=False,
+                    latency_ms=per_ms,
+                    top_contributors=top_c,
+                )
+            )
+        return results
 
     def health_summary(self) -> dict[str, Any]:
         loaded = self.load()

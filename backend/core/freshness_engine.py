@@ -417,14 +417,16 @@ def optimize_batches_quality_aware(
     else:
         strat = BatchingStrategy.HYBRID_DBSCAN_VRP
 
-    # For QUALITY profile, keep sensitive items (ICE_CREAM, COLD_BEVERAGES) as dedicated single-order
-    # candidates or strict-deadline batches so they are not degraded by multi-stop detours.
+    # Feasibility-based quality protection: reserve dedicated single-order trips only for
+    # ultra-perishable items (k >= 0.05, e.g. ICE_CREAM) up to half the fleet when orders > riders,
+    # allowing compatible orders to batch under a tighter max_orders_per_batch=3 limit.
     sensitive_orders: list[BatchOrder] = []
     poolable_orders: list[BatchOrder] = []
     if profile == MultiObjectiveProfile.QUALITY:
+        max_dedicated = len(riders) if len(orders) <= len(riders) else max(1, len(riders) // 2)
         for o in orders:
             prof = get_quality_profile(categories.get(o.order_id, "DEFAULT"))
-            if prof.deterioration_k_per_min >= 0.04:
+            if prof.deterioration_k_per_min >= 0.05 and len(sensitive_orders) < max_dedicated:
                 sensitive_orders.append(o)
             else:
                 poolable_orders.append(o)
@@ -453,6 +455,7 @@ def optimize_batches_quality_aware(
             rem_riders,
             poolable_orders,
             strategy=strat,
+            max_orders_per_batch=3 if profile == MultiObjectiveProfile.QUALITY else 4,
             time_limit_seconds=time_limit_seconds,
         )
         routes.extend(pool_res.routes)
