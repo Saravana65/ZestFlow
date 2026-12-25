@@ -6,7 +6,7 @@ ZestFlow simulates campus food delivery with a student ordering experience and a
 
 ## Product and system
 
-- Campus Food Pooling compares eligible shared trips with dedicated plans; ZestFlow 3.0 Phases 3–5 (`engineering/zestflow-3`) add Bidirectional/Yen/ALT routing, Hungarian one-to-one rider allocation, Haversine DBSCAN clustering, and Google OR-Tools CVRPTW-PDP multi-order batching on PostgreSQL 16.4 + PostGIS 3.4.3.
+- Campus Food Pooling compares eligible shared trips with dedicated plans; ZestFlow 3.0 Phases 3–6 (`engineering/zestflow-3`) add Bidirectional/Yen/ALT routing, Hungarian one-to-one rider allocation, Haversine DBSCAN clustering, Google OR-Tools CVRPTW-PDP multi-order batching, and quality-aware freshness/thermal optimization on PostgreSQL 16.4 + PostGIS 3.4.3.
 - Timely Ordering uses Reverse KOT to calculate kitchen release from the requested arrival.
 - Dynamic ETA recomputes remaining work using preparation, travel and stop state.
 - Adaptive routing chooses A* or GBFS by active zone load, with Dijkstra as a reference; ZestFlow 3.0 Phase 3 (`engineering/zestflow-3`) adds Bidirectional Dijkstra/A*, Yen's K-shortest paths, ALT landmark routing, multi-objective/FIFO time-dependent cost models, and PostGIS road-network snapping.
