@@ -26,7 +26,7 @@ def test_property_routing_astar_matches_dijkstra_and_nonnegative() -> None:
         rng = random.Random(1000 + seed)
         g = RoadNetworkGraph(graph_version=f"prop_{seed}")
         for i in range(15):
-            g.add_node(GraphNode(node_id=f"N{i}", lat=17.50 + rng.uniform(0, 0.02), lon=78.60 + rng.uniform(0, 0.02)))
+            g.add_node(f"N{i}", 17.50 + rng.uniform(0, 0.02), 78.60 + rng.uniform(0, 0.02))
         for i in range(15):
             for j in range(15):
                 if i != j and rng.random() < 0.35:

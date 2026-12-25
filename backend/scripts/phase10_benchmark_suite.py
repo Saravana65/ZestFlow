@@ -85,7 +85,7 @@ def build_grid_graph(n_nodes: int) -> tuple[RoadNetworkGraph, str, str]:
     for r in range(side):
         for c in range(side):
             nid = f"N_{r}_{c}"
-            g.add_node(GraphNode(node_id=nid, lat=17.50 + r * 0.001, lon=78.60 + c * 0.001))
+            g.add_node(nid, 17.50 + r * 0.001, 78.60 + c * 0.001)
     for r in range(side):
         for c in range(side):
             u = f"N_{r}_{c}"
