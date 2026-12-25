@@ -810,13 +810,16 @@ class PostgresReviewRepository:
 
     async def list_all_reviews_for_summary(
         self,
-        restaurant_id: str,
+        restaurant_id: Optional[str] = None,
         menu_item_id: Optional[str] = None,
         include_demo: bool = False,
         verified_only: bool = False,
     ) -> list[StoredReviewRecord]:
-        clauses = ["restaurant_id = :rid"]
-        params: dict[str, Any] = {"rid": restaurant_id}
+        clauses: list[str] = []
+        params: dict[str, Any] = {}
+        if restaurant_id is not None:
+            clauses.append("restaurant_id = :rid")
+            params["rid"] = restaurant_id
         if not include_demo:
             clauses.append("is_demo = 0")
         if verified_only:
@@ -824,12 +827,13 @@ class PostgresReviewRepository:
         if menu_item_id is not None:
             clauses.append("menu_item_id = :mid")
             params["mid"] = menu_item_id
+        where_sql = f"WHERE {' AND '.join(clauses)} " if clauses else ""
         async with self.engine_manager.session_factory() as session:
             rows = (
                 await session.execute(
                     text(
                         f"SELECT {self._REVIEW_SELECT_COLS} FROM reviews "
-                        f"WHERE {' AND '.join(clauses)} ORDER BY created_at_ts DESC"
+                        f"{where_sql}ORDER BY created_at_ts DESC"
                     ),
                     params,
                 )
