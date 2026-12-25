@@ -41,6 +41,11 @@ const SimulationLabPage = lazy(() =>
     default: m.SimulationLabPage,
   })),
 );
+const CommandCentrePage = lazy(() =>
+  import('../features/command-centre/CommandCentrePage').then((m) => ({
+    default: m.CommandCentrePage,
+  })),
+);
 
 function RouteLoadingFallback() {
   return (
@@ -123,6 +128,8 @@ export function App() {
             isLiveDataInterrupted={isLiveDataInterrupted}
           />
         );
+      case 'command-centre':
+        return <CommandCentrePage />;
     }
   };
 

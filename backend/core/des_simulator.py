@@ -657,7 +657,7 @@ class DiscreteEventSimulator:
             "events_per_sec": round(self.events_processed / max(0.001, wall_ms / 1000.0), 1),
             "peak_memory_kib": peak_memory_kib,
         }
-        deterministic_keys = {k: v for k, v in summary.items() if k not in ("wall_clock_ms", "events_per_sec", "peak_memory_kib")}
+        deterministic_keys = {k: v for k, v in summary.items() if k not in ("wall_clock_ms", "events_per_sec", "peak_memory_kib", "total_solver_ms")}
         summary["result_checksum"] = hashlib.sha256(json.dumps(deterministic_keys, sort_keys=True).encode("utf-8")).hexdigest()[:16]
         return summary
 

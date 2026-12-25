@@ -55,6 +55,12 @@ const NAV_GROUPS: readonly NavGroup[] = [
     heading: 'Engineering',
     items: [
       {
+        label: 'Command Centre',
+        path: '/command-centre',
+        routeNames: ['command-centre'],
+        icon: Activity,
+      },
+      {
         label: 'Simulation Lab',
         path: '/simulation-lab',
         routeNames: ['simulation-lab'],

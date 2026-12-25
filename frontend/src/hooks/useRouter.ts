@@ -9,7 +9,8 @@ export type AppRoute =
   | { name: 'scheduled' }
   | { name: 'pooling' }
   | { name: 'pulse' }
-  | { name: 'simulation-lab' };
+  | { name: 'simulation-lab' }
+  | { name: 'command-centre' };
 
 const NAVIGATE_EVENT = 'zestflow:navigate';
 
@@ -58,6 +59,9 @@ export function matchRoute(pathname: string): AppRoute {
   }
   if (clean === '/simulation-lab') {
     return { name: 'simulation-lab' };
+  }
+  if (clean === '/command-centre') {
+    return { name: 'command-centre' };
   }
   return { name: 'home' };
 }
