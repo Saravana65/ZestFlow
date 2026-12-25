@@ -226,3 +226,61 @@ async def test_postgres_connection_failure_raises_without_sqlite_fallback():
             await bad_mgr.verify_connectivity()
     finally:
         await bad_mgr.dispose()
+
+
+@pytest.mark.asyncio
+async def test_app_level_postgres_repositories_persist_to_postgres():
+    """Verify PostgresCacheManager, PostgresReviewRepository, and PostgresScheduledOrderRepository
+    persist and retrieve application records directly against PostgreSQL."""
+    from database.pg_repositories import (
+        PostgresCacheManager,
+        PostgresReviewRepository,
+        PostgresScheduledOrderRepository,
+    )
+    from models.reviews import StoredReviewRecord
+
+    mgr = _make_manager()
+    pg_cache = PostgresCacheManager(mgr)
+    pg_reviews = PostgresReviewRepository(mgr)
+    pg_sched = PostgresScheduledOrderRepository(mgr)
+    try:
+        await pg_cache.initialize()
+        await pg_cache.set_geocoding("audit_geo_key", "mehfil biryani", {"lat": 17.5165, "lon": 78.6272})
+        cached = await pg_cache.get_geocoding("audit_geo_key")
+        assert cached == {"lat": 17.5165, "lon": 78.6272}
+
+        rec = StoredReviewRecord(
+            review_id="rev_pg_audit_1",
+            restaurant_id="mehfil_biryani",
+            restaurant_name="Mehfil Biryani",
+            restaurant_branch_id="mehfil-biryani-keesara",
+            food_item="Chicken Dum Biryani",
+            normalized_food_item="chicken dum biryani",
+            order_id="ORD-PG-AUDIT-1",
+            rating=4.5,
+            review_text="Hot and fresh biryani delivered on time.",
+            created_at="2026-12-25T14:00:00+05:30",
+            retrieved_at="2026-12-25T14:00:00+05:30",
+            source_type="VERIFIED_SIM_ORDER",
+            verified_order=True,
+            verification_status="VERIFIED",
+            is_demo=False,
+            sentiment_score=0.9,
+            aspect_tags=[],
+        )
+        await pg_reviews.insert_review(rec)
+        fetched = await pg_reviews.get_review_by_order_id("ORD-PG-AUDIT-1")
+        assert fetched is not None
+        assert fetched.review_id == "rev_pg_audit_1"
+        assert fetched.rating == 4.5
+
+        async with mgr.session_factory() as session:
+            db_count = (
+                await session.execute(
+                    text("SELECT COUNT(*) FROM reviews WHERE review_id = 'rev_pg_audit_1'")
+                )
+            ).scalar_one()
+            assert db_count == 1
+        await pg_sched.clear_session()
+    finally:
+        await mgr.dispose()

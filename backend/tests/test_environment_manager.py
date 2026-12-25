@@ -121,3 +121,4 @@ async def test_environment_manager_evaluation_future_filtering_and_graph_update(
         assert g.adj["n1"][0].available is False
     finally:
         await client.aclose()
+        await cache.close()

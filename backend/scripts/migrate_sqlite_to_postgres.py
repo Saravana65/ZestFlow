@@ -150,6 +150,30 @@ async def execute_migration(
                     if not pks_match:
                         raise RuntimeError(f"Primary key verification failed for {table!r}")
 
+                    # Field-level equivalence check for every source row
+                    if rows:
+                        col_sel = ", ".join(cols)
+                        dest_rows_raw = (
+                            await conn.execute(text(f"SELECT {col_sel} FROM {table}"))
+                        ).mappings().all()
+                        dest_by_pk = {r[pk_col]: dict(r) for r in dest_rows_raw}
+                        for src_row in rows:
+                            pk_val = src_row[pk_col]
+                            dst_row = dest_by_pk.get(pk_val)
+                            if dst_row is None:
+                                raise RuntimeError(f"Missing migrated row {pk_val!r} in {table!r}")
+                            for c in cols:
+                                sv, dv = src_row[c], dst_row[c]
+                                if isinstance(sv, float) and isinstance(dv, float):
+                                    if abs(sv - dv) > 1e-9:
+                                        raise RuntimeError(
+                                            f"Float mismatch in {table}.{c} for {pk_val}: {sv} != {dv}"
+                                        )
+                                elif sv != dv:
+                                    raise RuntimeError(
+                                        f"Field mismatch in {table}.{c} for {pk_val}: {sv!r} != {dv!r}"
+                                    )
+
                     reports.append(
                         TableMigrationReport(
                             source_db=db_name,

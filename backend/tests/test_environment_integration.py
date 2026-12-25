@@ -141,6 +141,7 @@ async def test_simulation_environmental_refresh_preserves_manual_chaos_and_kot_u
         assert datetime.fromisoformat(plan_rain.kot_trigger_time) < datetime.fromisoformat(plan_clear.kot_trigger_time)
     finally:
         await http_client.aclose()
+        await cache.close()
 
 
 @pytest.mark.asyncio

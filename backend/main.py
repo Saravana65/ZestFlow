@@ -60,6 +60,13 @@ from core.traffic_engine import TrafficCongestionEngine
 from core.traffic_mapping import TrafficRouteMapper
 from core.weather_engine import WeatherAdjustmentConfig, WeatherIntelligenceEngine
 from database.cache import SQLiteCacheManager
+from database.pg_engine import PostgresEngineManager
+from database.pg_repositories import (
+    PostgresCacheManager,
+    PostgresReviewRepository,
+    PostgresScheduledOrderRepository,
+)
+from database.postgres_config import load_database_settings
 from database.review_repository import (
     DuplicateExternalReviewError,
     DuplicateOrderReviewError,
@@ -137,20 +144,37 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("zestflow.api")
 
 
-cache_manager = SQLiteCacheManager(
-    db_path=settings.database_path,
-    geocoding_ttl_seconds=settings.geocoding_cache_ttl_seconds,
-    route_ttl_seconds=settings.route_cache_ttl_seconds,
-    matrix_ttl_seconds=settings.matrix_cache_ttl_seconds,
-    food_intelligence_ttl_seconds=settings.food_intelligence_cache_ttl_seconds,
-    review_ttl_seconds=settings.review_cache_ttl_seconds,
+db_settings = load_database_settings()
+pg_engine_manager: Optional[PostgresEngineManager] = (
+    PostgresEngineManager(db_settings) if db_settings.is_postgres else None
 )
-review_repository = ReviewRepository(
-    db_path=settings.database_path.with_name("zestflow_reviews.db")
-)
-schedule_repository = ScheduledOrderRepository(
-    db_path=settings.database_path.with_name("zestflow_schedules.db")
-)
+
+if pg_engine_manager is not None:
+    cache_manager: Any = PostgresCacheManager(
+        pg_engine_manager,
+        geocoding_ttl_seconds=settings.geocoding_cache_ttl_seconds,
+        route_ttl_seconds=settings.route_cache_ttl_seconds,
+        matrix_ttl_seconds=settings.matrix_cache_ttl_seconds,
+        food_intelligence_ttl_seconds=settings.food_intelligence_cache_ttl_seconds,
+        review_ttl_seconds=settings.review_cache_ttl_seconds,
+    )
+    review_repository: Any = PostgresReviewRepository(pg_engine_manager)
+    schedule_repository: Any = PostgresScheduledOrderRepository(pg_engine_manager)
+else:
+    cache_manager = SQLiteCacheManager(
+        db_path=settings.database_path,
+        geocoding_ttl_seconds=settings.geocoding_cache_ttl_seconds,
+        route_ttl_seconds=settings.route_cache_ttl_seconds,
+        matrix_ttl_seconds=settings.matrix_cache_ttl_seconds,
+        food_intelligence_ttl_seconds=settings.food_intelligence_cache_ttl_seconds,
+        review_ttl_seconds=settings.review_cache_ttl_seconds,
+    )
+    review_repository = ReviewRepository(
+        db_path=settings.database_path.with_name("zestflow_reviews.db")
+    )
+    schedule_repository = ScheduledOrderRepository(
+        db_path=settings.database_path.with_name("zestflow_schedules.db")
+    )
 review_integrity = ReviewIntegrityGuard(
     max_text_length=settings.review_max_text_length,
 )
@@ -408,6 +432,8 @@ async def lifespan(_: FastAPI):
         await schedule_repository.close()
         await review_repository.close()
         await cache_manager.close()
+        if pg_engine_manager is not None:
+            await pg_engine_manager.dispose()
 
 
 app = FastAPI(
