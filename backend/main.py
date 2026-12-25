@@ -2710,6 +2710,141 @@ async def batching_history(limit: int = Query(default=20, ge=1, le=100)):
     return {"backend": "postgresql", "batches": batches}
 
 
+@app.get("/quality/profiles")
+async def quality_profiles():
+    from core.freshness_engine import FRESHNESS_MODEL_VERSION, QUALITY_PROFILES
+
+    return {
+        "model_version": FRESHNESS_MODEL_VERSION,
+        "disclaimer": "Estimated simulation quality thresholds; not scientifically validated food-safety limits.",
+        "profiles": {
+            k: {
+                "category": v.category,
+                "deterioration_k_per_min": v.deterioration_k_per_min,
+                "thermal_k_per_min": v.thermal_k_per_min,
+                "initial_temp_c": v.initial_temp_c,
+                "quality_threshold": v.quality_threshold,
+                "default_packaging": v.default_packaging,
+                "provenance": v.provenance,
+                "is_food_safety_certified": v.is_food_safety_certified,
+            }
+            for k, v in QUALITY_PROFILES.items()
+        },
+    }
+
+
+def _assess_from_payload(payload: dict[str, Any]):
+    from core.freshness_engine import DecayModelType, assess_order_quality
+
+    return assess_order_quality(
+        order_id=str(payload.get("order_id", "preview")),
+        category=str(payload.get("category", "DEFAULT")),
+        post_ready_wait_mins=float(payload.get("post_ready_wait_mins", 0.0)),
+        transit_mins=float(payload.get("transit_mins", 10.0)),
+        packaging=payload.get("packaging"),
+        model=DecayModelType(str(payload.get("model", "EXPONENTIAL"))),
+        ambient_temp_c=payload.get("ambient_temp_c"),
+        measured_temp_c=payload.get("measured_temp_c"),
+    )
+
+
+def _serialize_qa(qa, *, assessment_id: Optional[str] = None, persisted: bool = False):
+    return {
+        "assessment_id": assessment_id,
+        "persisted": persisted,
+        "order_id": qa.order_id,
+        "category": qa.category,
+        "model_type": qa.model_type,
+        "model_version": qa.model_version,
+        "provenance": qa.provenance,
+        "packaging": qa.packaging,
+        "post_ready_wait_mins": qa.post_ready_wait_mins,
+        "transit_mins": qa.transit_mins,
+        "total_elapsed_mins": qa.total_elapsed_mins,
+        "quality_at_pickup": qa.quality_at_pickup,
+        "quality_at_delivery": qa.quality_at_delivery,
+        "quality_loss": qa.quality_loss,
+        "quality_threshold": qa.quality_threshold,
+        "threshold_violated": qa.threshold_violated,
+        "remaining_quality_budget_mins": qa.remaining_quality_budget_mins,
+        "risk_level": qa.risk_level.value,
+        "estimated_temp_c": qa.estimated_temp_c,
+        "temp_is_simulated": qa.temp_is_simulated,
+        "sensitivity_low_k_score": qa.sensitivity_low_k_score,
+        "sensitivity_high_k_score": qa.sensitivity_high_k_score,
+    }
+
+
+@app.post("/quality/assess-preview")
+async def quality_assess_preview(payload: dict[str, Any]):
+    try:
+        qa = _assess_from_payload(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _serialize_qa(qa, persisted=False)
+
+
+@app.post("/quality/assess-execute")
+async def quality_assess_execute(payload: dict[str, Any]):
+    from database.quality_repository import QualityRepository
+
+    try:
+        qa = _assess_from_payload(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    assessment_id: Optional[str] = None
+    persisted = False
+    if pg_engine_manager is not None:
+        repo = QualityRepository()
+        async with pg_engine_manager.session_factory() as session:
+            assessment_id = await repo.save_assessment(session, qa)
+        persisted = True
+
+    await manager.broadcast(
+        {
+            "type": "quality_assessment_updated",
+            "order_id": qa.order_id,
+            "quality_at_delivery": qa.quality_at_delivery,
+            "risk_level": qa.risk_level.value,
+            "threshold_violated": qa.threshold_violated,
+            "persisted": persisted,
+        }
+    )
+    return _serialize_qa(qa, assessment_id=assessment_id, persisted=persisted)
+
+
+@app.post("/quality/sync-prep")
+async def quality_sync_prep(payload: dict[str, Any]):
+    from core.freshness_engine import synchronize_preparation
+
+    rec = synchronize_preparation(
+        order_id=str(payload.get("order_id", "preview")),
+        estimated_kpt_mins=float(payload.get("estimated_kpt_mins", 10.0)),
+        rider_eta_mins=float(payload.get("rider_eta_mins", 10.0)),
+    )
+    return {
+        "order_id": rec.order_id,
+        "estimated_kpt_mins": rec.estimated_kpt_mins,
+        "rider_eta_mins": rec.rider_eta_mins,
+        "recommended_kot_delay_mins": rec.recommended_kot_delay_mins,
+        "expected_rider_wait_mins": rec.expected_rider_wait_mins,
+        "sync_status": rec.sync_status,
+    }
+
+
+@app.get("/quality/history")
+async def quality_history(limit: int = Query(default=20, ge=1, le=100)):
+    from database.quality_repository import QualityRepository
+
+    if pg_engine_manager is None:
+        return {"backend": "sqlite", "assessments": []}
+    repo = QualityRepository()
+    async with pg_engine_manager.session_factory() as session:
+        rows = await repo.list_assessments(session, limit=limit)
+    return {"backend": "postgresql", "assessments": rows}
+
+
 @app.websocket("/ws/simulation")
 async def websocket_simulation(websocket: WebSocket) -> None:
     origin = websocket.headers.get("origin")
