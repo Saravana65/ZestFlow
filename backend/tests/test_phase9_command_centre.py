@@ -135,7 +135,9 @@ async def test_phase9_cross_table_postgresql_concurrency_and_release() -> None:
             max_cost=3.5,
             total_pickup_travel_mins=4.0,
             fairness=FairnessMetrics(1.0, 0.0, 1.0, 0.0, 1, 1),
+            matrix_build_ms=0.5,
             solver_ms=1.0,
+            total_ms=1.5,
         )
         batch_route = OptimizedBatchRoute(
             batch_id=f"batch_{uuid.uuid4().hex[:8]}",
