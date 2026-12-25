@@ -2883,34 +2883,37 @@ app.include_router(routes(engine, catalogue_service, _ground_and_create_order, c
 # ---------------------------------------------------------------------------
 # Phase 7: Predictive ML, Intelligent ETA & Model Monitoring Endpoints
 # ---------------------------------------------------------------------------
-class MLPredictETARequest(BaseModel):
+from pydantic import BaseModel as _PydanticBaseModel, Field as _PydanticField
+
+
+class MLPredictETARequest(_PydanticBaseModel):
     order_id: Optional[str] = None
-    mode: str = Field(default="AUTO", pattern="^(AUTO|RULE_BASED|RANDOM_FOREST|XGBOOST)$")
-    road_distance_km: float = Field(default=2.5, ge=0.0, le=100.0)
-    rider_to_rest_km: float = Field(default=1.0, ge=0.0, le=50.0)
-    baseline_routing_eta_mins: float = Field(default=10.0, ge=0.0, le=180.0)
-    estimated_prep_mins: float = Field(default=10.0, ge=0.0, le=120.0)
-    restaurant_hist_prep_std: float = Field(default=2.0, ge=0.0, le=30.0)
-    rider_avg_speed_kmh: float = Field(default=22.0, ge=1.0, le=80.0)
-    traffic_multiplier: float = Field(default=1.1, ge=0.5, le=5.0)
-    hour_of_day: float = Field(default=13.0, ge=0.0, le=23.0)
-    day_of_week: float = Field(default=2.0, ge=0.0, le=6.0)
-    is_weekend: float = Field(default=0.0, ge=0.0, le=1.0)
-    is_peak_hour: float = Field(default=1.0, ge=0.0, le=1.0)
-    batch_size: float = Field(default=1.0, ge=1.0, le=10.0)
-    route_stop_count: float = Field(default=2.0, ge=2.0, le=20.0)
-    estimated_detour_km: float = Field(default=0.0, ge=0.0, le=50.0)
-    rider_active_load: float = Field(default=0.0, ge=0.0, le=10.0)
-    quoted_sla_mins: float = Field(default=26.0, ge=1.0, le=240.0)
+    mode: str = _PydanticField(default="AUTO", pattern="^(AUTO|RULE_BASED|RANDOM_FOREST|XGBOOST)$")
+    road_distance_km: float = _PydanticField(default=2.5, ge=0.0, le=100.0)
+    rider_to_rest_km: float = _PydanticField(default=1.0, ge=0.0, le=50.0)
+    baseline_routing_eta_mins: float = _PydanticField(default=10.0, ge=0.0, le=180.0)
+    estimated_prep_mins: float = _PydanticField(default=10.0, ge=0.0, le=120.0)
+    restaurant_hist_prep_std: float = _PydanticField(default=2.0, ge=0.0, le=30.0)
+    rider_avg_speed_kmh: float = _PydanticField(default=22.0, ge=1.0, le=80.0)
+    traffic_multiplier: float = _PydanticField(default=1.1, ge=0.5, le=5.0)
+    hour_of_day: float = _PydanticField(default=13.0, ge=0.0, le=23.0)
+    day_of_week: float = _PydanticField(default=2.0, ge=0.0, le=6.0)
+    is_weekend: float = _PydanticField(default=0.0, ge=0.0, le=1.0)
+    is_peak_hour: float = _PydanticField(default=1.0, ge=0.0, le=1.0)
+    batch_size: float = _PydanticField(default=1.0, ge=1.0, le=10.0)
+    route_stop_count: float = _PydanticField(default=2.0, ge=2.0, le=20.0)
+    estimated_detour_km: float = _PydanticField(default=0.0, ge=0.0, le=50.0)
+    rider_active_load: float = _PydanticField(default=0.0, ge=0.0, le=10.0)
+    quoted_sla_mins: float = _PydanticField(default=26.0, ge=1.0, le=240.0)
     vehicle_type: str = "BIKE"
     weather_condition: str = "CLEAR"
     food_category: str = "BIRYANI"
     persist: bool = True
 
 
-class MLPredictBatchRequest(BaseModel):
-    mode: str = Field(default="AUTO", pattern="^(AUTO|RULE_BASED|RANDOM_FOREST|XGBOOST)$")
-    items: list[MLPredictETARequest] = Field(..., min_length=1, max_length=200)
+class MLPredictBatchRequest(_PydanticBaseModel):
+    mode: str = _PydanticField(default="AUTO", pattern="^(AUTO|RULE_BASED|RANDOM_FOREST|XGBOOST)$")
+    items: list[MLPredictETARequest] = _PydanticField(..., min_length=1, max_length=200)
 
 
 @app.post("/ml/predict-eta")
