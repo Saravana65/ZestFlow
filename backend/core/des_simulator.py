@@ -440,10 +440,10 @@ class DiscreteEventSimulator:
 
         if self.strategy == DispatchStrategy.STRATEGY_C_HUNGARIAN:
             mat = [
-                [haversine_km(r.lat, r.lon, o.pickup_lat, o.pickup_lon) * 3.0 + (o.created_at_mins - self.clock_mins) * 0.1 for o in pending_orders]
+                [max(0.0, haversine_km(r.lat, r.lon, o.pickup_lat, o.pickup_lon) * 3.0 + (self.clock_mins - o.created_at_mins) * 0.05) for o in pending_orders]
                 for r in avail_riders
             ]
-            pairs, _ = hungarian_solve(mat)
+            pairs = hungarian_solve(mat)
             for r_idx, o_idx in pairs:
                 self._assign_batch_to_rider(avail_riders[r_idx], [pending_orders[o_idx].order_id])
             return

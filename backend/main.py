@@ -3091,6 +3091,7 @@ async def des_list_scenarios():
 @app.post("/des/run")
 async def des_run_simulation(req: DESRunRequest):
     from dataclasses import asdict
+    import uuid
     from core.des_simulator import (
         SCENARIO_LIBRARY,
         DiscreteEventSimulator,
