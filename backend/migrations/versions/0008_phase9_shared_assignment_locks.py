@@ -4,7 +4,7 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = "0008_phase9_shared_assignment_locks"
+revision: str = "0008_phase9_shared_locks"
 down_revision: Union[str, Sequence[str], None] = "0007_phase8_des_runs"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
