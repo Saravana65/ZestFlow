@@ -38,8 +38,8 @@ The existing OnTimeDeliveryPredictor is not evidence of a trained and evaluated 
 
 | Phase | Deliverable and acceptance criteria |
 |---|---|
-| 1 Foundation | Inventory existing behavior, secure defaults, input and error contracts, bounded WebSocket fan-out, dependency and config checks. Baseline tests and new regressions; no unverified API changes. |
-| 2 Persistence | Schema for restaurants, items, campus gates, orders, riders, status/events, route versions and experiment runs; PostGIS indexing; transactional migration/recovery with SQLite compatibility and data integrity checks. |
+| 1 Foundation | **Completed.** Inventory, secure defaults, input/error contracts, bounded WebSocket fan-out, dependency/config checks, 14 Phase 1 reports. |
+| 2 Persistence | **Completed (Phase 2A + 2B).** PostgreSQL 16.4 + PostGIS 3.4.3 (`docker-compose.zestflow3.yml`), SQLAlchemy 2.x + `asyncpg` + `GeoAlchemy2`, Alembic `0001_phase2_initial_postgis`, 56-row SQLite migration, GiST spatial queries, live integration tests, 100–100k `EXPLAIN (ANALYZE, BUFFERS)` benchmarks, and `pg_dump`/`pg_restore` verified in Codespaces. |
 | 3 Routing | Validate OSM/OSRM provenance, disconnected graphs, graph input ranges, route cache invalidation, directed weighted edges and heuristic assumptions; benchmark Dijkstra/A*/GBFS against common graph and cost definition. |
 | 4 Rider allocation | Establish nearest/greedy baseline, then compare Hungarian or min-cost assignment when appropriate; capacity, availability, pickup feasibility and fairness; measure assignment latency and workload distribution. |
 | 5 Order batching | Geographic and temporal candidate generation (compare DBSCAN as appropriate), capacity/pickup precedence, freshness eligibility and VRP/OR-Tools experiments; test feasibility and compare batching against independent deliveries. |

@@ -12,7 +12,7 @@ ZestFlow simulates campus food delivery with a student ordering experience and a
 - Adaptive routing chooses A* or GBFS by active zone load, with Dijkstra as a reference.
 - Live-Pulse weights eligible reviews over a rolling 48-hour window.
 
-The customer app uses Expo, React Native Web and TypeScript. The engineering interface uses React and Vite. FastAPI and SQLite support the simulation and customer APIs. MapLibre, OpenStreetMap and OpenFreeMap are used for browser mapping where available.
+The customer app uses Expo, React Native Web and TypeScript. The engineering interface uses React and Vite. FastAPI supports the simulation and customer APIs, with SQLite compatibility retained and PostgreSQL 16.4 + PostGIS 3.4.3 persistence, Alembic migrations, and GiST spatial queries verified in ZestFlow 3.0 Phase 2 (`engineering/zestflow-3`). MapLibre, OpenStreetMap and OpenFreeMap are used for browser mapping where available.
 
 ![Local shared simulation architecture](docs/final-submission/diagrams/01-system.png)
 
