@@ -1,38 +1,50 @@
 # ZestFlow 3.0 — Phase 2A Report (GitHub Codespaces Migration)
 
+**Status:** **COMPLETE**  
 **Date:** 2026-12-25  
 **Branch:** `engineering/zestflow-3`  
+**Active Codespace:** `shiny-halibut-x5qpjw9j57jv296q6` (`2 cores, 8 GB RAM, 32 GB storage`, `30 min` idle timeout)  
 **Additional Expenditure:** ₹0
 
-## 1. Local Preservation & Dependency Status
+## 1. Codespaces & Quota Verification
 
-- Preserved all 4 uncommitted Phase 2 files (`backend/alembic.ini`, `backend/database/pg_engine.py`, `backend/migrations/env.py`, `backend/migrations/versions/0001_phase2_initial_postgis.py`).
-- Updated `backend/requirements.txt` with `sqlalchemy[asyncio]`, `asyncpg`, `alembic`, `geoalchemy2`.
-- Original SQLite databases, backups, APKs, and protected branches (`main`, `release/zestflow-final`, `integration/production`) remain completely untouched.
+- **Account:** `Saravana65` — GitHub Free (`$0.00 / month`)
+- **Free-Tier Included Quota:** `120` core-hours/month (`$0` used), `15 GB` storage (`$0` used)
+- **Spending Limit:** `$0.00 / $0.00` (usage blocked beyond free-tier included quota)
+- **Unrelated Codespaces:** `super-duper-space-memory-vp64599q66qcxpgj` (`main`) and `orange-eureka-4qj4r55wjqpf76x` stopped (not deleted).
 
-## 2. GitHub Codespaces Configuration (`.devcontainer/`)
+## 2. Remote Environment Verified (`shiny-halibut-x5qpjw9j57jv296q6`)
 
-- `.devcontainer/devcontainer.json`:
-  - Base image: `mcr.microsoft.com/devcontainers/python:1-3.12-bookworm`
-  - Features: `node:1` (v20), `docker-in-docker:2`
-  - Machine minimum: **2 vCPU / 4 GB RAM / 32 GB storage** (smallest suitable free-tier machine)
-  - Private-only port forwarding: `8000` (Backend), `5173` (Dashboard), `8081` (Customer Web), `5433` (PostgreSQL/PostGIS local)
-- `.devcontainer/postCreate.sh`: installs `postgresql-client`, creates `backend/.venv`, and installs `backend/requirements.txt`.
+- **OS:** Debian GNU/Linux 12 (bookworm)
+- **Disk:** `32G` total, `4.0G` used, `26G` available (`14%`)
+- **CPU / RAM:** `2` vCPU, `7.8 GiB` RAM (`6.2 GiB` available)
+- **Python:** `3.12.11` (`backend/.venv/bin/python`, `pip check` → `No broken requirements found.`)
+- **Node.js / npm:** `v20.20.2` / `10.8.2`
+- **`psql`:** `15.20`
+- **Docker / Compose:** `29.10.2-3` / `v2.40.3`
 
-## 3. Quota & Execution Gate
+## 3. PostgreSQL & PostGIS Verification
 
-- `gh` CLI is not installed in this local Windows environment, so GitHub account quota and Codespace creation require manual action in the GitHub web UI (`github.com/settings/billing` and `github.com/codespaces`).
-- **Live Codespaces verification (Task 6) is pending** until the user opens the Codespace on `engineering/zestflow-3`.
+- **Container:** `zestflow3-postgres` (`postgis/postgis:16-3.4`), status `Up (healthy)`, bound privately to `127.0.0.1:5433->5432/tcp`
+- **Persistent Volume:** `zestflow3_pgdata` (`112.8 MB`)
+- **PostgreSQL Version:** `PostgreSQL 16.4 (Debian 16.4-1.pgdg110+2) on x86_64-pc-linux-gnu`
+- **PostGIS Version:** `POSTGIS="3.4.3 e365945" [EXTENSION] PGSQL="160" GEOS="3.9.0-CAPI-1.16.2" PROJ="7.2.1"`
+- **Database & Extensions:** `zestflow3` (`fuzzystrmatch 1.2`, `plpgsql 1.0`, `postgis 3.4.3`, `postgis_tiger_geocoder 3.4.3`, `postgis_topology 3.4.3`)
+- **Async Connectivity:** `PostgresEngineManager.verify_connectivity()` via `asyncpg` succeeded.
 
-## 4. Next Step (User Action Required)
+## 4. SQLite Backup Transfer Verification
 
-1. Check your free quota at `https://github.com/settings/billing` (GitHub Free gives 120 core-hours/month & 15 GB-months storage; set idle timeout to 30 min and ensure spending limit is `$0`).
-2. Create a **2-core** Codespace on `Saravana65/ZestFlow` branch **`engineering/zestflow-3`**.
-3. Upload the 3 SQLite backups per `SQLITE_BACKUP_TRANSFER_GUIDE.md`.
-4. Run inside Codespaces:
-   ```bash
-   docker compose -f docker-compose.zestflow3.yml up -d
-   docker compose -f docker-compose.zestflow3.yml ps
-   docker compose -f docker-compose.zestflow3.yml exec postgres psql -U zestflow -d zestflow3 -c "SELECT version(); SELECT PostGIS_Full_Version();"
-   ```
-5. Confirm here when ready to begin **Phase 2B**.
+Transferred via encrypted `gh codespace cp -e` to `/workspaces/ZestFlow/backend/data/backups/phase2_pre_migration/` (gitignored, not committed):
+- `zestflow_cache.db`: `5990853fececb9237f5604621baaea284d8cad35af0d463554d41db8af8a63db` (exact match)
+- `zestflow_reviews.db`: `7ea343b17f84d63ee0a9edd636d6154758085ef48b43b2779af391f4a5155d38` (exact match)
+- `zestflow_schedules.db`: `751f5b0e701823b23113baf392129b5ad246e029c3f4aa92dd3b1dc0ff7a39d1` (exact match)
+
+## 5. Application & Test Verification
+
+- **Backend Tests:** `pytest tests/test_phase2_postgres_foundation.py tests/test_websocket_manager.py -v` → **14 passed, 0 failed, 0 warnings** (`0.35s`)
+- **FastAPI Health:** `GET /health` → `200 OK` (`status: ok`, `active_algorithm: A_STAR`, `riders: 2`)
+- **Frontend TypeScript:** `npm ci --prefix frontend` + `tsc -p frontend/tsconfig.json --noEmit` → **`FRONTEND_TSC_OK`**
+
+## 6. Readiness for Phase 2B
+
+All Phase 2A prerequisites are complete and verified. Ready for **Phase 2B** (Alembic migrations, 56-row SQLite → PostgreSQL migration, integration tests, spatial indexing, `EXPLAIN (ANALYZE, BUFFERS)` benchmarks, and `pg_dump`/`pg_restore`) upon approval.
