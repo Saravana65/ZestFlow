@@ -3185,11 +3185,47 @@ async def des_get_run(run_id: str):
 
 
 @app.get("/des/runs/{run_id}/replay")
-async def des_replay_run(run_id: str, limit: int = Query(default=500, ge=1, le=5000)):
+async def des_replay_run(
+    run_id: str,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=500, ge=1, le=5000),
+):
     from database.des_repository import DESRepository
 
     if pg_engine_manager is None:
         raise HTTPException(status_code=503, detail="PostgreSQL backend is required for DES replay")
     repo = DESRepository(pg_engine_manager.engine)
-    events = await repo.get_replay_events(run_id, limit=limit)
-    return {"run_id": run_id, "event_count": len(events), "events": events}
+    events, total_events = await repo.get_replay_events(run_id, offset=offset, limit=limit)
+    return {
+        "run_id": run_id,
+        "total_events": total_events,
+        "offset": offset,
+        "limit": limit,
+        "event_count": len(events),
+        "has_more": (offset + len(events)) < total_events,
+        "events": events,
+    }
+
+
+@app.get("/des/health")
+async def des_system_health():
+    from core.ml_inference import ml_inference_service
+
+    pg_ok = False
+    if pg_engine_manager is not None:
+        try:
+            async with pg_engine_manager.engine.connect() as conn:
+                await conn.exec_driver_sql("SELECT 1")
+            pg_ok = True
+        except Exception:
+            pg_ok = False
+
+    return {
+        "api_status": "ok",
+        "database_backend": "postgresql" if pg_engine_manager is not None else "sqlite",
+        "postgres_connected": pg_ok,
+        "ml": ml_inference_service.health_summary(),
+        "websocket_clients": len(getattr(manager, "active_connections", [])),
+        "redis_enabled": False,
+        "redis_decision": "deferred_in_process_ttl_cache_sufficient",
+    }

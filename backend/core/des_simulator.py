@@ -28,6 +28,7 @@ class DispatchStrategy(str, Enum):
     STRATEGY_D_BATCHING = "STRATEGY_D_BATCHING"
     STRATEGY_E_QUALITY_KOT = "STRATEGY_E_QUALITY_KOT"
     STRATEGY_F_INTEGRATED_ML = "STRATEGY_F_INTEGRATED_ML"
+    STRATEGY_G_ADAPTIVE = "STRATEGY_G_ADAPTIVE"
 
 
 class SimOrderState(str, Enum):
@@ -165,6 +166,7 @@ class SimOrder:
     ml_predicted_eta_mins: Optional[float] = None
     ml_eta_lower_mins: Optional[float] = None
     ml_eta_upper_mins: Optional[float] = None
+    ml_delay_risk_prob: float = 0.0
     ml_fallback_used: bool = False
     delivery_quality: Optional[float] = None
     quality_violated: bool = False
@@ -198,6 +200,10 @@ class DiscreteEventSimulator:
         self.event_log: list[dict[str, Any]] = []
         self.ml_telemetry: list[dict[str, Any]] = []
         self.replan_count: int = 0
+        self.solver_invocations: int = 0
+        self.total_solver_ms: float = 0.0
+        self.adaptive_decisions: dict[str, int] = {"hungarian": 0, "quality_batch": 0, "skipped_unchanged": 0}
+        self._last_dispatch_sig: Optional[tuple[tuple[str, ...], tuple[str, ...]]] = None
         self.events_processed: int = 0
 
         # Dedicated paired RNGs so demand is invariant across dispatch strategies
@@ -395,10 +401,15 @@ class DiscreteEventSimulator:
         ]
         if not avail_riders or not pending_orders:
             return
+        sig = (tuple(r.rider_id for r in avail_riders), tuple(o.order_id for o in pending_orders))
+        if sig == self._last_dispatch_sig:
+            self.adaptive_decisions["skipped_unchanged"] += 1
+            return
+        self._last_dispatch_sig = sig
         self.replan_count += 1
 
-        # Optional ML predictions for Strategy F (using features strictly available at dispatch time)
-        if self.strategy == DispatchStrategy.STRATEGY_F_INTEGRATED_ML:
+        # Optional ML predictions for Strategy F and Strategy G (using features strictly available at dispatch time)
+        if self.strategy in (DispatchStrategy.STRATEGY_F_INTEGRATED_ML, DispatchStrategy.STRATEGY_G_ADAPTIVE):
             feats = []
             for o in pending_orders:
                 d_km = haversine_km(o.pickup_lat, o.pickup_lon, o.delivery_lat, o.delivery_lon) * 1.30
@@ -418,7 +429,9 @@ class DiscreteEventSimulator:
                 o.ml_predicted_eta_mins = p.predicted_eta_mins
                 o.ml_eta_lower_mins = p.eta_lower_mins
                 o.ml_eta_upper_mins = p.eta_upper_mins
+                o.ml_delay_risk_prob = p.delay_risk_prob
                 o.ml_fallback_used = p.fallback_used
+            pending_orders.sort(key=lambda o: (-o.ml_delay_risk_prob, o.deadline_mins))
 
         if self.strategy == DispatchStrategy.BASELINE_A_FIRST_AVAILABLE:
             for r, o in zip(avail_riders, pending_orders):
@@ -439,17 +452,35 @@ class DiscreteEventSimulator:
                 self._assign_batch_to_rider(best_r, [o.order_id])
             return
 
-        if self.strategy == DispatchStrategy.STRATEGY_C_HUNGARIAN:
+        if self.strategy == DispatchStrategy.STRATEGY_C_HUNGARIAN or (
+            self.strategy == DispatchStrategy.STRATEGY_G_ADAPTIVE
+            and (len(avail_riders) >= len(pending_orders) or len(pending_orders) < 4)
+        ):
+            if self.strategy == DispatchStrategy.STRATEGY_G_ADAPTIVE:
+                self.adaptive_decisions["hungarian"] += 1
+            t_s0 = time.perf_counter()
             mat = [
-                [max(0.0, haversine_km(r.lat, r.lon, o.pickup_lat, o.pickup_lon) * 3.0 + (self.clock_mins - o.created_at_mins) * 0.05) for o in pending_orders]
+                [
+                    max(
+                        0.0,
+                        haversine_km(r.lat, r.lon, o.pickup_lat, o.pickup_lon) * 3.0
+                        + (self.clock_mins - o.created_at_mins) * 0.05
+                        - (o.ml_delay_risk_prob * 1.5 if self.strategy == DispatchStrategy.STRATEGY_G_ADAPTIVE else 0.0),
+                    )
+                    for o in pending_orders
+                ]
                 for r in avail_riders
             ]
             pairs = hungarian_solve(mat)
+            self.solver_invocations += 1
+            self.total_solver_ms += (time.perf_counter() - t_s0) * 1000.0
             for r_idx, o_idx in pairs:
                 self._assign_batch_to_rider(avail_riders[r_idx], [pending_orders[o_idx].order_id])
             return
 
-        # Strategies D, E, F use Batching / Quality-Aware Batching
+        # Strategies D, E, F, and G (rider shortage / high-demand batching)
+        if self.strategy == DispatchStrategy.STRATEGY_G_ADAPTIVE:
+            self.adaptive_decisions["quality_batch"] += 1
         b_riders = [BatchRider(r.rider_id, r.lat, r.lon, r.capacity) for r in avail_riders]
         b_orders = [
             BatchOrder(
@@ -463,13 +494,17 @@ class DiscreteEventSimulator:
             )
             for o in pending_orders[:40]
         ]
+        t_s0 = time.perf_counter()
+        self.solver_invocations += 1
         if self.strategy == DispatchStrategy.STRATEGY_D_BATCHING:
-            res = optimize_batches(b_riders, b_orders, strategy=BatchingStrategy.GREEDY_BATCHING, time_limit_seconds=0.5)
+            res = optimize_batches(b_riders, b_orders, strategy=BatchingStrategy.GREEDY_BATCHING, time_limit_seconds=0.25)
+            self.total_solver_ms += (time.perf_counter() - t_s0) * 1000.0
             for rt in res.routes:
                 self._assign_batch_to_rider(self.riders[rt.rider_id], rt.order_ids)
         else:
             cat_map = {o.order_id: o.food_category for o in pending_orders[:40]}
-            res = optimize_batches_quality_aware(b_riders, b_orders, cat_map, profile=MultiObjectiveProfile.QUALITY, time_limit_seconds=0.5)
+            res = optimize_batches_quality_aware(b_riders, b_orders, cat_map, profile=MultiObjectiveProfile.QUALITY, time_limit_seconds=0.25)
+            self.total_solver_ms += (time.perf_counter() - t_s0) * 1000.0
             for rt in res["routes"]:
                 self._assign_batch_to_rider(self.riders[rt.rider_id], rt.order_ids)
 
@@ -582,27 +617,41 @@ class DiscreteEventSimulator:
         deliv_sorted = sorted(deliv_times)
         p95_deliv = deliv_sorted[min(len(deliv_sorted) - 1, max(0, math.ceil(0.95 * len(deliv_sorted)) - 1))] if deliv_sorted else 0.0
 
+        eligible_orders = max(0, len(self.orders) - len(cancelled))
+        ml_signed_errs = [
+            (o.ml_predicted_eta_mins - (o.delivered_at_mins - o.created_at_mins))
+            for o in delivered
+            if o.ml_predicted_eta_mins is not None and o.delivered_at_mins is not None
+        ]
         summary = {
             "scenario_id": self.config.scenario_id,
             "strategy": self.strategy.value,
             "seed": self.config.seed,
             "simulated_clock_mins": round(self.clock_mins, 2),
             "orders_generated": len(self.orders),
+            "orders_eligible": eligible_orders,
             "orders_delivered": len(delivered),
             "orders_cancelled": len(cancelled),
             "orders_unassigned": len(unassigned),
-            "completion_rate": round(len(delivered) / max(1, len(self.orders) - len(cancelled)), 4),
+            "completion_rate": round(len(delivered) / max(1, eligible_orders), 4),
+            "completion_rate_eligible": round(len(delivered) / max(1, eligible_orders), 4),
+            "completion_rate_generated": round(len(delivered) / max(1, len(self.orders)), 4),
             "mean_delivery_mins": round(statistics.mean(deliv_times), 3) if deliv_times else 0.0,
             "median_delivery_mins": round(statistics.median(deliv_times), 3) if deliv_times else 0.0,
             "p95_delivery_mins": round(p95_deliv, 3),
             "on_time_rate": round(len(on_time) / max(1, len(delivered)), 4),
             "rider_utilization": round(min(1.0, total_rider_busy / total_rider_cap_time), 4),
             "total_distance_km": round(total_dist_km, 3),
+            "distance_per_delivered_order_km": round(total_dist_km / max(1, len(delivered)), 3),
             "mean_delivery_quality": round(statistics.mean(q_scores), 4) if q_scores else 0.0,
             "quality_violations": q_viols,
             "ml_mae_mins": round(statistics.mean(ml_errs), 3) if ml_errs else None,
+            "ml_mean_signed_error_mins": round(statistics.mean(ml_signed_errs), 3) if ml_signed_errs else None,
             "ml_interval_coverage": round(statistics.mean(ml_cov), 4) if ml_cov else None,
             "replan_count": self.replan_count,
+            "solver_invocations": self.solver_invocations,
+            "total_solver_ms": round(self.total_solver_ms, 2),
+            "adaptive_decisions": dict(self.adaptive_decisions),
             "events_processed": self.events_processed,
             "wall_clock_ms": wall_ms,
             "events_per_sec": round(self.events_processed / max(0.001, wall_ms / 1000.0), 1),

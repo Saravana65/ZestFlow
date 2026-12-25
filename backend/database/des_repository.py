@@ -55,7 +55,7 @@ class DESRepository:
                         "drid": ev.get("rider_id"),
                         "restid": ev.get("restaurant_id"),
                     }
-                    for ev in events[:5000]
+                    for ev in events
                 ]
                 await conn.execute(
                     text(
@@ -122,8 +122,19 @@ class DESRepository:
                 "created_at": r[8].isoformat() if r[8] else None,
             }
 
-    async def get_replay_events(self, run_id: str, limit: int = 500) -> list[dict[str, Any]]:
+    async def get_replay_events(
+        self,
+        run_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 500,
+    ) -> tuple[list[dict[str, Any]], int]:
         async with self._engine.connect() as conn:
+            cnt_res = await conn.execute(
+                text("SELECT COUNT(*) FROM des_simulation_events WHERE run_id = :rid"),
+                {"rid": run_id},
+            )
+            total = int(cnt_res.scalar_one())
             res = await conn.execute(
                 text(
                     """
@@ -131,12 +142,13 @@ class DESRepository:
                     FROM des_simulation_events
                     WHERE run_id = :rid
                     ORDER BY seq ASC
+                    OFFSET :off
                     LIMIT :lim
                     """
                 ),
-                {"rid": run_id, "lim": max(1, min(5000, int(limit)))},
+                {"rid": run_id, "off": max(0, int(offset)), "lim": max(1, min(5000, int(limit)))},
             )
-            return [
+            events = [
                 {
                     "seq": int(r[0]),
                     "ts_mins": float(r[1]),
@@ -147,3 +159,4 @@ class DESRepository:
                 }
                 for r in res.fetchall()
             ]
+            return events, total

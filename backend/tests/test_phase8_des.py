@@ -122,8 +122,8 @@ async def test_postgres_des_persistence_and_replay() -> None:
         loaded = await repo.get_run(rid)
         assert loaded is not None
         assert loaded["result_checksum"] == metrics["result_checksum"]
-        replay = await repo.get_replay_events(rid, limit=50)
-        assert len(replay) > 0
+        replay, total_ev = await repo.get_replay_events(rid, offset=0, limit=50)
+        assert total_ev >= len(replay) > 0
         assert replay[0]["seq"] == sim.event_log[0]["seq"]
     finally:
         await mgr.dispose()
