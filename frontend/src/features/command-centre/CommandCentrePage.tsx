@@ -523,11 +523,11 @@ export function CommandCentrePage() {
                       {Object.entries((compareData.strategies as Record<string, Record<string, number>>) || {}).map(([name, m]) => (
                         <tr key={name}>
                           <td className="py-2 pr-4 font-mono text-cyan-300">{name}</td>
-                          <td className="py-2 pr-4">{(m.mean_completion_rate * 100).toFixed(1)}%</td>
-                          <td className="py-2 pr-4">{m.mean_delivery_mins.toFixed(2)} ± {m.std_delivery_mins.toFixed(2)} m</td>
-                          <td className="py-2 pr-4">{(m.mean_on_time_rate * 100).toFixed(1)}%</td>
-                          <td className="py-2 pr-4">{m.mean_quality.toFixed(4)}</td>
-                          <td className="py-2">{m.mean_distance_km.toFixed(2)} km</td>
+                          <td className="py-2 pr-4">{((m.mean_completion_rate ?? 0) * 100).toFixed(1)}%</td>
+                          <td className="py-2 pr-4">{(m.mean_delivery_mins ?? 0).toFixed(2)} ± {(m.std_delivery_mins ?? 0).toFixed(2)} m</td>
+                          <td className="py-2 pr-4">{((m.mean_on_time_rate ?? 0) * 100).toFixed(1)}%</td>
+                          <td className="py-2 pr-4">{(m.mean_quality ?? 0).toFixed(4)}</td>
+                          <td className="py-2">{(m.mean_distance_km ?? 0).toFixed(2)} km</td>
                         </tr>
                       ))}
                     </tbody>
