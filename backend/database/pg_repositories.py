@@ -732,14 +732,21 @@ class PostgresReviewRepository:
 
     async def query_reviews(
         self,
-        restaurant_branch_id: str,
+        restaurant_branch_id: Optional[str] = None,
         normalized_food_item: Optional[str] = None,
         since_ts: Optional[float] = None,
         include_demo: bool = True,
         limit: Optional[int] = None,
+        restaurant_id: Optional[str] = None,
     ) -> list[StoredReviewRecord]:
-        clauses = ["restaurant_branch_id = :rb"]
-        params: dict[str, Any] = {"rb": restaurant_branch_id}
+        clauses: list[str] = []
+        params: dict[str, Any] = {}
+        if restaurant_branch_id is not None:
+            clauses.append("restaurant_branch_id = :rb")
+            params["rb"] = restaurant_branch_id
+        if restaurant_id is not None:
+            clauses.append("restaurant_id = :rid")
+            params["rid"] = restaurant_id
         if normalized_food_item is not None:
             clauses.append("normalized_food_item = :nfi")
             params["nfi"] = normalized_food_item
@@ -748,10 +755,11 @@ class PostgresReviewRepository:
             params["sts"] = since_ts
         if not include_demo:
             clauses.append("is_demo = 0")
+        where_sql = f"WHERE {' AND '.join(clauses)} " if clauses else ""
         limit_sql = f" LIMIT {int(limit)}" if limit is not None else ""
         sql = (
             f"SELECT {self._REVIEW_SELECT_COLS} FROM reviews "
-            f"WHERE {' AND '.join(clauses)} ORDER BY created_at_ts DESC{limit_sql}"
+            f"{where_sql}ORDER BY created_at_ts DESC{limit_sql}"
         )
         async with self.engine_manager.session_factory() as session:
             rows = (await session.execute(text(sql), params)).all()
