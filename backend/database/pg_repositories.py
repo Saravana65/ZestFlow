@@ -813,11 +813,14 @@ class PostgresReviewRepository:
         restaurant_id: str,
         menu_item_id: Optional[str] = None,
         include_demo: bool = False,
+        verified_only: bool = False,
     ) -> list[StoredReviewRecord]:
         clauses = ["restaurant_id = :rid"]
         params: dict[str, Any] = {"rid": restaurant_id}
         if not include_demo:
             clauses.append("is_demo = 0")
+        if verified_only:
+            clauses.append("verified_order = 1")
         if menu_item_id is not None:
             clauses.append("menu_item_id = :mid")
             params["mid"] = menu_item_id
