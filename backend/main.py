@@ -2547,6 +2547,169 @@ async def allocation_history(limit: int = Query(default=20, ge=1, le=100)):
     return {"backend": "postgresql", "batches": batches}
 
 
+def _run_batching_sync(payload: dict[str, Any]):
+    from core.batching_vrp import BatchOrder, BatchRider, BatchingStrategy, optimize_batches
+    from core.road_network import build_hyderabad_campus_road_network
+    from models.batching import BatchOptimizeRequest
+
+    req = BatchOptimizeRequest.model_validate(payload)
+    riders = [
+        BatchRider(
+            rider_id=r.rider_id,
+            lat=r.lat,
+            lon=r.lon,
+            available=r.available,
+            vehicle_capacity=r.vehicle_capacity,
+            speed_kmh=r.speed_kmh,
+            max_route_duration_mins=r.max_route_duration_mins,
+        )
+        for r in req.riders
+    ]
+    orders = [
+        BatchOrder(
+            order_id=o.order_id,
+            pickup_lat=o.pickup_lat,
+            pickup_lon=o.pickup_lon,
+            delivery_lat=o.delivery_lat,
+            delivery_lon=o.delivery_lon,
+            prep_ready_mins=o.prep_ready_mins,
+            deadline_mins=o.deadline_mins,
+            demand=o.demand,
+            service_mins=o.service_mins,
+            status=o.status,
+            assigned_rider_id=o.assigned_rider_id,
+        )
+        for o in req.orders
+    ]
+    rg = build_hyderabad_campus_road_network() if req.use_road_graph else None
+    res = optimize_batches(
+        riders,
+        orders,
+        strategy=BatchingStrategy(req.strategy),
+        max_orders_per_batch=req.max_orders_per_batch,
+        time_limit_seconds=req.time_limit_seconds,
+        road_graph=rg,
+    )
+    return res
+
+
+def _serialize_batch_result(res, *, persisted: bool = False):
+    return {
+        "persisted": persisted,
+        "strategy": res.strategy,
+        "solver_status": res.solver_status,
+        "approximate_haversine": res.approximate_haversine,
+        "assigned_order_count": res.assigned_order_count,
+        "unassigned_order_ids": res.unassigned_order_ids,
+        "route_count": res.route_count,
+        "avg_orders_per_route": res.avg_orders_per_route,
+        "total_distance_meters": res.total_distance_meters,
+        "total_duration_mins": res.total_duration_mins,
+        "matrix_build_ms": res.matrix_build_ms,
+        "clustering_ms": res.clustering_ms,
+        "solver_ms": res.solver_ms,
+        "total_ms": res.total_ms,
+        "routes": [
+            {
+                "batch_id": rt.batch_id,
+                "rider_id": rt.rider_id,
+                "order_ids": rt.order_ids,
+                "total_distance_meters": rt.total_distance_meters,
+                "total_duration_mins": rt.total_duration_mins,
+                "stops": [
+                    {
+                        "order_id": s.order_id,
+                        "stop_type": s.stop_type,
+                        "lat": s.lat,
+                        "lon": s.lon,
+                        "arrival_mins": s.arrival_mins,
+                    }
+                    for s in rt.stops
+                ],
+            }
+            for rt in res.routes
+        ],
+    }
+
+
+@app.post("/batching/cluster-preview")
+async def batching_cluster_preview(payload: dict[str, Any]):
+    from core.dbscan import ClusterableOrder, dbscan_cluster_orders
+    from models.batching import ClusterPreviewRequest
+
+    req = ClusterPreviewRequest.model_validate(payload)
+    c_orders = [
+        ClusterableOrder(o.order_id, o.pickup_lat, o.pickup_lon, o.delivery_lat, o.delivery_lon)
+        for o in req.orders
+    ]
+    res = dbscan_cluster_orders(c_orders, eps_km=req.eps_km, min_samples=req.min_samples, mode=req.mode)
+    return {
+        "mode": res.mode,
+        "eps_km": res.eps_km,
+        "min_samples": res.min_samples,
+        "clusters": [
+            {
+                "cluster_id": c.cluster_id,
+                "order_ids": c.order_ids,
+                "is_candidate_only": c.is_candidate_only,
+                "centroid_pickup": [c.centroid_pickup_lat, c.centroid_pickup_lon],
+                "centroid_delivery": [c.centroid_delivery_lat, c.centroid_delivery_lon],
+            }
+            for c in res.clusters
+        ],
+        "noise_order_ids": res.noise_order_ids,
+    }
+
+
+@app.post("/batching/preview")
+async def batching_preview(payload: dict[str, Any]):
+    res = await asyncio.to_thread(_run_batching_sync, payload)
+    return _serialize_batch_result(res, persisted=False)
+
+
+@app.post("/batching/execute")
+async def batching_execute(payload: dict[str, Any]):
+    from database.batching_repository import BatchingRepository, DuplicateBatchAssignmentError
+
+    res = await asyncio.to_thread(_run_batching_sync, payload)
+    persisted = False
+    if pg_engine_manager is not None and res.routes:
+        repo = BatchingRepository()
+        try:
+            async with pg_engine_manager.session_factory() as session:
+                await repo.commit_routes(
+                    session, res.routes, strategy=res.strategy, solver_ms=res.solver_ms
+                )
+            persisted = True
+        except DuplicateBatchAssignmentError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    out = _serialize_batch_result(res, persisted=persisted)
+    await manager.broadcast(
+        {
+            "type": "batch_optimized",
+            "persisted": persisted,
+            "strategy": res.strategy,
+            "route_count": res.route_count,
+            "assigned_order_count": res.assigned_order_count,
+            "total_distance_meters": res.total_distance_meters,
+        }
+    )
+    return out
+
+
+@app.get("/batching/history")
+async def batching_history(limit: int = Query(default=20, ge=1, le=100)):
+    from database.batching_repository import BatchingRepository
+
+    if pg_engine_manager is None:
+        return {"backend": "sqlite", "batches": []}
+    repo = BatchingRepository()
+    async with pg_engine_manager.session_factory() as session:
+        batches = await repo.list_batches(session, limit=limit)
+    return {"backend": "postgresql", "batches": batches}
+
+
 @app.websocket("/ws/simulation")
 async def websocket_simulation(websocket: WebSocket) -> None:
     origin = websocket.headers.get("origin")

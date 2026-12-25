@@ -14,3 +14,5 @@ sqlalchemy[asyncio]
 asyncpg
 alembic
 geoalchemy2
+ortools
+scipy
