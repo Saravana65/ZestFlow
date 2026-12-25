@@ -2230,6 +2230,163 @@ async def get_eligible_pooling_opportunities(
     )
 
 
+@app.get("/routing/graph/info")
+async def get_routing_graph_info():
+    from core.road_network import build_hyderabad_campus_road_network
+    from models.routing import RoadGraphInfoResponse
+
+    road_graph = build_hyderabad_campus_road_network()
+    return RoadGraphInfoResponse(
+        graph_version=road_graph.graph_version,
+        node_count=len(road_graph.nodes),
+        edge_count=road_graph.edge_count(),
+        connected_components=road_graph.connected_components_count(),
+        bounding_box=road_graph.bounding_box(),
+        is_synthetic_fixture=True,
+    )
+
+
+@app.post("/routing/compute")
+async def compute_phase3_route(payload: dict[str, Any]):
+    from core.advanced_routing import (
+        ALTIndex,
+        RoutingObjective,
+        TimeDependentProfile,
+        alt_astar,
+        bidirectional_astar,
+        bidirectional_dijkstra,
+        make_edge_cost_fn,
+        yens_k_shortest_paths,
+    )
+    from core.graph_search import a_star, dijkstra, greedy_best_first_search
+    from core.road_network import build_hyderabad_campus_road_network
+    from models.routing import RouteAlternativeItem, RouteComputeRequest, RouteComputeResponse
+
+    req = RouteComputeRequest.model_validate(payload)
+    road_graph = build_hyderabad_campus_road_network()
+    src_node, _ = road_graph.snap_coordinate(req.source.lat, req.source.lon)
+    dst_node, _ = road_graph.snap_coordinate(req.destination.lat, req.destination.lon)
+
+    objective = RoutingObjective(req.objective)
+    profile = TimeDependentProfile() if req.departure_hour_ist is not None else None
+    cost_fn = make_edge_cost_fn(
+        objective, time_profile=profile, departure_hour_ist=req.departure_hour_ist
+    )
+
+    def _geom(edges) -> list[list[float]]:
+        if not edges:
+            return [[src_node.lat, src_node.lon]]
+        pts = [[src_node.lat, src_node.lon]]
+        for e in edges:
+            n_to = road_graph.nodes[e.to_node]
+            pts.append([n_to.lat, n_to.lon])
+        return pts
+
+    if req.algorithm == "YENS_K_SHORTEST":
+        paths = yens_k_shortest_paths(
+            road_graph, src_node.node_id, dst_node.node_id, k=req.k_alternatives, cost_fn=cost_fn
+        )
+        if not paths:
+            return RouteComputeResponse(
+                path_found=False,
+                algorithm=req.algorithm,
+                objective=req.objective,
+                graph_version=road_graph.graph_version,
+                snapped_source_node=src_node.node_id,
+                snapped_destination_node=dst_node.node_id,
+                route_distance_meters=0.0,
+                estimated_travel_time_mins=0.0,
+                objective_cost=0.0,
+                route_geometry=[],
+                node_path=[],
+                alternatives=[],
+                computation_time_ms=0.0,
+                nodes_expanded=0,
+                failure_reason="Destination unreachable",
+            )
+        best = paths[0]
+        alts = [
+            RouteAlternativeItem(
+                rank=idx + 1,
+                node_path=p.node_path,
+                route_distance_meters=p.total_distance_meters,
+                estimated_travel_time_mins=p.total_duration_mins,
+                objective_cost=p.objective_cost,
+                route_geometry=_geom(p.edges),
+            )
+            for idx, p in enumerate(paths)
+        ]
+        return RouteComputeResponse(
+            path_found=True,
+            algorithm=req.algorithm,
+            objective=req.objective,
+            graph_version=road_graph.graph_version,
+            snapped_source_node=src_node.node_id,
+            snapped_destination_node=dst_node.node_id,
+            route_distance_meters=best.total_distance_meters,
+            estimated_travel_time_mins=best.total_duration_mins,
+            objective_cost=best.objective_cost,
+            route_geometry=_geom(best.edges),
+            node_path=best.node_path,
+            alternatives=alts,
+            computation_time_ms=best.execution_time_ms,
+            nodes_expanded=best.nodes_explored,
+        )
+
+    if req.algorithm in ("DIJKSTRA", "A_STAR", "GBFS") and req.objective == "FASTEST_TIME" and req.departure_hour_ist is None:
+        if req.algorithm == "DIJKSTRA":
+            sr = dijkstra(road_graph, src_node.node_id, dst_node.node_id)
+        elif req.algorithm == "A_STAR":
+            sr = a_star(road_graph, src_node.node_id, dst_node.node_id)
+        else:
+            sr = greedy_best_first_search(road_graph, src_node.node_id, dst_node.node_id)
+        return RouteComputeResponse(
+            path_found=sr.path_found,
+            algorithm=req.algorithm,
+            objective=req.objective,
+            graph_version=road_graph.graph_version,
+            snapped_source_node=src_node.node_id,
+            snapped_destination_node=dst_node.node_id,
+            route_distance_meters=sr.total_distance_meters,
+            estimated_travel_time_mins=sr.total_cost_mins,
+            objective_cost=sr.total_cost_mins,
+            route_geometry=_geom(sr.edges) if sr.path_found else [],
+            node_path=sr.node_path,
+            alternatives=[],
+            computation_time_ms=sr.execution_time_ms,
+            nodes_expanded=sr.nodes_explored,
+            failure_reason=sr.failure_reason,
+        )
+
+    if req.algorithm == "BIDIRECTIONAL_DIJKSTRA" or req.algorithm == "DIJKSTRA":
+        res = bidirectional_dijkstra(road_graph, src_node.node_id, dst_node.node_id, cost_fn=cost_fn)
+    elif req.algorithm == "ALT":
+        idx = ALTIndex(road_graph, num_landmarks=4, cost_fn=cost_fn)
+        res = alt_astar(road_graph, idx, src_node.node_id, dst_node.node_id)
+    else:
+        res = bidirectional_astar(
+            road_graph, src_node.node_id, dst_node.node_id, objective=objective, cost_fn=cost_fn
+        )
+
+    return RouteComputeResponse(
+        path_found=res.path_found,
+        algorithm=req.algorithm,
+        objective=req.objective,
+        graph_version=road_graph.graph_version,
+        snapped_source_node=src_node.node_id,
+        snapped_destination_node=dst_node.node_id,
+        route_distance_meters=res.total_distance_meters,
+        estimated_travel_time_mins=res.total_duration_mins,
+        objective_cost=res.objective_cost,
+        route_geometry=_geom(res.edges) if res.path_found else [],
+        node_path=res.node_path,
+        alternatives=[],
+        computation_time_ms=res.execution_time_ms,
+        nodes_expanded=res.nodes_explored,
+        failure_reason=res.failure_reason,
+    )
+
+
 @app.websocket("/ws/simulation")
 async def websocket_simulation(websocket: WebSocket) -> None:
     origin = websocket.headers.get("origin")
