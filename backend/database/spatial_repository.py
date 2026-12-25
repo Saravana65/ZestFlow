@@ -10,7 +10,10 @@ OSRM, A*, Dijkstra, or GBFS road-network routing.
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Optional
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 SRID_WGS84 = 4326
 
@@ -67,3 +70,115 @@ def make_radius_params(lon: float, lat: float, radius_meters: float, limit: int 
     if limit <= 0:
         raise ValueError(f"limit must be positive: {limit!r}")
     return {"lon": v_lon, "lat": v_lat, "radius_meters": float(radius_meters), "limit": int(limit)}
+
+
+class PostGISSpatialRepository:
+    """Async repository for WGS84 (SRID 4326) spatial_locations queries."""
+
+    def __init__(self, table_name: str = "spatial_locations") -> None:
+        self.table_name = table_name
+
+    async def upsert_location(
+        self,
+        session: AsyncSession,
+        *,
+        location_id: str,
+        entity_type: str,
+        name: str,
+        lon: float,
+        lat: float,
+        status: str = "active",
+    ) -> None:
+        v_lon, v_lat = validate_lon_lat(lon, lat)
+        sql = text(
+            f"""
+            INSERT INTO {self.table_name} (id, entity_type, name, latitude, longitude, status)
+            VALUES (:id, :entity_type, :name, :lat, :lon, :status)
+            ON CONFLICT (id) DO UPDATE SET
+                entity_type = EXCLUDED.entity_type,
+                name = EXCLUDED.name,
+                latitude = EXCLUDED.latitude,
+                longitude = EXCLUDED.longitude,
+                status = EXCLUDED.status
+            """
+        )
+        await session.execute(
+            sql,
+            {
+                "id": location_id,
+                "entity_type": entity_type,
+                "name": name,
+                "lat": v_lat,
+                "lon": v_lon,
+                "status": status,
+            },
+        )
+
+    async def find_within_radius(
+        self,
+        session: AsyncSession,
+        *,
+        lon: float,
+        lat: float,
+        radius_meters: float,
+        entity_type: Optional[str] = None,
+        status: Optional[str] = "active",
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        params = make_radius_params(lon, lat, radius_meters, limit)
+        filters = ["location_geog IS NOT NULL"]
+        if entity_type is not None:
+            filters.append("entity_type = :entity_type")
+            params["entity_type"] = entity_type
+        if status is not None:
+            filters.append("status = :status")
+            params["status"] = status
+        where_clause = " AND ".join(filters)
+        sql = text(
+            f"""
+            SELECT id, entity_type, name, latitude, longitude, status,
+                   ST_Distance(location_geog, ST_SetSRID(ST_MakePoint(:lon, :lat), {SRID_WGS84})::geography) AS distance_meters
+            FROM {self.table_name}
+            WHERE {where_clause}
+              AND ST_DWithin(location_geog, ST_SetSRID(ST_MakePoint(:lon, :lat), {SRID_WGS84})::geography, :radius_meters)
+            ORDER BY distance_meters ASC
+            LIMIT :limit
+            """
+        )
+        rows = (await session.execute(sql, params)).mappings().all()
+        return [dict(r) for r in rows]
+
+    async def find_nearest(
+        self,
+        session: AsyncSession,
+        *,
+        lon: float,
+        lat: float,
+        entity_type: Optional[str] = None,
+        status: Optional[str] = "active",
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        v_lon, v_lat = validate_lon_lat(lon, lat)
+        if limit <= 0:
+            raise ValueError(f"limit must be positive: {limit!r}")
+        params: dict[str, Any] = {"lon": v_lon, "lat": v_lat, "limit": int(limit)}
+        filters = ["location_geog IS NOT NULL"]
+        if entity_type is not None:
+            filters.append("entity_type = :entity_type")
+            params["entity_type"] = entity_type
+        if status is not None:
+            filters.append("status = :status")
+            params["status"] = status
+        where_clause = " AND ".join(filters)
+        sql = text(
+            f"""
+            SELECT id, entity_type, name, latitude, longitude, status,
+                   ST_Distance(location_geog, ST_SetSRID(ST_MakePoint(:lon, :lat), {SRID_WGS84})::geography) AS distance_meters
+            FROM {self.table_name}
+            WHERE {where_clause}
+            ORDER BY location_geog <-> ST_SetSRID(ST_MakePoint(:lon, :lat), {SRID_WGS84})::geography
+            LIMIT :limit
+            """
+        )
+        rows = (await session.execute(sql, params)).mappings().all()
+        return [dict(r) for r in rows]
