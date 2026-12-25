@@ -8,7 +8,7 @@ import random
 from fastapi.testclient import TestClient
 import pytest
 
-from core.advanced_routing import RoutingObjective, bidirectional_astar, bidirectional_dijkstra
+from core.advanced_routing import RoutingObjective, bidirectional_astar, bidirectional_dijkstra, make_edge_cost_fn
 from core.allocation import AllocationOrder, AllocationRider, AllocationStrategy, allocate_riders
 from core.batching_vrp import BatchOrder, BatchRider, BatchingStrategy, optimize_batches
 from core.des_simulator import SCENARIO_LIBRARY, DiscreteEventSimulator, DispatchStrategy
@@ -32,8 +32,9 @@ def test_property_routing_astar_matches_dijkstra_and_nonnegative() -> None:
                 if i != j and rng.random() < 0.35:
                     d = rng.uniform(80.0, 500.0)
                     g.add_road_edge(f"N{i}", f"N{j}", d, one_way=True)
-        rd = bidirectional_dijkstra(g, "N0", "N14", objective=RoutingObjective.SHORTEST_DISTANCE)
-        ra = bidirectional_astar(g, "N0", "N14", objective=RoutingObjective.SHORTEST_DISTANCE)
+        dist_fn = make_edge_cost_fn(RoutingObjective.SHORTEST_DISTANCE)
+        rd = bidirectional_dijkstra(g, "N0", "N14", cost_fn=dist_fn)
+        ra = bidirectional_astar(g, "N0", "N14", objective=RoutingObjective.SHORTEST_DISTANCE, cost_fn=dist_fn)
         assert rd.found == ra.found
         if rd.found:
             assert rd.total_distance_meters >= 0.0
