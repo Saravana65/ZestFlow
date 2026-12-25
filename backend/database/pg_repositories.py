@@ -13,7 +13,6 @@ from typing import Any, Awaitable, Callable, Optional, TypeVar
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from core.reviews import compute_content_hash
 from database.cache import CACHE_TABLES, CacheStats
 from database.pg_engine import PostgresEngineManager
 from database.review_repository import (
@@ -21,6 +20,7 @@ from database.review_repository import (
     DuplicateOrderReviewError,
     OrderTelemetryRecord,
     _parse_iso_ts,
+    compute_content_hash,
 )
 from models.reviews import (
     AspectTag,
