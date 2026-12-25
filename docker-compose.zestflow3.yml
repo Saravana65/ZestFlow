@@ -1,0 +1,31 @@
+# ZestFlow 3.0 — Phase 2 Isolated PostgreSQL + PostGIS Infrastructure
+# Does NOT modify the existing docker-compose.yml.
+# Start:  docker compose -f docker-compose.zestflow3.yml up -d
+# Health: docker compose -f docker-compose.zestflow3.yml ps
+# psql:   docker compose -f docker-compose.zestflow3.yml exec postgres psql -U ${POSTGRES_USER:-zestflow} -d ${POSTGRES_DB:-zestflow3}
+# Logs:   docker compose -f docker-compose.zestflow3.yml logs -f postgres
+# Stop:   docker compose -f docker-compose.zestflow3.yml down  (preserves named volume)
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: zestflow3-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zestflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zestflow_dev_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-zestflow3}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - zestflow3_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zestflow} -d ${POSTGRES_DB:-zestflow3}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  zestflow3_pgdata:
+    name: zestflow3_pgdata
