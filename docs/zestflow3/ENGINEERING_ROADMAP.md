@@ -1,0 +1,88 @@
+# ZestFlow 3.0 — delivery optimization and fleet management
+
+Baseline: GitHub `release/zestflow-final` at `bd3822034cd55c4efb662f7825709cf5427e01db` (checked 2026-12-25).
+Keep the hackathon release, customer UI, engineering dashboard and previous APKs intact.
+Develop on an isolated engineering branch. No paid APIs or hosting are assumed.
+
+## Scope and honest baseline
+
+The pasted 158-task checklist shows 0% checked for planning, not evidence of 0% implementation.
+Only Phase 1 was expanded in the supplied checklist; the detailed subtasks for Phases 2–12 were not supplied.
+This document defines proposed measurable phase gates, not a fabricated reconstruction of those 158 tasks.
+
+Observed in the existing backend source: FastAPI, environment-based settings, explicit origin allowlist,
+coordinate validators, SQLite repositories, graph search, graph building, OSRM interface, geographic
+clustering, rider assignment, pooling, multi-stop optimization, food profiles, KOT scheduling,
+dynamic ETA, prediction rules, simulation state machine and multiple benchmark/test modules.
+There are two frontends, including a React engineering dashboard and an Expo customer interface.
+Presence of code does not prove deployment, algorithm correctness, scale or measured performance.
+The existing OnTimeDeliveryPredictor is not evidence of a trained and evaluated ML model.
+
+## Architecture
+
+- Existing customer application (React Native/Expo) and existing engineering dashboard (React/TS):
+  separate consumers of authenticated FastAPI contracts, no UI rewrite required.
+- API boundary: validated commands, scoped customer and operator access, versioned events.
+- Application services: order lifecycle, fleet dispatch, ETA, route provider, metrics and experiments.
+- Optimization engine: normalized objective and explicit feasibility constraints; preserve baseline
+  A*, GBFS and Dijkstra as baselines and compare candidate algorithms.
+- Persistent data: PostgreSQL/PostGIS when the local migration and rollback are proven; initially
+  retain existing SQLite compatibility. Add Redis only if measured contention warrants it.
+- Routing: OSM-derived road network and OSRM via documented public limits or local self-hosted
+  data; cached versioned routes; provider failure explicitly labeled, not fictional road geometry.
+- ML: train on real authorized or clearly labeled synthetic simulation datasets, split by time
+  and restaurant/campus, assess leakage, compare to simple baselines, save versioned artifacts.
+- Observability: structured logs, health/readiness, queue depth, metrics and reproducibility.
+
+## Proposed 12-phase engineering gates
+
+| Phase | Deliverable and acceptance criteria |
+|---|---|
+| 1 Foundation | Inventory existing behavior, secure defaults, input and error contracts, bounded WebSocket fan-out, dependency and config checks. Baseline tests and new regressions; no unverified API changes. |
+| 2 Persistence | Schema for restaurants, items, campus gates, orders, riders, status/events, route versions and experiment runs; PostGIS indexing; transactional migration/recovery with SQLite compatibility and data integrity checks. |
+| 3 Routing | Validate OSM/OSRM provenance, disconnected graphs, graph input ranges, route cache invalidation, directed weighted edges and heuristic assumptions; benchmark Dijkstra/A*/GBFS against common graph and cost definition. |
+| 4 Rider allocation | Establish nearest/greedy baseline, then compare Hungarian or min-cost assignment when appropriate; capacity, availability, pickup feasibility and fairness; measure assignment latency and workload distribution. |
+| 5 Order batching | Geographic and temporal candidate generation (compare DBSCAN as appropriate), capacity/pickup precedence, freshness eligibility and VRP/OR-Tools experiments; test feasibility and compare batching against independent deliveries. |
+| 6 Freshness | Category-specific exposure model with documented assumptions, preparation/pickup buffer, time-temperature proxy only if supported by data; separate food-quality proxies from measured outcomes; test deadline and freshness constraints. |
+| 7 ML | Collect a versioned dataset, split reproducibly without leakage, establish naive/statistical baselines, evaluate Random Forest and XGBoost for ETA/KPT only if sufficient data; report MAE, median error, tail error, calibration and limitations; fallback on model failure. |
+| 8 Simulation | Deterministic seeded workloads, injectable simulation clock, event ordering, traffic/kitchen/rider failure scenarios, reproducible replay, capacity tests and controllable speed; maintain stable public event schema. |
+| 9 Dashboard | Extend the existing authorized dashboard with route comparison, rider workload, ETA, pool formation, objective breakdown and experiment controls; preserve customer UI. No unnecessary commercial feature development. |
+| 10 Testing and benchmarking | Unit, integration, property, contract, E2E and load tests; repeatable seeds and environment metadata; baseline vs candidate confidence/variance, metrics output and failure cases; do not invent percentages. |
+| 11 Security and release | Least privilege, session isolation, rate limits, secret handling, scoped streams, CI, reproducible dependencies, Docker, health/readiness, observability and rollback; pilot only after approval. |
+| 12 Portfolio | Clear architecture, algorithms, tradeoffs, dataset lineage, benchmark reproduction instructions, limitations and CV-ready claims supported by evidence; short technical demo and a tagged tested release. |
+
+## Multi-objective experimental framework
+
+Minimize normalized delivery time, distance, freshness exposure penalty, and lateness:
+`Z = w1*T_norm + w2*D_norm + w3*F_norm + w4*L_norm`.
+Weights must be finite and nonnegative; normalize with documented fixed reference scales rather
+than mixing minutes, kilometers and arbitrary scores. Hard constraints are checked separately:
+pickup before drop-off, rider capacity, feasible graph route and food-specific freshness/deadline
+constraints. Rider efficiency is also an explicit reported KPI (idle time, utilization and workload
+distribution); decide whether it warrants a separate objective or constraint after baseline analysis.
+Measure p50/p95 delivery time, total distance, on-time rate, freshness violations, rider utilization,
+assignment latency, CPU time and throughput. All experimental data must be labeled real or synthetic.
+
+## Phase 1 initial audit
+
+| Checklist item | Starting observation / next action |
+|---|---|
+| README/source consistency | Audit claims, including deployed vs offline features, in Phase 1. |
+| Remove unimplemented claims | Mark planned integrations and trained models as targets, not achievements. |
+| Hardcoded routes and coordinates | OSRM and campus fixtures coexist; keep deterministic fixtures isolated and labeled; audit production route provenance. |
+| CORS | Explicit allowlist exists and wildcard origin is filtered; retain and test invalid/approved origin behavior. |
+| Input validation | Existing coordinate/route validators in models; add boundary and malformed-route tests after audit. |
+| API status codes | Audit customer vs engineering endpoint error semantics and contract compatibility. |
+| WebSocket connections | Extract manager and ensure cleanup, serial per-peer sends and bounded failure handling. |
+| Slow clients | Concurrent fan-out and bounded timeout; test slow and disconnected subscribers. |
+| Central configuration | Existing settings dataclass; use it for the WebSocket deadline; audit remaining hardcoded configuration separately. |
+| Exception handling/logging | Add WebSocket failure context with no credentials; audit other services separately. |
+| Dead code | Identify legacy code and consumers before deletion; preserve supported demo mode. |
+| Modularity | Extract focused transport service; further split API routes incrementally with contract tests. |
+
+## Delivery rules
+
+Each phase is separately reviewed and committed. Do not overwrite main or the hackathon release.
+Before migration or deployment, create a verified rollback checkpoint. Do not use paid cloud services.
+Use existing local tooling and free services where suitable; self-host PostgreSQL/PostGIS locally first.
+No claim of production readiness, pilot effectiveness or ML accuracy until corresponding evidence exists.
