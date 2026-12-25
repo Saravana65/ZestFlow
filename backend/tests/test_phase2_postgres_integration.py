@@ -52,7 +52,7 @@ def _make_manager() -> PostgresEngineManager:
 def _alembic_cfg() -> Config:
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", TEST_DB_URL.replace("postgresql+asyncpg://", "postgresql://"))
+    cfg.set_main_option("sqlalchemy.url", TEST_DB_URL)
     return cfg
 
 
