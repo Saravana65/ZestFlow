@@ -2387,6 +2387,166 @@ async def compute_phase3_route(payload: dict[str, Any]):
     )
 
 
+def _run_allocation_from_payload(payload: dict[str, Any]):
+    from core.allocation import (
+        AllocationOrder,
+        AllocationProfileName,
+        AllocationRider,
+        AllocationStrategy,
+        allocate_riders,
+    )
+    from core.road_network import build_hyderabad_campus_road_network
+    from models.allocation import AllocationRequest
+
+    req = AllocationRequest.model_validate(payload)
+    riders = [
+        AllocationRider(
+            rider_id=r.rider_id,
+            lat=r.lat,
+            lon=r.lon,
+            available=r.available,
+            current_workload=r.current_workload,
+            max_capacity=r.max_capacity,
+            speed_kmh=r.speed_kmh,
+            vehicle_category=r.vehicle_category,
+        )
+        for r in req.riders
+    ]
+    orders = [
+        AllocationOrder(
+            order_id=o.order_id,
+            restaurant_lat=o.restaurant_lat,
+            restaurant_lon=o.restaurant_lon,
+            customer_lat=o.customer_lat,
+            customer_lon=o.customer_lon,
+            prep_remaining_mins=o.prep_remaining_mins,
+            deadline_mins=o.deadline_mins,
+            priority=o.priority,
+            required_capacity=o.required_capacity,
+            assignment_status=o.assignment_status,
+            current_rider_id=o.current_rider_id,
+        )
+        for o in req.orders
+    ]
+    road_graph = build_hyderabad_campus_road_network() if req.use_road_graph else None
+    res = allocate_riders(
+        riders,
+        orders,
+        strategy=AllocationStrategy(req.strategy),
+        profile_name=AllocationProfileName(req.profile),
+        road_graph=road_graph,
+    )
+    return req, riders, orders, road_graph, res
+
+
+def _to_allocation_response(res, *, batch_id: Optional[str] = None, persisted: bool = False):
+    from models.allocation import (
+        AllocationFairnessResponse,
+        AllocationPairResponse,
+        AllocationResponse,
+    )
+
+    return AllocationResponse(
+        batch_id=batch_id,
+        persisted=persisted,
+        strategy=res.strategy,
+        profile=res.profile,
+        assignments=[
+            AllocationPairResponse(
+                rider_id=a.rider_id,
+                order_id=a.order_id,
+                total_cost=a.total_cost,
+                pickup_travel_mins=a.pickup_travel_mins,
+            )
+            for a in res.assignments
+        ],
+        unassigned_order_ids=res.unassigned_order_ids,
+        idle_rider_ids=res.idle_rider_ids,
+        total_cost=res.total_cost,
+        mean_cost=res.mean_cost,
+        max_cost=res.max_cost,
+        total_pickup_travel_mins=res.total_pickup_travel_mins,
+        fairness=AllocationFairnessResponse(
+            mean_workload=res.fairness.mean_workload,
+            workload_variance=res.fairness.workload_variance,
+            jains_fairness_index=res.fairness.jains_fairness_index,
+            gini_coefficient=res.fairness.gini_coefficient,
+            max_workload=res.fairness.max_workload,
+            min_workload=res.fairness.min_workload,
+        ),
+        matrix_build_ms=res.matrix_build_ms,
+        solver_ms=res.solver_ms,
+        total_ms=res.total_ms,
+    )
+
+
+@app.post("/allocation/preview")
+async def allocation_preview(payload: dict[str, Any]):
+    _, _, _, _, res = _run_allocation_from_payload(payload)
+    return _to_allocation_response(res, batch_id=None, persisted=False)
+
+
+@app.post("/allocation/execute")
+async def allocation_execute(payload: dict[str, Any]):
+    from database.allocation_repository import AllocationRepository, DuplicateActiveAssignmentError
+
+    _, _, _, _, res = _run_allocation_from_payload(payload)
+    batch_id: Optional[str] = None
+    persisted = False
+    if pg_engine_manager is not None:
+        repo = AllocationRepository()
+        try:
+            async with pg_engine_manager.session_factory() as session:
+                batch_id = await repo.commit_batch(session, res)
+            persisted = True
+        except DuplicateActiveAssignmentError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    resp = _to_allocation_response(res, batch_id=batch_id, persisted=persisted)
+    await manager.broadcast(
+        {
+            "type": "allocation_completed",
+            "batch_id": batch_id,
+            "persisted": persisted,
+            "strategy": res.strategy,
+            "assigned_count": len(res.assignments),
+            "unassigned_count": len(res.unassigned_order_ids),
+            "total_cost": res.total_cost,
+        }
+    )
+    return resp
+
+
+@app.post("/allocation/compare")
+async def allocation_compare(payload: dict[str, Any]):
+    from core.allocation import AllocationProfileName, AllocationStrategy, allocate_riders
+
+    req, riders, orders, road_graph, _ = _run_allocation_from_payload(payload)
+    comparisons = {}
+    for strat in AllocationStrategy:
+        res = allocate_riders(
+            riders,
+            orders,
+            strategy=strat,
+            profile_name=AllocationProfileName(req.profile),
+            road_graph=road_graph,
+        )
+        comparisons[strat.value] = _to_allocation_response(res)
+    return {"profile": req.profile, "strategies": comparisons}
+
+
+@app.get("/allocation/history")
+async def allocation_history(limit: int = Query(default=20, ge=1, le=100)):
+    from database.allocation_repository import AllocationRepository
+
+    if pg_engine_manager is None:
+        return {"backend": "sqlite", "batches": []}
+    repo = AllocationRepository()
+    async with pg_engine_manager.session_factory() as session:
+        batches = await repo.list_batches(session, limit=limit)
+    return {"backend": "postgresql", "batches": batches}
+
+
 @app.websocket("/ws/simulation")
 async def websocket_simulation(websocket: WebSocket) -> None:
     origin = websocket.headers.get("origin")
