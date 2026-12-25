@@ -10,3 +10,7 @@ pytest
 pytest-asyncio
 jsonschema
 psutil
+sqlalchemy[asyncio]
+asyncpg
+alembic
+geoalchemy2
