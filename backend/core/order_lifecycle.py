@@ -279,7 +279,7 @@ class CustomerLifecycleOrchestrator:
                     )
                     for p in pts[:3]
                 ]
-                vrp_riders = [BatchRider(rider_id=r.rider_id, lat=r.lat, lon=r.lon, max_capacity=3) for r in unlocked[:2]]
+                vrp_riders = [BatchRider(rider_id=r.rider_id, lat=r.lat, lon=r.lon, vehicle_capacity=3) for r in unlocked[:2]]
                 vrp_res = optimize_batches(vrp_riders, batch_orders, strategy=BatchingStrategy.OR_TOOLS_VRP)
                 metrics_registry.record_solver("ortools_vrp", "ok", (time.perf_counter() - t_vrp) * 1000.0)
                 if vrp_res.batches:
