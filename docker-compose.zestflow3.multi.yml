@@ -37,13 +37,11 @@ services:
       ZESTFLOW_DEBUG: "false"
       REPLICA_ID: backend-a
       DATABASE_BACKEND: postgresql
-      DATABASE_URL: postgresql+asyncpg://zestflow:zestflow_dev_only_change_me@host.docker.internal:5433/zestflow3
+      DATABASE_URL: postgresql+asyncpg://zestflow:zestflow_dev_only_change_me@zestflow3-postgres:5432/zestflow3
       REDIS_ENABLED: "true"
       REDIS_URL: redis://:${REDIS_PASSWORD:-zestflow_redis_dev_only}@redis:6379/0
       RATE_LIMIT_ENABLED: "true"
       FRONTEND_ORIGINS: http://127.0.0.1:8080,http://localhost:8080,http://127.0.0.1:5173,http://localhost:5173
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       redis:
         condition: service_healthy
@@ -51,6 +49,7 @@ services:
       - "127.0.0.1:8001:8000"
     networks:
       - zestflow_multi_net
+      - zestflow_default
 
   backend-b:
     build:
@@ -61,13 +60,11 @@ services:
       ZESTFLOW_DEBUG: "false"
       REPLICA_ID: backend-b
       DATABASE_BACKEND: postgresql
-      DATABASE_URL: postgresql+asyncpg://zestflow:zestflow_dev_only_change_me@host.docker.internal:5433/zestflow3
+      DATABASE_URL: postgresql+asyncpg://zestflow:zestflow_dev_only_change_me@zestflow3-postgres:5432/zestflow3
       REDIS_ENABLED: "true"
       REDIS_URL: redis://:${REDIS_PASSWORD:-zestflow_redis_dev_only}@redis:6379/0
       RATE_LIMIT_ENABLED: "true"
       FRONTEND_ORIGINS: http://127.0.0.1:8080,http://localhost:8080,http://127.0.0.1:5173,http://localhost:5173
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       redis:
         condition: service_healthy
@@ -75,7 +72,10 @@ services:
       - "127.0.0.1:8002:8000"
     networks:
       - zestflow_multi_net
+      - zestflow_default
 
 networks:
   zestflow_multi_net:
     driver: bridge
+  zestflow_default:
+    external: true
