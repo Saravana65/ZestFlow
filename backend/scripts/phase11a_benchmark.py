@@ -49,12 +49,13 @@ def _bench_hungarian() -> dict:
         scenario_id="p11a_5000_hungarian",
         name="5000 orders accelerated Hungarian",
         description="Bounded 5000-order verification using SciPy assignment",
-        num_restaurants=50,
-        num_riders=250,
+        seed=101,
         duration_mins=180.0,
-        base_arrival_rate_per_min=5000.0 / 180.0,
+        n_restaurants=50,
+        n_riders=250,
+        arrival_rate_per_min=5000.0 / 180.0,
     )
-    sim = DiscreteEventSimulator(cfg, strategy=DispatchStrategy.STRATEGY_C_HUNGARIAN, seed=101, record_events=False)
+    sim = DiscreteEventSimulator(cfg, strategy=DispatchStrategy.STRATEGY_C_HUNGARIAN, record_events=False)
     res = sim.run()
     return {
         "matrix_comparison": matrix_results,
@@ -78,12 +79,13 @@ def _bench_ortools_adaptive() -> dict:
         scenario_id="p11a_medium_500_adaptive",
         name="500 orders adaptive OR-Tools",
         description="Debounced and budgeted OR-Tools dispatch verification",
-        num_restaurants=15,
-        num_riders=50,
+        seed=101,
         duration_mins=120.0,
-        base_arrival_rate_per_min=500.0 / 120.0,
+        n_restaurants=15,
+        n_riders=50,
+        arrival_rate_per_min=500.0 / 120.0,
     )
-    sim = DiscreteEventSimulator(cfg, strategy=DispatchStrategy.STRATEGY_G_ADAPTIVE, seed=101, record_events=False)
+    sim = DiscreteEventSimulator(cfg, strategy=DispatchStrategy.STRATEGY_G_ADAPTIVE, record_events=False)
     res = sim.run()
     return {
         "orders_generated": res.orders_generated,
