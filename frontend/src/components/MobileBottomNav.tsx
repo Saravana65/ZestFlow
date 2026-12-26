@@ -8,7 +8,8 @@ import {
   MapPinned,
   MoreHorizontal,
   ReceiptText,
-  Store,
+  ShoppingCart,
+  User,
 } from 'lucide-react';
 import type { AppRoute } from '../hooks/useRouter';
 
@@ -23,15 +24,15 @@ const PRIMARY_TABS: readonly {
   routeNames: AppRoute['name'][];
   icon: typeof Home;
 }[] = [
-  { label: 'Home', path: '/', routeNames: ['home'], icon: Home },
+  { label: 'Home', path: '/', routeNames: ['home', 'search', 'restaurants', 'restaurant-detail'], icon: Home },
   {
-    label: 'Restaurants',
-    path: '/restaurants',
-    routeNames: ['restaurants', 'restaurant-detail'],
-    icon: Store,
+    label: 'Cart',
+    path: '/cart',
+    routeNames: ['cart', 'checkout'],
+    icon: ShoppingCart,
   },
   { label: 'Orders', path: '/orders', routeNames: ['orders'], icon: ReceiptText },
-  { label: 'Tracking', path: '/tracking', routeNames: ['tracking'], icon: MapPinned },
+  { label: 'Profile', path: '/profile', routeNames: ['profile', 'addresses', 'favorites'], icon: User },
 ];
 
 const MORE_ITEMS: readonly {
@@ -40,9 +41,11 @@ const MORE_ITEMS: readonly {
   routeNames: AppRoute['name'][];
   icon: typeof CalendarClock;
 }[] = [
+  { label: 'Live Tracking', path: '/tracking', routeNames: ['tracking'], icon: MapPinned },
   { label: 'Scheduled Orders', path: '/scheduled', routeNames: ['scheduled'], icon: CalendarClock },
   { label: 'Food Pooling', path: '/pooling', routeNames: ['pooling'], icon: Layers },
   { label: 'Kitchen Pulse', path: '/pulse', routeNames: ['pulse'], icon: Activity },
+  { label: 'Command Centre', path: '/command-centre', routeNames: ['command-centre'], icon: Activity },
   {
     label: 'Simulation Lab',
     path: '/simulation-lab',

@@ -10,6 +10,7 @@ import { MockSimulationEngine } from '../mock-server/simulationEngine';
 import { App } from '../src/app/App';
 import { MobileBottomNav } from '../src/components/MobileBottomNav';
 import * as apiClient from '../src/services/apiClient';
+import * as commerceApi from '../src/services/commerceApi';
 import { simulationSocket } from '../src/services/simulationSocket';
 import { useLocationStore } from '../src/store/locationStore';
 import { useSimulationStore } from '../src/store/simulationStore';
@@ -44,6 +45,32 @@ describe('App Phase 3C storefront and Simulation Lab navigation', () => {
     vi.spyOn(apiClient, 'fetchRestaurants').mockResolvedValue({
       restaurants: [...MOCK_RESTAURANTS],
       total: MOCK_RESTAURANTS.length,
+    });
+    vi.spyOn(commerceApi, 'fetchCommerceRestaurants').mockResolvedValue({
+      restaurants: MOCK_RESTAURANTS.map((r) => ({
+        restaurant_id: r.restaurant_id,
+        name: r.name,
+        cuisine_categories: r.cuisine_categories,
+        image_url: r.image_url,
+        coords: r.coords,
+        campus_zone_id: 'ZONE_MAIN',
+        address: 'Campus Food Court',
+        estimated_kpt_mins: r.estimated_kpt_mins,
+        estimated_delivery_mins: r.estimated_kpt_mins + 8,
+        delivery_distance_km: 1.4,
+        operating_hours: '08:00 - 23:00',
+        price_for_two_paise: 35000,
+        price_for_two_inr: 350,
+        rating_demo: 4.5,
+        promo_badge: 'FLAT 15% OFF (DEMO)',
+        is_veg_only: false,
+        available: r.available,
+        is_demo_catalogue: true,
+      })),
+      total: MOCK_RESTAURANTS.length,
+    });
+    vi.spyOn(commerceApi, 'fetchCommerceCategories').mockResolvedValue({
+      categories: buildMockCategories().map((c) => ({ name: c.name, item_count: c.item_count })),
     });
   });
 

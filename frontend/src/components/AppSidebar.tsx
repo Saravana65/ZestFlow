@@ -6,7 +6,9 @@ import {
   Layers,
   MapPinned,
   ReceiptText,
+  ShoppingCart,
   Store,
+  User,
   X,
 } from 'lucide-react';
 import type { AppRoute } from '../hooks/useRouter';
@@ -27,13 +29,14 @@ const NAV_GROUPS: readonly NavGroup[] = [
   {
     heading: 'Customer',
     items: [
-      { label: 'Home', path: '/', routeNames: ['home'], icon: Home },
+      { label: 'Home', path: '/', routeNames: ['home', 'search'], icon: Home },
       {
         label: 'Restaurants',
         path: '/restaurants',
         routeNames: ['restaurants', 'restaurant-detail'],
         icon: Store,
       },
+      { label: 'Cart', path: '/cart', routeNames: ['cart', 'checkout'], icon: ShoppingCart },
       { label: 'My Orders', path: '/orders', routeNames: ['orders'], icon: ReceiptText },
       { label: 'Live Tracking', path: '/tracking', routeNames: ['tracking'], icon: MapPinned },
       {
@@ -41,6 +44,12 @@ const NAV_GROUPS: readonly NavGroup[] = [
         path: '/scheduled',
         routeNames: ['scheduled'],
         icon: CalendarClock,
+      },
+      {
+        label: 'Profile & Addresses',
+        path: '/profile',
+        routeNames: ['profile', 'addresses', 'favorites'],
+        icon: User,
       },
     ],
   },

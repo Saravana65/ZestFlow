@@ -3862,3 +3862,285 @@ async def list_lifecycle_orders(
     cust_filter = (ctx.entity_id or ctx.user_id) if ctx.role == Role.CUSTOMER else None
     items = customer_lifecycle_orchestrator.list_orders(customer_id=cust_filter)
     return {"orders": [o.to_dict() for o in items], "count": len(items)}
+
+
+# ==============================================================================
+# Phase 13: Unified Multi-Item Commerce, Expanded Catalogue & Customer Profile
+# ==============================================================================
+
+
+class AuthRegisterRequest(BaseModel):
+    email: str
+    password: str
+    full_name: str = "ZestFlow Customer"
+
+
+class CartQuoteItemInput(BaseModel):
+    item_id: str
+    quantity: int = 1
+    variant_id: Optional[str] = None
+    addon_ids: list[str] = []
+    special_instructions: Optional[str] = None
+
+
+class CartQuoteRequest(BaseModel):
+    restaurant_id: str
+    items: list[CartQuoteItemInput]
+    delivery_mode: str = "IMMEDIATE"
+    promo_code: Optional[str] = None
+
+
+class UnifiedOrderCreateRequest(BaseModel):
+    restaurant_id: str
+    items: list[CartQuoteItemInput]
+    destination_lat: float = 17.5230
+    destination_lon: float = 78.6338
+    destination_label: str = "Hostel Gate 2"
+    delivery_mode: str = "IMMEDIATE"
+    payment_method: str = "COD_SIMULATED"
+    promo_code: Optional[str] = None
+    scheduled_target_iso: Optional[str] = None
+    idempotency_key: Optional[str] = None
+
+
+class ProfileUpdateRequest(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    dietary_preference: Optional[str] = None
+
+
+class AddressCreateRequest(BaseModel):
+    label: str
+    display_address: str
+    lat: float
+    lon: float
+    campus_zone_id: str = "ZONE_ACADEMIC_CORE"
+    is_default: bool = False
+
+
+@app.post("/auth/register")
+async def auth_register(payload: AuthRegisterRequest):
+    import uuid as _uuid
+
+    email_norm = payload.email.strip().lower()
+    if "@" not in email_norm or len(payload.password) < 6:
+        raise HTTPException(status_code=400, detail="Valid email and password (min 6 chars) required")
+    uid = f"usr-{_uuid.uuid4().hex[:8]}"
+    cust_id = f"CUST-{_uuid.uuid4().hex[:6].upper()}"
+    try:
+        user = auth_service.register_user(
+            user_id=uid,
+            email=email_norm,
+            password=payload.password,
+            role=Role.CUSTOMER,
+            entity_id=cust_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Account already exists") from exc
+    if pg_engine_manager is not None:
+        await auth_repo.upsert_user(
+            pg_engine_manager,
+            user_id=user.user_id,
+            email=user.email,
+            password_hash=user.password_hash,
+            role=user.role.value,
+            entity_id=user.entity_id,
+        )
+    from core.unified_commerce import unified_commerce_service
+
+    unified_commerce_service.update_profile(cust_id, {"full_name": payload.full_name})
+    return await auth_service.authenticate_async(email_norm, payload.password, pg_engine_manager, auth_repo)
+
+
+@app.get("/commerce/restaurants")
+async def commerce_list_restaurants(
+    search: Optional[str] = None,
+    cuisine: Optional[str] = None,
+    dietary: Optional[str] = None,
+    veg_only: Optional[bool] = None,
+    ref_lat: float = 17.5230,
+    ref_lon: float = 78.6338,
+):
+    from core.unified_commerce import unified_commerce_service
+
+    await unified_commerce_service.ensure_pg_seeded(pg_engine_manager)
+    rows = unified_commerce_service.list_restaurants(
+        search=search,
+        cuisine=cuisine,
+        dietary=dietary,
+        veg_only=veg_only,
+        ref_lat=ref_lat,
+        ref_lon=ref_lon,
+    )
+    return {"restaurants": rows, "total": len(rows), "is_demo_catalogue": True}
+
+
+@app.get("/commerce/restaurants/{restaurant_id}")
+async def commerce_get_restaurant(
+    restaurant_id: str,
+    ref_lat: float = 17.5230,
+    ref_lon: float = 78.6338,
+):
+    from core.unified_commerce import unified_commerce_service
+
+    await unified_commerce_service.ensure_pg_seeded(pg_engine_manager)
+    detail = unified_commerce_service.get_restaurant_detail(restaurant_id, ref_lat=ref_lat, ref_lon=ref_lon)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Restaurant not found")
+    return detail
+
+
+@app.get("/commerce/categories")
+async def commerce_list_categories():
+    from core.unified_commerce import unified_commerce_service
+
+    return {"categories": unified_commerce_service.list_categories()}
+
+
+@app.post("/commerce/cart/quote")
+async def commerce_quote_cart(payload: CartQuoteRequest):
+    from core.unified_commerce import CartValidationError, unified_commerce_service
+
+    try:
+        return unified_commerce_service.quote_cart(
+            restaurant_id=payload.restaurant_id,
+            items=[i.model_dump() for i in payload.items],
+            delivery_mode=payload.delivery_mode,
+            promo_code=payload.promo_code,
+        )
+    except CartValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/commerce/orders")
+async def commerce_create_order(
+    payload: UnifiedOrderCreateRequest,
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    from core.unified_commerce import CartValidationError, unified_commerce_service
+
+    try:
+        return await unified_commerce_service.create_order(
+            customer_id=ctx.entity_id or ctx.user_id,
+            restaurant_id=payload.restaurant_id,
+            items=[i.model_dump() for i in payload.items],
+            destination_lat=payload.destination_lat,
+            destination_lon=payload.destination_lon,
+            destination_label=payload.destination_label,
+            delivery_mode=payload.delivery_mode,
+            payment_method=payload.payment_method,
+            promo_code=payload.promo_code,
+            scheduled_target_iso=payload.scheduled_target_iso,
+            idempotency_key=payload.idempotency_key,
+            pg_engine_manager=pg_engine_manager,
+            ws_manager=manager,
+        )
+    except CartValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/commerce/orders")
+async def commerce_list_orders(ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
+    from core.unified_commerce import unified_commerce_service
+
+    cust_filter = (ctx.entity_id or ctx.user_id) if ctx.role == Role.CUSTOMER else None
+    rows = await unified_commerce_service.list_orders(
+        customer_id=cust_filter, pg_engine_manager=pg_engine_manager
+    )
+    return {"orders": rows, "total": len(rows)}
+
+
+@app.get("/commerce/orders/{order_id}")
+async def commerce_get_order(order_id: str, ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
+    from core.unified_commerce import unified_commerce_service
+
+    doc = await unified_commerce_service.get_order(order_id, pg_engine_manager=pg_engine_manager)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if ctx.role == Role.CUSTOMER and doc["customer_id"] != (ctx.entity_id or ctx.user_id):
+        raise HTTPException(status_code=403, detail="Unauthorized order access")
+    return doc
+
+
+@app.post("/commerce/orders/{order_id}/advance")
+async def commerce_advance_order(
+    order_id: str,
+    payload: LifecycleOrderTransitionRequest,
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    from core.unified_commerce import CartValidationError, unified_commerce_service
+
+    doc = await unified_commerce_service.get_order(order_id, pg_engine_manager=pg_engine_manager)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if ctx.role == Role.CUSTOMER and doc["customer_id"] != (ctx.entity_id or ctx.user_id):
+        raise HTTPException(status_code=403, detail="Unauthorized order access")
+    try:
+        return await unified_commerce_service.transition_order(
+            order_id=order_id,
+            target_status=payload.target_status,
+            pg_engine_manager=pg_engine_manager,
+            ws_manager=manager,
+        )
+    except CartValidationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/commerce/orders/{order_id}/cancel")
+async def commerce_cancel_order(order_id: str, ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
+    return await commerce_advance_order(
+        order_id=order_id,
+        payload=LifecycleOrderTransitionRequest(target_status="CANCELLED"),
+        ctx=ctx,
+    )
+
+
+@app.get("/commerce/profile")
+async def commerce_get_profile(ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
+    from core.unified_commerce import unified_commerce_service
+
+    return unified_commerce_service.get_profile(ctx.entity_id or ctx.user_id)
+
+
+@app.post("/commerce/profile")
+async def commerce_update_profile(
+    payload: ProfileUpdateRequest,
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    from core.unified_commerce import unified_commerce_service
+
+    return unified_commerce_service.update_profile(ctx.entity_id or ctx.user_id, payload.model_dump())
+
+
+@app.get("/commerce/addresses")
+async def commerce_list_addresses(ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
+    from core.unified_commerce import unified_commerce_service
+
+    return {"addresses": unified_commerce_service.list_addresses(ctx.entity_id or ctx.user_id)}
+
+
+@app.post("/commerce/addresses")
+async def commerce_add_address(
+    payload: AddressCreateRequest,
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    from core.unified_commerce import unified_commerce_service
+
+    return unified_commerce_service.add_address(ctx.entity_id or ctx.user_id, payload.model_dump())
+
+
+@app.get("/commerce/favorites")
+async def commerce_list_favorites(ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
+    from core.unified_commerce import unified_commerce_service
+
+    return {"favorites": unified_commerce_service.list_favorites(ctx.entity_id or ctx.user_id)}
+
+
+@app.post("/commerce/favorites/{restaurant_id}")
+async def commerce_toggle_favorite(
+    restaurant_id: str,
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    from core.unified_commerce import unified_commerce_service
+
+    return unified_commerce_service.toggle_favorite(ctx.entity_id or ctx.user_id, restaurant_id)

@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { Clock, Loader2, MapPin, Menu, Plus, Route, Search, Wrench, X } from 'lucide-react';
+import {
+  Clock,
+  Loader2,
+  MapPin,
+  Menu,
+  Route,
+  Search,
+  ShoppingCart,
+  User,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { searchCatalogue } from '../services/apiClient';
+import { useCartStore } from '../store/cartStore';
 import { useLocationStore } from '../store/locationStore';
 import type { SearchResponse } from '../types/catalogue';
 import { formatInr, formatSimClock } from '../utils/formatters';
@@ -21,6 +33,9 @@ export function AppHeader({
   const locations = useLocationStore((state) => state.locations);
   const selectedLocationId = useLocationStore((state) => state.selectedLocationId);
   const setSelectedLocationId = useLocationStore((state) => state.setSelectedLocationId);
+  const cartCount = useCartStore((state) =>
+    state.items.reduce((acc, item) => acc + item.quantity, 0),
+  );
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResponse | null>(null);
@@ -282,12 +297,34 @@ export function AppHeader({
           <button
             type="button"
             onClick={() => {
-              onNavigate('/restaurants');
+              onNavigate('/cart');
             }}
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-[#FC8019] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#e57112]"
+            aria-label="Open Cart"
+            data-testid="header-cart-button"
+            className="relative inline-flex items-center gap-1.5 rounded-full bg-[#FC8019] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#e57112]"
           >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>New Order</span>
+            <ShoppingCart className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Cart</span>
+            {cartCount > 0 && (
+              <span
+                data-testid="header-cart-badge"
+                className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-bold text-[#FC8019]"
+              >
+                {cartCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onNavigate('/profile');
+            }}
+            aria-label="Account and Addresses"
+            className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[#E5E5E5] bg-white px-2.5 py-1.5 text-xs font-medium text-[#171717] hover:bg-[#F5F5F5]"
+          >
+            <User className="h-3.5 w-3.5 text-[#FC8019]" aria-hidden="true" />
+            <span>Profile</span>
           </button>
 
           <div

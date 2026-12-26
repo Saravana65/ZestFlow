@@ -5,33 +5,44 @@ import { AppHeader } from '../components/AppHeader';
 import { AppSidebar } from '../components/AppSidebar';
 import { DevToolsDrawer } from '../components/DevToolsDrawer';
 import { MobileBottomNav } from '../components/MobileBottomNav';
-import { HomePage } from '../features/storefront/HomePage';
+import { CartReplaceModal } from '../features/commerce/CartReplaceModal';
 import { useRouter } from '../hooks/useRouter';
 import { useSimulationConnection } from '../hooks/useSimulationConnection';
 import { useLocationStore } from '../store/locationStore';
 import { useSimulationStore } from '../store/simulationStore';
 
+const CustomerHomePage = lazy(() =>
+  import('../features/commerce/CustomerHomePage').then((m) => ({ default: m.CustomerHomePage })),
+);
+const CustomerRestaurantPage = lazy(() =>
+  import('../features/commerce/CustomerRestaurantPage').then((m) => ({
+    default: m.CustomerRestaurantPage,
+  })),
+);
+const CartPage = lazy(() =>
+  import('../features/commerce/CartPage').then((m) => ({ default: m.CartPage })),
+);
+const CheckoutPage = lazy(() =>
+  import('../features/commerce/CheckoutPage').then((m) => ({ default: m.CheckoutPage })),
+);
+const CustomerOrdersPage = lazy(() =>
+  import('../features/commerce/CustomerOrdersPage').then((m) => ({
+    default: m.CustomerOrdersPage,
+  })),
+);
+const ProfilePage = lazy(() =>
+  import('../features/commerce/ProfilePage').then((m) => ({ default: m.ProfilePage })),
+);
 const FoodPoolingPage = lazy(() =>
   import('../features/chaos/FoodPoolingPage').then((m) => ({ default: m.FoodPoolingPage })),
 );
 const LiveTrackingPage = lazy(() =>
   import('../features/map/LiveTrackingPage').then((m) => ({ default: m.LiveTrackingPage })),
 );
-const OrdersPage = lazy(() =>
-  import('../features/orders/OrdersPage').then((m) => ({ default: m.OrdersPage })),
-);
 const ScheduledOrdersPage = lazy(() =>
   import('../features/orders/ScheduledOrdersPage').then((m) => ({
     default: m.ScheduledOrdersPage,
   })),
-);
-const RestaurantDetailPage = lazy(() =>
-  import('../features/storefront/RestaurantDetailPage').then((m) => ({
-    default: m.RestaurantDetailPage,
-  })),
-);
-const RestaurantsPage = lazy(() =>
-  import('../features/storefront/RestaurantsPage').then((m) => ({ default: m.RestaurantsPage })),
 );
 const KitchenPulsePage = lazy(() =>
   import('../features/telemetry/KitchenPulsePage').then((m) => ({ default: m.KitchenPulsePage })),
@@ -86,19 +97,21 @@ export function App() {
   const renderPage = () => {
     switch (route.name) {
       case 'home':
-        return <HomePage snapshot={snapshot} onNavigate={navigate} />;
+      case 'search':
       case 'restaurants':
-        return <RestaurantsPage onNavigate={navigate} />;
+        return <CustomerHomePage onNavigate={navigate} />;
       case 'restaurant-detail':
-        return (
-          <RestaurantDetailPage
-            restaurantId={route.restaurantId}
-            snapshot={snapshot}
-            onNavigate={navigate}
-          />
-        );
+        return <CustomerRestaurantPage restaurantId={route.restaurantId} onNavigate={navigate} />;
+      case 'cart':
+        return <CartPage onNavigate={navigate} />;
+      case 'checkout':
+        return <CheckoutPage onNavigate={navigate} />;
       case 'orders':
-        return <OrdersPage snapshot={snapshot} initialTab="all" onNavigate={navigate} />;
+        return <CustomerOrdersPage onNavigate={navigate} />;
+      case 'profile':
+      case 'addresses':
+      case 'favorites':
+        return <ProfilePage onNavigate={navigate} />;
       case 'scheduled':
         return (
           <ScheduledOrdersPage
@@ -180,6 +193,7 @@ export function App() {
         </div>
 
         <MobileBottomNav currentRoute={route} onNavigate={navigate} />
+        <CartReplaceModal />
 
         {import.meta.env.DEV && (
           <DevToolsDrawer

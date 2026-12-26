@@ -2,13 +2,19 @@ import { useCallback, useEffect, useState } from 'react';
 
 export type AppRoute =
   | { name: 'home' }
+  | { name: 'search' }
   | { name: 'restaurants' }
   | { name: 'restaurant-detail'; restaurantId: string }
+  | { name: 'cart' }
+  | { name: 'checkout' }
   | { name: 'orders' }
   | { name: 'tracking'; orderId?: string }
   | { name: 'scheduled' }
   | { name: 'pooling' }
   | { name: 'pulse' }
+  | { name: 'profile' }
+  | { name: 'addresses' }
+  | { name: 'favorites' }
   | { name: 'simulation-lab' }
   | { name: 'command-centre' };
 
@@ -27,6 +33,24 @@ export function matchRoute(pathname: string): AppRoute {
 
   if (clean === '/') {
     return { name: 'home' };
+  }
+  if (clean === '/search') {
+    return { name: 'search' };
+  }
+  if (clean === '/cart') {
+    return { name: 'cart' };
+  }
+  if (clean === '/checkout') {
+    return { name: 'checkout' };
+  }
+  if (clean === '/profile') {
+    return { name: 'profile' };
+  }
+  if (clean === '/addresses') {
+    return { name: 'addresses' };
+  }
+  if (clean === '/favorites') {
+    return { name: 'favorites' };
   }
   if (clean === '/restaurants') {
     return { name: 'restaurants' };
