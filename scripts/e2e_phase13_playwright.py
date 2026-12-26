@@ -140,7 +140,8 @@ def run_e2e() -> dict:
         results["screenshots"].append(str(shot))
 
         page.get_by_role("button", name="Place Order").click()
-        page.wait_for_timeout(2000)
+        page.wait_for_url("**/tracking/**", timeout=15000)
+        page.wait_for_timeout(1200)
         results["journeys"]["journey1_url_after_checkout"] = page.url
 
         shot = OUT_DIR / "06_desktop_live_tracking.png"
@@ -192,7 +193,8 @@ def run_e2e() -> dict:
             sched_btn.first.click()
             page.wait_for_timeout(400)
         page.get_by_role("button", name="Place Order").click()
-        page.wait_for_timeout(1800)
+        page.wait_for_url("**/tracking/**", timeout=15000)
+        page.wait_for_timeout(800)
         results["journeys"]["journey3_scheduled_url"] = page.url
 
         # 8. Journey 4: Campus Food Pooling checkout
@@ -211,7 +213,8 @@ def run_e2e() -> dict:
             pool_btn.first.click()
             page.wait_for_timeout(400)
         page.get_by_role("button", name="Place Order").click()
-        page.wait_for_timeout(1800)
+        page.wait_for_url("**/tracking/**", timeout=15000)
+        page.wait_for_timeout(800)
         results["journeys"]["journey4_pooled_url"] = page.url
 
         # 9. Command Centre & Simulation Lab
