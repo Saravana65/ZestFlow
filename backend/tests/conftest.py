@@ -133,7 +133,8 @@ def isolate_app_event_loop(monkeypatch):
     # TestClient and pytest-asyncio create distinct loops. Never reuse a lock
     # bound by contention or a routing connection from a closed test loop.
     for name in ("_db_lock", "_inflight_lock"):
-        monkeypatch.setattr(main_module.cache_manager, name, asyncio.Lock())
+        if hasattr(main_module.cache_manager, name):
+            monkeypatch.setattr(main_module.cache_manager, name, asyncio.Lock())
     monkeypatch.setattr(main_module.routing_provider, "_client", None)
 
 
