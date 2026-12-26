@@ -127,6 +127,15 @@ class Settings:
     admin_api_key: str = ""
     websocket_send_timeout_seconds: float = 0.5
     max_request_body_bytes: int = 262_144
+    environment: str = "development"
+    jwt_secret_key: str = ""
+    jwt_access_ttl_seconds: int = 900
+    jwt_refresh_ttl_seconds: int = 604800
+    auth_enforced: bool = False
+    rate_limit_enabled: bool = True
+    ws_max_connections: int = 200
+    ws_max_message_bytes: int = 65_536
+    debug: bool = False
     timezone: tzinfo = IST_TZ
 
     @property
@@ -271,7 +280,33 @@ def load_settings() -> Settings:
         max_request_body_bytes=max(
             4096, int(os.getenv("MAX_REQUEST_BODY_BYTES", "262144"))
         ),
+        environment=(os.getenv("ZESTFLOW_ENV", "development").strip().lower() or "development"),
+        jwt_secret_key=(
+            os.getenv("JWT_SECRET_KEY", "").strip()
+            or ("dev-only-insecure-ephemeral-secret-key-do-not-use-in-prod" if os.getenv("ZESTFLOW_ENV", "development").strip().lower() in ("development", "testing") else "")
+        ),
+        jwt_access_ttl_seconds=max(60, int(os.getenv("JWT_ACCESS_TTL_SECONDS", "900"))),
+        jwt_refresh_ttl_seconds=max(300, int(os.getenv("JWT_REFRESH_TTL_SECONDS", "604800"))),
+        auth_enforced=_parse_bool(os.getenv("ZESTFLOW_AUTH_ENFORCED"), False),
+        rate_limit_enabled=_parse_bool(os.getenv("RATE_LIMIT_ENABLED"), True),
+        ws_max_connections=max(10, int(os.getenv("WS_MAX_CONNECTIONS", "200"))),
+        ws_max_message_bytes=max(1024, int(os.getenv("WS_MAX_MESSAGE_BYTES", "65536"))),
+        debug=_parse_bool(os.getenv("ZESTFLOW_DEBUG"), False),
     )
+
+
+def validate_production_settings(cfg: Settings) -> None:
+    """Fail fast on insecure staging/production settings."""
+    if cfg.environment in ("staging", "production"):
+        if cfg.debug:
+            raise RuntimeError("ZESTFLOW_DEBUG must be false in staging/production")
+        if not cfg.jwt_secret_key or len(cfg.jwt_secret_key) < 32 or "dev-only" in cfg.jwt_secret_key:
+            raise RuntimeError("JWT_SECRET_KEY (>= 32 chars) must be explicitly set in staging/production")
+        if not cfg.admin_api_key or len(cfg.admin_api_key) < 16:
+            raise RuntimeError("ADMIN_API_KEY (>= 16 chars) must be explicitly set in staging/production")
+        db_url = os.getenv("DATABASE_URL", "")
+        if "zestflow_dev_only_change_me" in db_url:
+            raise RuntimeError("Default development database credentials are forbidden in staging/production")
 
 
 settings = load_settings()

@@ -19,11 +19,14 @@ class ConnectionManager:
     close cleanup), so this is not a durable event queue or guaranteed delivery.
     """
 
-    def __init__(self, send_timeout_seconds: float = 0.5) -> None:
+    def __init__(self, send_timeout_seconds: float = 0.5, max_connections: int = 200) -> None:
         if not math.isfinite(send_timeout_seconds) or send_timeout_seconds <= 0:
             raise ValueError("WebSocket send timeout must be finite and positive")
         self.send_timeout_seconds = send_timeout_seconds
+        self.max_connections = max(1, int(max_connections))
         self._locks: dict[WebSocket, asyncio.Lock] = {}
+        self.evicted_slow_clients: int = 0
+        self.rejected_max_connections: int = 0
 
     @property
     def active_connections(self) -> list[WebSocket]:
@@ -32,6 +35,10 @@ class ConnectionManager:
     async def connect(
         self, websocket: WebSocket, initial_payload: dict[str, Any] | None = None
     ) -> bool:
+        if len(self._locks) >= self.max_connections:
+            self.rejected_max_connections += 1
+            await self._close(websocket)
+            return False
         await websocket.accept()
         if initial_payload is not None:
             try:
@@ -77,10 +84,16 @@ class ConnectionManager:
             return await asyncio.wait_for(write(), timeout=self.send_timeout_seconds)
         except Exception as exc:
             if self._locks.get(websocket) is lock:
+                self.evicted_slow_clients += 1
                 self.disconnect(websocket)
                 logger.warning("Evicting WebSocket subscriber (%s)", type(exc).__name__)
                 await self._close(websocket)
             return False
+
+    async def close_all(self) -> None:
+        for ws in self.active_connections:
+            self.disconnect(ws)
+            await self._close(ws)
 
     async def broadcast(self, payload: dict[str, Any]) -> None:
         await asyncio.gather(

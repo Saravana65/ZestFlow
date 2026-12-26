@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: zestflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zestflow_integration_only_pw}
+      POSTGRES_DB: zestflow3
+    volumes:
+      - zestflow3_prodcheck_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zestflow -d zestflow3"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - zestflow_internal
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.zestflow3
+    environment:
+      ZESTFLOW_ENV: staging
+      ZESTFLOW_DEBUG: "false"
+      DATABASE_BACKEND: postgresql
+      DATABASE_URL: postgresql+asyncpg://zestflow:${POSTGRES_PASSWORD:-zestflow_integration_only_pw}@postgres:5432/zestflow3
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-integration-verification-only-32plus-char-key}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-integration-admin-key-16ch}
+      FRONTEND_ORIGINS: http://127.0.0.1:8080,http://localhost:8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8001:8000"
+    networks:
+      - zestflow_internal
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.zestflow3
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - zestflow_internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+volumes:
+  zestflow3_prodcheck_pg:
+
+networks:
+  zestflow_internal:
+    driver: bridge

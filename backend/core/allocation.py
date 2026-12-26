@@ -342,6 +342,52 @@ def hungarian_solve(cost_matrix: Sequence[Sequence[float]]) -> list[tuple[int, i
     return assignment
 
 
+def scipy_hungarian_solve(cost_matrix: Sequence[Sequence[float]]) -> list[tuple[int, int]]:
+    """Accelerated O(n^3) C/Cython Jonker-Volgenant solver via scipy.optimize.linear_sum_assignment."""
+    rows = len(cost_matrix)
+    if rows == 0:
+        return []
+    cols = len(cost_matrix[0])
+    if cols == 0:
+        return []
+    for r in cost_matrix:
+        if len(r) != cols:
+            raise ValueError("Ragged cost matrix")
+        for val in r:
+            if not math.isfinite(val) or val < 0.0:
+                raise ValueError(f"Hungarian cost matrix requires finite non-negative values, got {val!r}")
+
+    from scipy.optimize import linear_sum_assignment
+    import numpy as np
+
+    mat = np.asarray(cost_matrix, dtype=float)
+    row_ind, col_ind = linear_sum_assignment(mat)
+    pairs = [(int(r), int(c)) for r, c in zip(row_ind, col_ind)]
+    pairs.sort(key=lambda pair: pair[0])
+    return pairs
+
+
+def solve_assignment(
+    cost_matrix: Sequence[Sequence[float]],
+    *,
+    solver_backend: str = "auto",
+    auto_threshold: int = 20,
+) -> tuple[list[tuple[int, int]], str]:
+    """Workload-aware assignment solver selecting educational Kuhn-Munkres or SciPy."""
+    rows = len(cost_matrix)
+    cols = len(cost_matrix[0]) if rows > 0 else 0
+    mode = (solver_backend or "auto").lower()
+    if mode not in {"auto", "educational", "scipy"}:
+        raise ValueError(f"Unsupported solver_backend: {solver_backend!r}")
+    use_scipy = mode == "scipy" or (mode == "auto" and max(rows, cols) >= auto_threshold)
+    if use_scipy:
+        try:
+            return scipy_hungarian_solve(cost_matrix), "scipy"
+        except ImportError:
+            pass
+    return hungarian_solve(cost_matrix), "educational"
+
+
 def allocate_riders(
     riders: Sequence[AllocationRider],
     orders: Sequence[AllocationOrder],
@@ -349,6 +395,7 @@ def allocate_riders(
     strategy: AllocationStrategy = AllocationStrategy.HUNGARIAN,
     profile_name: AllocationProfileName = AllocationProfileName.BALANCED,
     road_graph: Optional[RoadNetworkGraph] = None,
+    solver_backend: str = "auto",
 ) -> AllocationBatchResult:
     """Run global or baseline rider-to-order allocation on an immutable snapshot."""
     t_total0 = time.perf_counter()
@@ -375,7 +422,7 @@ def allocate_riders(
     matched_indices: list[tuple[int, int]] = []
     if r_count > 0 and o_count > 0:
         if strategy == AllocationStrategy.HUNGARIAN:
-            raw_pairs = hungarian_solve(cost_matrix)
+            raw_pairs, _ = solve_assignment(cost_matrix, solver_backend=solver_backend)
             matched_indices = [
                 (ri, oi) for ri, oi in raw_pairs if breakdowns[ri][oi].feasible
             ]

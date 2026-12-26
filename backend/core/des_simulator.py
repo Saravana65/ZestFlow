@@ -13,7 +13,7 @@ import time
 import tracemalloc
 from typing import Any, Callable, Optional
 
-from core.allocation import hungarian_solve
+from core.allocation import solve_assignment
 from core.batching_vrp import BatchOrder, BatchRider, BatchingStrategy, optimize_batches
 from core.freshness_engine import MultiObjectiveProfile, assess_order_quality, optimize_batches_quality_aware
 from core.geography import haversine_km
@@ -599,7 +599,7 @@ class DiscreteEventSimulator:
                 ]
                 for r in avail_riders
             ]
-            pairs = hungarian_solve(mat)
+            pairs, _ = solve_assignment(mat, solver_backend=getattr(self, "hungarian_solver_backend", "auto"))
             dt_ms = (time.perf_counter() - t_s0) * 1000.0
             self.solver_invocations += 1
             self.total_solver_ms += dt_ms
@@ -628,15 +628,37 @@ class DiscreteEventSimulator:
         ]
         t_s0 = time.perf_counter()
         self.solver_invocations += 1
-        if self.strategy == DispatchStrategy.STRATEGY_D_BATCHING:
-            res = optimize_batches(b_riders, b_orders, strategy=BatchingStrategy.GREEDY_BATCHING, time_limit_seconds=0.25)
+        n_batch_orders = len(b_orders)
+        solver_budget = 0.05 if n_batch_orders > 25 else (0.10 if n_batch_orders > 12 else 0.20)
+        has_urgent = any((o.deadline_mins - self.clock_mins) <= 15.0 for o in pending_orders[:40])
+        last_ot_clock = getattr(self, "_last_ortools_clock", -999.0)
+        ortools_sig = (tuple(r.rider_id for r in b_riders), tuple(o.order_id for o in b_orders))
+        last_ot_sig = getattr(self, "_last_ortools_sig", None)
+        max_ot_ms = getattr(self, "max_ortools_cumulative_ms", 15000.0)
+        debounce_mins = getattr(self, "ortools_debounce_mins", 4.0)
+
+        use_greedy_fallback = (
+            self.strategy == DispatchStrategy.STRATEGY_D_BATCHING
+            or self.ortools_ms >= max_ot_ms
+            or (
+                self.strategy == DispatchStrategy.STRATEGY_G_ADAPTIVE
+                and (not has_urgent)
+                and (ortools_sig == last_ot_sig or (self.clock_mins - last_ot_clock) < debounce_mins)
+            )
+        )
+        if use_greedy_fallback:
+            if self.strategy != DispatchStrategy.STRATEGY_D_BATCHING:
+                self.ortools_fallback_count = getattr(self, "ortools_fallback_count", 0) + 1
+            res = optimize_batches(b_riders, b_orders, strategy=BatchingStrategy.GREEDY_BATCHING, time_limit_seconds=solver_budget)
             dt_ms = (time.perf_counter() - t_s0) * 1000.0
             self.total_solver_ms += dt_ms
             for rt in res.routes:
                 self._execute_optimized_route(self.riders[rt.rider_id], rt)
         else:
+            self._last_ortools_clock = self.clock_mins
+            self._last_ortools_sig = ortools_sig
             cat_map = {o.order_id: o.food_category for o in pending_orders[:40]}
-            res = optimize_batches_quality_aware(b_riders, b_orders, cat_map, profile=MultiObjectiveProfile.QUALITY, time_limit_seconds=0.25)
+            res = optimize_batches_quality_aware(b_riders, b_orders, cat_map, profile=MultiObjectiveProfile.QUALITY, time_limit_seconds=solver_budget)
             dt_ms = (time.perf_counter() - t_s0) * 1000.0
             self.total_solver_ms += dt_ms
             self.ortools_invocations += 1

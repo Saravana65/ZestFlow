@@ -328,7 +328,26 @@ engine = SimulationEngine(
         cooldown_seconds=settings.rerouting_cooldown_seconds,
     ),
 )
-manager = ConnectionManager(send_timeout_seconds=settings.websocket_send_timeout_seconds)
+from config import settings, validate_production_settings
+from security.auth import AuthContext, AuthService, Role, ROLE_PERMISSIONS, build_auth_dependency
+from security.observability import metrics_registry
+from security.rate_limit import InMemorySlidingWindowRateLimiter, classify_request_policy
+
+validate_production_settings(settings)
+auth_service = AuthService(
+    secret_key=settings.jwt_secret_key,
+    environment=settings.environment,
+    access_ttl_seconds=settings.jwt_access_ttl_seconds,
+    refresh_ttl_seconds=settings.jwt_refresh_ttl_seconds,
+)
+rate_limiter = InMemorySlidingWindowRateLimiter()
+_require_any_auth = build_auth_dependency(lambda: auth_service, required=True)
+_optional_auth = build_auth_dependency(lambda: auth_service, required=False)
+
+manager = ConnectionManager(
+    send_timeout_seconds=settings.websocket_send_timeout_seconds,
+    max_connections=settings.ws_max_connections,
+)
 _simulation_task: Optional[asyncio.Task[None]] = None
 _env_refresh_task: Optional[asyncio.Task[None]] = None
 
@@ -424,6 +443,7 @@ async def lifespan(_: FastAPI):
                 t.cancel()
                 with suppress(asyncio.CancelledError):
                     await t
+        await manager.close_all()
         await tomtom_provider.aclose()
         await weather_provider.aclose()
         await gemini_client.aclose()
@@ -450,6 +470,37 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _phase11a_security_and_observability_middleware(request: Request, call_next):
+    import uuid
+
+    correlation_id = request.headers.get("x-correlation-id") or uuid.uuid4().hex
+    t0 = time.perf_counter()
+
+    if settings.rate_limit_enabled:
+        client_host = request.client.host if request.client else "unknown"
+        policy = classify_request_policy(request.url.path)
+        decision = rate_limiter.check(client_host, policy)
+        if not decision.allowed:
+            metrics_registry.record_rate_limit(policy.name)
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={"detail": f"Rate limit exceeded for policy '{policy.name}'"},
+                headers={
+                    "Retry-After": str(decision.retry_after_seconds),
+                    "X-RateLimit-Limit": str(decision.limit),
+                    "X-RateLimit-Remaining": "0",
+                    "X-Correlation-ID": correlation_id,
+                },
+            )
+
+    response = await call_next(request)
+    dur_ms = (time.perf_counter() - t0) * 1000.0
+    metrics_registry.record_http(request.method, request.url.path, response.status_code, dur_ms)
+    response.headers["X-Correlation-ID"] = correlation_id
+    return response
 
 
 @app.middleware("http")
@@ -2853,11 +2904,33 @@ async def websocket_simulation(websocket: WebSocket) -> None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
+    ws_token = websocket.query_params.get("token")
+    if not ws_token:
+        auth_hdr = websocket.headers.get("authorization", "")
+        if auth_hdr.lower().startswith("bearer "):
+            ws_token = auth_hdr.split(" ", 1)[1].strip()
+    if ws_token:
+        try:
+            ctx = auth_service.verify_access_token(ws_token)
+            if ctx.role in (Role.CUSTOMER, Role.DELIVERY_PARTNER):
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                return
+        except HTTPException:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+    elif settings.auth_enforced:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
     if not await manager.connect(websocket, engine.get_snapshot()):
         return
     try:
         while True:
             message = await websocket.receive_text()
+            if len(message.encode("utf-8")) > settings.ws_max_message_bytes:
+                await manager.send(websocket, {"type": "error", "detail": "Message exceeds maximum allowed bytes"})
+                await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
+                break
             if message.strip().upper() == "RESET":
                 ws_admin_key = websocket.headers.get("x-admin-key") or websocket.query_params.get("admin_key")
                 try:
@@ -3349,3 +3422,117 @@ async def des_phase10_benchmarks():
     if not summary_path.exists():
         return {"available": False, "summary": None}
     return {"available": True, "summary": json.loads(summary_path.read_text(encoding="utf-8"))}
+
+
+# ---------------------------------------------------------------------------
+# Phase 11A: Authentication, RBAC, and Observability Endpoints
+# ---------------------------------------------------------------------------
+from fastapi import Depends as _FastAPIDepends
+from fastapi.responses import PlainTextResponse as _PlainTextResponse
+
+
+class AuthLoginRequest(_PydanticBaseModel):
+    email: str = _PydanticField(..., min_length=3, max_length=255)
+    password: str = _PydanticField(..., min_length=1, max_length=255)
+
+
+class AuthRefreshRequest(_PydanticBaseModel):
+    refresh_token: str = _PydanticField(..., min_length=10, max_length=4096)
+
+
+class AuthLogoutRequest(_PydanticBaseModel):
+    refresh_token: Optional[str] = _PydanticField(default=None, max_length=4096)
+
+
+@app.post("/auth/login")
+async def auth_login(payload: AuthLoginRequest):
+    return auth_service.authenticate(payload.email, payload.password)
+
+
+@app.post("/auth/refresh")
+async def auth_refresh(payload: AuthRefreshRequest):
+    return auth_service.refresh(payload.refresh_token)
+
+
+@app.post("/auth/logout")
+async def auth_logout(
+    payload: AuthLogoutRequest = AuthLogoutRequest(),
+    authorization: Optional[str] = Header(default=None),
+):
+    access_tok = None
+    if authorization and authorization.lower().startswith("bearer "):
+        access_tok = authorization.split(" ", 1)[1].strip()
+    auth_service.logout(access_token=access_tok, refresh_token=payload.refresh_token)
+    return {"status": "logged_out"}
+
+
+@app.get("/auth/me")
+async def auth_me(ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
+    return {
+        "user_id": ctx.user_id,
+        "role": ctx.role.value,
+        "entity_id": ctx.entity_id,
+        "permissions": sorted(ROLE_PERMISSIONS.get(ctx.role, frozenset())),
+    }
+
+
+@app.get("/auth/rbac-check/fleet")
+async def auth_rbac_fleet_check(
+    ctx: AuthContext = _FastAPIDepends(
+        build_auth_dependency(lambda: auth_service, allowed_roles=(Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN), required=True)
+    ),
+):
+    return {"authorized": True, "role": ctx.role.value}
+
+
+@app.get("/auth/rbac-check/orders/{customer_id}")
+async def auth_rbac_customer_order_check(
+    customer_id: str,
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    if ctx.role == Role.CUSTOMER and ctx.entity_id != customer_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-account order access forbidden")
+    if ctx.role not in (Role.CUSTOMER, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN, Role.READ_ONLY_ANALYST):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Role cannot read customer orders")
+    return {"authorized": True, "customer_id": customer_id, "role": ctx.role.value}
+
+
+@app.get("/health/live")
+async def health_live():
+    return {"status": "live", "environment": settings.environment}
+
+
+@app.get("/health/ready")
+async def health_ready():
+    db_ok = True
+    if pg_engine_manager is not None:
+        try:
+            async with pg_engine_manager.session() as session:
+                await session.execute(__import__("sqlalchemy").text("SELECT 1"))
+        except Exception:
+            db_ok = False
+    if not db_ok:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database unavailable")
+    return {
+        "status": "ready",
+        "database_backend": "postgresql" if pg_engine_manager is not None else "sqlite",
+        "environment": settings.environment,
+    }
+
+
+@app.get("/metrics", response_class=_PlainTextResponse)
+async def prometheus_metrics(
+    ctx: AuthContext = _FastAPIDepends(
+        build_auth_dependency(
+            lambda: auth_service,
+            allowed_roles=(Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN),
+            required=True,
+        )
+    ),
+):
+    db_backend = "postgresql" if pg_engine_manager is not None else "sqlite"
+    return metrics_registry.render_prometheus(
+        active_ws_connections=len(manager.active_connections),
+        db_backend=db_backend,
+        db_healthy=True,
+    )
