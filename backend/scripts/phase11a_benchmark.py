@@ -106,8 +106,8 @@ async def _bench_api_endpoints(base_url: str = "http://127.0.0.1:8000") -> list[
     endpoints = [
         ("lightweight_read", "GET", "/health/live", None, 20, 60),
         ("postgres_query", "GET", "/des/runs?limit=10", None, 10, 30),
-        ("routing_compute", "POST", "/routing/compute", {"origin": {"lat": 17.445, "lon": 78.349}, "destination": {"lat": 17.452, "lon": 78.362}, "algorithm": "astar"}, 5, 15),
-        ("ml_inference", "POST", "/ml/predict-eta", {"road_distance_km": 3.5, "rider_to_rest_km": 1.0, "baseline_routing_eta_mins": 11.0, "estimated_prep_mins": 8.0, "traffic_multiplier": 1.1, "batch_size": 1, "food_category": "hot_meal"}, 10, 30),
+        ("routing_compute", "POST", "/routing/compute", {"source": {"lat": 17.445, "lon": 78.349}, "destination": {"lat": 17.452, "lon": 78.362}, "algorithm": "astar"}, 5, 15),
+        ("ml_inference", "POST", "/ml/predict-eta", {"road_distance_km": 3.5, "rider_to_rest_km": 1.0, "baseline_routing_eta_mins": 11.0, "estimated_prep_mins": 8.0, "traffic_multiplier": 1.1, "batch_size": 1, "food_category": "BIRYANI", "persist": False}, 10, 30),
         ("allocation_preview", "POST", "/allocation/preview", {"riders": [{"rider_id": "R1", "lat": 17.445, "lon": 78.349}], "orders": [{"order_id": "O1", "restaurant_lat": 17.447, "restaurant_lon": 78.351, "customer_lat": 17.452, "customer_lon": 78.362}]}, 5, 15),
         ("batching_preview", "POST", "/batching/preview", {"riders": [{"rider_id": "R1", "lat": 17.445, "lon": 78.349, "capacity": 3}], "orders": [{"order_id": "O1", "pickup_lat": 17.447, "pickup_lon": 78.351, "delivery_lat": 17.452, "delivery_lon": 78.362}], "strategy": "GREEDY_BATCHING"}, 5, 15),
     ]
