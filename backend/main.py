@@ -11,6 +11,7 @@ from typing import Any, Optional
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from agents.food_intelligence import FoodIntelligenceAgent
 from agents.gemini_client import GeminiClientWrapper
