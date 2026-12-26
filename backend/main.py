@@ -598,6 +598,16 @@ async def _limit_request_body_size(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def _strip_api_prefix_middleware(request: Request, call_next):
+    path = request.scope.get("path", "")
+    if path == "/api":
+        request.scope["path"] = "/"
+    elif path.startswith("/api/"):
+        request.scope["path"] = path[4:]
+    return await call_next(request)
+
+
 def _enforce_chaos_guard(x_admin_key: Optional[str]) -> None:
     if not settings.chaos_enabled:
         raise HTTPException(
@@ -3752,3 +3762,102 @@ async def prometheus_metrics(
             "zestflow_otel_enabled": 1 if otel_status_dict().get("enabled") else 0,
         },
     )
+
+
+class LifecycleOrderCreateRequest(BaseModel):
+    restaurant_id: str
+    menu_item_id: Optional[str] = None
+    destination_lat: float = 17.5230
+    destination_lon: float = 78.6338
+    idempotency_key: Optional[str] = None
+
+
+class LifecycleOrderTransitionRequest(BaseModel):
+    target_status: str
+
+
+@app.post("/orders/lifecycle/create")
+async def create_lifecycle_order(
+    payload: LifecycleOrderCreateRequest,
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    from core.order_lifecycle import customer_lifecycle_orchestrator
+
+    try:
+        rec = await customer_lifecycle_orchestrator.create_and_optimize_order(
+            customer_id=ctx.entity_id or ctx.user_id,
+            restaurant_id=payload.restaurant_id,
+            menu_item_id=payload.menu_item_id,
+            destination_lat=payload.destination_lat,
+            destination_lon=payload.destination_lon,
+            idempotency_key=payload.idempotency_key,
+            catalogue_service=catalogue_service,
+            pg_engine_manager=pg_engine_manager,
+            ws_manager=manager,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return rec.to_dict()
+
+
+@app.post("/orders/lifecycle/{order_id}/advance")
+async def advance_lifecycle_order(
+    order_id: str,
+    payload: LifecycleOrderTransitionRequest,
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    from core.order_lifecycle import customer_lifecycle_orchestrator
+
+    existing = customer_lifecycle_orchestrator.get_order(order_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Lifecycle order not found")
+    if ctx.role == Role.CUSTOMER and existing.customer_id != (ctx.entity_id or ctx.user_id):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    try:
+        rec = await customer_lifecycle_orchestrator.transition_order(
+            order_id=order_id,
+            target_status=payload.target_status.upper(),
+            pg_engine_manager=pg_engine_manager,
+            ws_manager=manager,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return rec.to_dict()
+
+
+@app.post("/orders/lifecycle/{order_id}/cancel")
+async def cancel_lifecycle_order(
+    order_id: str,
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    return await advance_lifecycle_order(
+        order_id=order_id,
+        payload=LifecycleOrderTransitionRequest(target_status="CANCELLED"),
+        ctx=ctx,
+    )
+
+
+@app.get("/orders/lifecycle/{order_id}")
+async def get_lifecycle_order(
+    order_id: str,
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    from core.order_lifecycle import customer_lifecycle_orchestrator
+
+    rec = customer_lifecycle_orchestrator.get_order(order_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="Lifecycle order not found")
+    if ctx.role == Role.CUSTOMER and rec.customer_id != (ctx.entity_id or ctx.user_id):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return rec.to_dict()
+
+
+@app.get("/orders/lifecycle")
+async def list_lifecycle_orders(
+    ctx: AuthContext = _FastAPIDepends(_require_any_auth),
+):
+    from core.order_lifecycle import customer_lifecycle_orchestrator
+
+    cust_filter = (ctx.entity_id or ctx.user_id) if ctx.role == Role.CUSTOMER else None
+    items = customer_lifecycle_orchestrator.list_orders(customer_id=cust_filter)
+    return {"orders": [o.to_dict() for o in items], "count": len(items)}

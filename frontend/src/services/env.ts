@@ -7,7 +7,7 @@ const isSameOriginContainer =
   window.location.port !== '5173' &&
   !import.meta.env.VITEST;
 
-const defaultApiUrl = isSameOriginContainer ? window.location.origin : 'http://localhost:8000';
+const defaultApiUrl = isSameOriginContainer ? `${window.location.origin}/api` : 'http://localhost:8000';
 const defaultWsUrl = isSameOriginContainer
   ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/simulation`
   : 'ws://localhost:8000/ws/simulation';

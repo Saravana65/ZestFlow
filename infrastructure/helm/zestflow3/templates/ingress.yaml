@@ -11,7 +11,7 @@ spec:
   rules:
     - http:
         paths:
-          {{- range list "/health" "/auth" "/des" "/ml" "/routing" "/allocation" "/batching" "/quality" "/ws" "/metrics" }}
+          {{- range list "/api" "/health" "/auth" "/des" "/ml" "/routing" "/allocation" "/batching" "/quality" "/ws" "/metrics" }}
           - path: {{ . }}
             pathType: Prefix
             backend:
