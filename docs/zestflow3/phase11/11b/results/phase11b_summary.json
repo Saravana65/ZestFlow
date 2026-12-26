@@ -1,0 +1,114 @@
+{
+  "timestamp_utc": "2026-12-26T04:38:15.128861+00:00",
+  "git_sha": "ca57c72f5739a6f01ec5b02c72eb33452f58b748",
+  "ml_concurrent_fix": {
+    "concurrent_ml": [
+      {
+        "concurrency": 15,
+        "requests": 15,
+        "errors": 0,
+        "rps": 25.7,
+        "median_ms": 477.777,
+        "p95_ms": 513.464
+      },
+      {
+        "concurrency": 30,
+        "requests": 30,
+        "errors": 0,
+        "rps": 145.2,
+        "median_ms": 188.888,
+        "p95_ms": 200.313
+      }
+    ]
+  },
+  "redis_benchmark": {
+    "pipeline_scaling": [
+      {
+        "ops": 100,
+        "pipeline_set_ms": 4.3,
+        "pipeline_set_ops_per_sec": 23277.4,
+        "pipeline_get_ms": 1.61,
+        "pipeline_get_ops_per_sec": 62282.9
+      },
+      {
+        "ops": 1000,
+        "pipeline_set_ms": 21.51,
+        "pipeline_set_ops_per_sec": 46480.8,
+        "pipeline_get_ms": 13.67,
+        "pipeline_get_ops_per_sec": 73175.0
+      },
+      {
+        "ops": 10000,
+        "pipeline_set_ms": 206.98,
+        "pipeline_set_ops_per_sec": 48313.0,
+        "pipeline_get_ms": 140.9,
+        "pipeline_get_ops_per_sec": 70972.8
+      }
+    ],
+    "concurrent_get_set": [
+      {
+        "concurrency": 1,
+        "requests": 50,
+        "rps": 1808.5,
+        "median_ms": 0.518,
+        "p95_ms": 0.614
+      },
+      {
+        "concurrency": 10,
+        "requests": 100,
+        "rps": 2325.3,
+        "median_ms": 3.027,
+        "p95_ms": 13.241
+      },
+      {
+        "concurrency": 25,
+        "requests": 250,
+        "rps": 2820.9,
+        "median_ms": 6.659,
+        "p95_ms": 21.514
+      },
+      {
+        "concurrency": 50,
+        "requests": 500,
+        "rps": 3023.0,
+        "median_ms": 12.924,
+        "p95_ms": 41.807
+      }
+    ],
+    "redis_used_memory_human": "3.54M"
+  },
+  "multi_instance_verification": {
+    "cross_replica_auth_verified": true,
+    "cross_replica_sim_status_verified": true,
+    "ws_sustained_cross_replica": [
+      {
+        "target_clients": 10,
+        "connected": 10,
+        "cross_replica_events_received": 10,
+        "errors": 0,
+        "elapsed_ms": 59.82
+      },
+      {
+        "target_clients": 25,
+        "connected": 25,
+        "cross_replica_events_received": 25,
+        "errors": 0,
+        "elapsed_ms": 83.21
+      },
+      {
+        "target_clients": 50,
+        "connected": 50,
+        "cross_replica_events_received": 50,
+        "errors": 0,
+        "elapsed_ms": 191.58
+      },
+      {
+        "target_clients": 100,
+        "connected": 100,
+        "cross_replica_events_received": 77,
+        "errors": 0,
+        "elapsed_ms": 403.73
+      }
+    ]
+  }
+}
