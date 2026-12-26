@@ -332,7 +332,13 @@ engine = SimulationEngine(
 from config import settings, validate_production_settings
 from database.auth_repository import AuthRepository
 from security.auth import AuthContext, AuthService, Role, ROLE_PERMISSIONS, build_auth_dependency
-from security.observability import metrics_registry
+from security.observability import (
+    configure_otel,
+    configure_structured_logging,
+    metrics_registry,
+    otel_status_dict,
+    start_span,
+)
 from security.rate_limit import InMemorySlidingWindowRateLimiter, RedisRateLimiterBackend, classify_request_policy
 from services.redis_client import RedisService
 from services.sim_coordinator import SimCoordinator
@@ -470,6 +476,13 @@ def _ensure_single_simulation_task() -> asyncio.Task[None]:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    configure_structured_logging()
+    configure_otel(
+        app,
+        enabled=settings.otel_enabled,
+        endpoint=settings.otel_exporter_endpoint,
+        sample_ratio=settings.otel_sample_ratio,
+    )
     await cache_manager.initialize()
     await review_repository.initialize()
     await schedule_repository.initialize()
@@ -547,9 +560,15 @@ async def _phase11a_security_and_observability_middleware(request: Request, call
                 },
             )
 
-    response = await call_next(request)
+    route = request.scope.get("route")
+    metric_path = getattr(route, "path", None) or request.url.path
+    with start_span(
+        f"http.{request.method}.{metric_path}",
+        {"http.method": request.method, "http.route": metric_path, "correlation_id": correlation_id},
+    ):
+        response = await call_next(request)
     dur_ms = (time.perf_counter() - t0) * 1000.0
-    metrics_registry.record_http(request.method, request.url.path, response.status_code, dur_ms)
+    metrics_registry.record_http(request.method, metric_path, response.status_code, dur_ms)
     response.headers["X-Correlation-ID"] = correlation_id
     return response
 
@@ -3391,6 +3410,8 @@ async def des_system_health():
         "ml": ml_inference_service.health_summary(),
         "websocket_clients": len(getattr(manager, "active_connections", [])),
         "active_des_runs": len(_ACTIVE_DES_SIMS),
+        "observability": metrics_registry.summary_dict(),
+        "grafana_url": settings.grafana_url,
     }
 
 
@@ -3700,17 +3721,34 @@ async def health_ready():
 
 @app.get("/metrics", response_class=_PlainTextResponse)
 async def prometheus_metrics(
-    ctx: AuthContext = _FastAPIDepends(
-        build_auth_dependency(
-            lambda: auth_service,
-            allowed_roles=(Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN),
-            required=True,
-        )
-    ),
+    authorization: Optional[str] = Header(default=None),
+    x_scrape_token: Optional[str] = Header(default=None, alias="X-Scrape-Token"),
 ):
+    scrape_token = getattr(settings, "prometheus_scrape_token", "")
+    authorized_scrape = bool(
+        scrape_token and x_scrape_token and hmac.compare_digest(x_scrape_token.strip(), scrape_token)
+    )
+    if not authorized_scrape:
+        if not authorization or not authorization.lower().startswith("bearer "):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication or valid scrape token required",
+            )
+        token = authorization.split(" ", 1)[1].strip()
+        ctx = await auth_service.verify_access_token_async(token, pg_engine_manager, auth_repo)
+        if ctx.role not in (Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient role for metrics access",
+            )
     db_backend = "postgresql" if pg_engine_manager is not None else "sqlite"
     return metrics_registry.render_prometheus(
         active_ws_connections=len(manager.active_connections),
         db_backend=db_backend,
         db_healthy=True,
+        extra_gauges={
+            "zestflow_redis_connected": 1 if (redis_service.enabled and await redis_service.ping()) else 0,
+            "zestflow_active_des_runs": len(_ACTIVE_DES_SIMS),
+            "zestflow_otel_enabled": 1 if otel_status_dict().get("enabled") else 0,
+        },
     )

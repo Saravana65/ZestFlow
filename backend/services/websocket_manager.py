@@ -11,6 +11,8 @@ import uuid
 
 from fastapi import WebSocket
 
+from security.observability import metrics_registry
+
 logger = logging.getLogger("zestflow.websocket")
 
 
@@ -118,10 +120,12 @@ class ConnectionManager:
                 await self._close(websocket)
                 return False
         self._locks[websocket] = asyncio.Lock()
+        metrics_registry.set_ws_connections(len(self._locks))
         return True
 
     def disconnect(self, websocket: WebSocket) -> None:
         self._locks.pop(websocket, None)
+        metrics_registry.set_ws_connections(len(self._locks))
 
     async def _close(self, websocket: WebSocket) -> None:
         close = getattr(websocket, "close", None)
@@ -165,9 +169,15 @@ class ConnectionManager:
             await self._close(ws)
 
     async def _local_broadcast(self, payload: dict[str, Any]) -> None:
-        await asyncio.gather(
-            *(self.send(connection, payload) for connection in self.active_connections)
+        conns = self.active_connections
+        if not conns:
+            return
+        results = await asyncio.gather(
+            *(self.send(connection, payload) for connection in conns)
         )
+        sent = sum(1 for ok in results if ok)
+        dropped = len(results) - sent
+        metrics_registry.record_ws_delivery(sent=sent, dropped=dropped)
 
     async def broadcast(self, payload: dict[str, Any]) -> None:
         eid = str(uuid.uuid4().hex)

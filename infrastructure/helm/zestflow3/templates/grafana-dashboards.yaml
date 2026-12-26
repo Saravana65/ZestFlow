@@ -1,0 +1,51 @@
+{{- if .Values.observability.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-grafana-dashboards
+  namespace: {{ .Release.Namespace }}
+data:
+  01-fleet-api-overview.json: |
+    {"uid":"zf-api-overview","title":"01 Fleet API Overview","schemaVersion":39,"version":1,"panels":[
+      {"id":1,"type":"timeseries","title":"HTTP Request Rate (req/s)","gridPos":{"x":0,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum by (path) (rate(zestflow_http_requests_total[1m]))","refId":"A"}]},
+      {"id":2,"type":"timeseries","title":"HTTP P95 Latency (ms)","gridPos":{"x":12,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"histogram_quantile(0.95, sum(rate(zestflow_http_request_duration_ms_bucket[2m])) by (le))","refId":"A"}]},
+      {"id":3,"type":"stat","title":"Backend Pods Up","gridPos":{"x":0,"y":8,"w":8,"h":5},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum(up{job=\"zestflow-backend\"})","refId":"A"}]},
+      {"id":4,"type":"stat","title":"HTTP 5xx Rate","gridPos":{"x":8,"y":8,"w":8,"h":5},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum(rate(zestflow_http_requests_total{status=~\"5..\"}[2m])) / clamp_min(sum(rate(zestflow_http_requests_total[2m])), 0.001)","refId":"A"}]}
+    ]}
+  02-routing-solvers.json: |
+    {"uid":"zf-routing-solvers","title":"02 Routing & Graph Solvers","schemaVersion":39,"version":1,"panels":[
+      {"id":1,"type":"timeseries","title":"Solver Invocations by Algorithm","gridPos":{"x":0,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum by (solver, status) (rate(zestflow_solver_calls_total[1m]))","refId":"A"}]},
+      {"id":2,"type":"timeseries","title":"Mean Solver Latency (ms)","gridPos":{"x":12,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"rate(zestflow_solver_duration_ms_sum[2m]) / clamp_min(rate(zestflow_solver_duration_ms_count[2m]), 0.001)","refId":"A"}]}
+    ]}
+  03-allocation-batching.json: |
+    {"uid":"zf-alloc-batch","title":"03 Rider Allocation & Batching","schemaVersion":39,"version":1,"panels":[
+      {"id":1,"type":"timeseries","title":"Allocation & Batching Request Rate","gridPos":{"x":0,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum by (path) (rate(zestflow_http_requests_total{path=~\"/allocation.*|/batching.*\"}[1m]))","refId":"A"}]},
+      {"id":2,"type":"timeseries","title":"Total Solver Calls","gridPos":{"x":12,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum by (solver) (zestflow_solver_calls_total)","refId":"A"}]}
+    ]}
+  04-ml-eta-latency.json: |
+    {"uid":"zf-ml-eta","title":"04 ML ETA & Inference","schemaVersion":39,"version":1,"panels":[
+      {"id":1,"type":"timeseries","title":"ML Predictions Served","gridPos":{"x":0,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum by (model) (rate(zestflow_ml_predictions_total[1m]))","refId":"A"}]},
+      {"id":2,"type":"stat","title":"Cumulative ML Predictions","gridPos":{"x":12,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum(zestflow_ml_predictions_total)","refId":"A"}]}
+    ]}
+  05-des-simulation.json: |
+    {"uid":"zf-des-sim","title":"05 DES Simulation Lifecycle","schemaVersion":39,"version":1,"panels":[
+      {"id":1,"type":"stat","title":"Active DES Runs","gridPos":{"x":0,"y":0,"w":8,"h":6},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum(zestflow_active_des_runs)","refId":"A"}]},
+      {"id":2,"type":"timeseries","title":"DES Runs by Status","gridPos":{"x":8,"y":0,"w":16,"h":6},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum by (status) (zestflow_des_runs_total)","refId":"A"}]}
+    ]}
+  06-postgres-redis.json: |
+    {"uid":"zf-pg-redis","title":"06 PostgreSQL & Redis Health","schemaVersion":39,"version":1,"panels":[
+      {"id":1,"type":"stat","title":"PostgreSQL Healthy","gridPos":{"x":0,"y":0,"w":8,"h":6},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"min(zestflow_database_healthy)","refId":"A"}]},
+      {"id":2,"type":"stat","title":"Redis Connected Replicas","gridPos":{"x":8,"y":0,"w":8,"h":6},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum(zestflow_redis_connected)","refId":"A"}]},
+      {"id":3,"type":"timeseries","title":"DB Query Errors","gridPos":{"x":16,"y":0,"w":8,"h":6},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum(rate(zestflow_db_query_errors_total[1m]))","refId":"A"}]}
+    ]}
+  07-websocket-realtime.json: |
+    {"uid":"zf-ws-realtime","title":"07 WebSocket & Real-Time Delivery","schemaVersion":39,"version":1,"panels":[
+      {"id":1,"type":"stat","title":"Active WebSocket Clients","gridPos":{"x":0,"y":0,"w":8,"h":6},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum(zestflow_ws_connections_active)","refId":"A"}]},
+      {"id":2,"type":"timeseries","title":"WS Messages Sent vs Dropped","gridPos":{"x":8,"y":0,"w":16,"h":6},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum(rate(zestflow_ws_messages_sent_total[1m]))","refId":"A"},{"expr":"sum(rate(zestflow_ws_messages_dropped_total[1m]))","refId":"B"}]}
+    ]}
+  08-security-ratelimit.json: |
+    {"uid":"zf-sec-ratelimit","title":"08 Security, Auth & Rate Limiting","schemaVersion":39,"version":1,"panels":[
+      {"id":1,"type":"timeseries","title":"Rate Limit Rejections (429)","gridPos":{"x":0,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum by (scope) (rate(zestflow_rate_limit_hits_total[1m]))","refId":"A"}]},
+      {"id":2,"type":"timeseries","title":"Auth Events","gridPos":{"x":12,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"zestflow-prometheus"},"targets":[{"expr":"sum by (action, outcome) (rate(zestflow_auth_events_total[1m]))","refId":"A"}]}
+    ]}
+{{- end }}

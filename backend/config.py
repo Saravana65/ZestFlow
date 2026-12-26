@@ -141,6 +141,11 @@ class Settings:
     redis_socket_timeout_seconds: float = 2.0
     redis_cache_ttl_seconds: int = 300
     replica_id: str = "replica-local"
+    otel_enabled: bool = False
+    otel_exporter_endpoint: str = ""
+    otel_sample_ratio: float = 1.0
+    prometheus_scrape_token: str = ""
+    grafana_url: str = "http://127.0.0.1:3000"
     timezone: tzinfo = IST_TZ
 
     @property
@@ -302,6 +307,11 @@ def load_settings() -> Settings:
         redis_socket_timeout_seconds=max(0.2, float(os.getenv("REDIS_SOCKET_TIMEOUT_SECONDS", "2.0"))),
         redis_cache_ttl_seconds=max(10, int(os.getenv("REDIS_CACHE_TTL_SECONDS", "300"))),
         replica_id=(os.getenv("REPLICA_ID", "").strip() or os.getenv("HOSTNAME", "replica-local").strip() or "replica-local"),
+        otel_enabled=_parse_bool(os.getenv("OTEL_ENABLED"), False),
+        otel_exporter_endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip(),
+        otel_sample_ratio=max(0.0, min(1.0, float(os.getenv("OTEL_SAMPLE_RATIO", "1.0")))),
+        prometheus_scrape_token=os.getenv("PROMETHEUS_SCRAPE_TOKEN", "").strip(),
+        grafana_url=os.getenv("GRAFANA_URL", "http://127.0.0.1:3000").strip(),
     )
 
 

@@ -11,3 +11,8 @@ data:
   RATE_LIMIT_ENABLED: "true"
   FRONTEND_ORIGINS: {{ .Values.frontendOrigins | quote }}
   APP_VERSION: {{ .Values.appVersion | quote }}
+  OTEL_ENABLED: {{ .Values.observability.otel.enabled | quote }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://{{ .Release.Name }}-jaeger:4318/v1/traces"
+  OTEL_SAMPLE_RATIO: {{ .Values.observability.otel.sampleRatio | quote }}
+  PROMETHEUS_SCRAPE_TOKEN: {{ .Values.observability.scrapeToken | quote }}
+  GRAFANA_URL: {{ .Values.observability.grafanaUrl | quote }}

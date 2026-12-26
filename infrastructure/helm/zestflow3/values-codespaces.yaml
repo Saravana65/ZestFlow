@@ -11,3 +11,9 @@ backend:
       memory: "800Mi"
 postgres:
   storageSize: 1Gi
+
+observability:
+  enabled: true
+  otel:
+    enabled: true
+    sampleRatio: "1.0"

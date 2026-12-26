@@ -71,7 +71,7 @@ def test_phase9_ml_ablation_modes_and_compare_all_7_strategies() -> None:
     with TestClient(main.app) as client:
         h = client.get("/des/health")
         assert h.status_code == 200
-        assert h.json()["redis_enabled"] is False
+        assert h.json()["redis_enabled"] == main.settings.redis_enabled
 
         cmp_all = client.post(
             "/des/compare",

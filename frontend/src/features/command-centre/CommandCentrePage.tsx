@@ -985,9 +985,35 @@ export function CommandCentrePage() {
                   <span className="text-slate-400">Active ML Model</span>
                   <span className="inline-flex items-center gap-1 text-cyan-300"><Cpu className="h-3.5 w-3.5" /> {String(mlHealth.selected_eta_algorithm || 'rule_based')} ({String(mlHealth.model_version || 'v1')})</span>
                 </div>
-                <div className="flex justify-between py-1.5">
+                <div className="flex justify-between border-b border-slate-800/70 py-1.5">
                   <span className="text-slate-400">WebSockets / Active Sim Jobs</span>
                   <span className="tabular-nums">{String(health?.websocket_clients ?? 0)} / {String(health?.active_des_runs ?? 0)}</span>
+                </div>
+                <div className="flex justify-between border-b border-slate-800/70 py-1.5">
+                  <span className="text-slate-400">API P95 Latency / 5xx Rate</span>
+                  <span className="tabular-nums text-slate-200">
+                    {Number((health?.observability as Record<string, unknown> | undefined)?.http_latency_ms_p95 ?? 0).toFixed(1)} ms
+                    {' • '}
+                    {(Number((health?.observability as Record<string, unknown> | undefined)?.http_5xx_rate ?? 0) * 100).toFixed(2)}%
+                  </span>
+                </div>
+                <div className="flex justify-between py-1.5">
+                  <span className="text-slate-400">OpenTelemetry Tracing &amp; Grafana</span>
+                  <span className="inline-flex items-center gap-2">
+                    <span className={((health?.observability as Record<string, unknown> | undefined)?.otel as Record<string, unknown> | undefined)?.configured ? 'text-emerald-300' : 'text-slate-400'}>
+                      {((health?.observability as Record<string, unknown> | undefined)?.otel as Record<string, unknown> | undefined)?.configured ? 'OTLP Active' : 'Disabled'}
+                    </span>
+                    {Boolean(health?.grafana_url) && (
+                      <a
+                        href={String(health?.grafana_url)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-cyan-400 hover:text-cyan-300 underline"
+                      >
+                        Grafana
+                      </a>
+                    )}
+                  </span>
                 </div>
               </div>
             </div>

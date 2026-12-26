@@ -1,12 +1,12 @@
 environment: development
-appVersion: "3.0.0-p11c"
+appVersion: "3.0.0-p11d"
 frontendOrigins: "http://127.0.0.1:8080,http://localhost:8080"
 
 backend:
   replicas: 2
   image:
     repository: zestflow3-backend
-    tag: p11c
+    tag: p11d
     pullPolicy: IfNotPresent
   resources:
     requests:
@@ -20,7 +20,7 @@ frontend:
   replicas: 1
   image:
     repository: zestflow3-frontend
-    tag: p11c
+    tag: p11d
     pullPolicy: IfNotPresent
   resources:
     requests:
@@ -64,3 +64,40 @@ secrets:
   redisPassword: "CHANGE_ME_VIA_HELM_SET"
   jwtSecretKey: "CHANGE_ME_32_PLUS_CHAR_SECRET_VIA_SET"
   adminApiKey: "CHANGE_ME_16_CHAR_KEY"
+
+observability:
+  enabled: false
+  scrapeToken: "zestflow3-prom-scrape-token"
+  grafanaUrl: "http://127.0.0.1:3000"
+  otel:
+    enabled: false
+    sampleRatio: "1.0"
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    resources:
+      requests:
+        cpu: "50m"
+        memory: "128Mi"
+      limits:
+        cpu: "300m"
+        memory: "384Mi"
+  grafana:
+    image: grafana/grafana:11.3.0
+    adminUser: "admin"
+    adminPassword: "zestflow3-grafana"
+    resources:
+      requests:
+        cpu: "50m"
+        memory: "128Mi"
+      limits:
+        cpu: "300m"
+        memory: "320Mi"
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    resources:
+      requests:
+        cpu: "50m"
+        memory: "128Mi"
+      limits:
+        cpu: "300m"
+        memory: "384Mi"
