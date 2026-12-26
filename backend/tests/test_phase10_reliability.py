@@ -44,7 +44,7 @@ def test_property_routing_astar_matches_dijkstra_and_nonnegative() -> None:
 def test_property_allocation_and_batching_invariants() -> None:
     """Property check: unique rider/order assignments, pickup-before-drop, and capacity limits."""
     riders = [AllocationRider(f"R{i}", 17.51 + i * 0.001, 78.62) for i in range(4)]
-    orders = [AllocationOrder(f"O{j}", 17.515, 78.625, 17.52, 78.63, prep_ready_mins=2.0, deadline_mins=45.0) for j in range(6)]
+    orders = [AllocationOrder(f"O{j}", 17.515, 78.625, 17.52, 78.63, prep_remaining_mins=2.0, deadline_mins=45.0) for j in range(6)]
     res = allocate_riders(riders, orders, strategy=AllocationStrategy.HUNGARIAN)
     assigned_riders = [p.rider_id for p in res.assignments]
     assigned_orders = [p.order_id for p in res.assignments]
