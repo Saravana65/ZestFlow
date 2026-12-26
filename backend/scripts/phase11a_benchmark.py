@@ -60,15 +60,15 @@ def _bench_hungarian() -> dict:
     return {
         "matrix_comparison": matrix_results,
         "des_5000_accelerated_hungarian": {
-            "orders_generated": res.orders_generated,
-            "orders_delivered": res.orders_delivered,
-            "completion_rate_eligible": res.completion_rate_eligible,
-            "events_processed": res.events_processed,
-            "wall_clock_ms": res.wall_clock_ms,
-            "events_per_sec": res.events_per_sec,
-            "hungarian_invocations": res.hungarian_invocations,
-            "hungarian_ms": res.hungarian_ms,
-            "peak_memory_kib": res.peak_memory_kib,
+            "orders_generated": res["orders_generated"],
+            "orders_delivered": res["orders_delivered"],
+            "completion_rate_eligible": res["completion_rate_eligible"],
+            "events_processed": res["events_processed"],
+            "wall_clock_ms": res["wall_clock_ms"],
+            "events_per_sec": res["events_per_sec"],
+            "hungarian_invocations": res["hungarian_invocations"],
+            "hungarian_ms": res["hungarian_ms"],
+            "peak_memory_kib": res["peak_memory_kib"],
             "phase10_baseline_wall_ms": 8819886.662,
         },
     }
@@ -88,16 +88,16 @@ def _bench_ortools_adaptive() -> dict:
     sim = DiscreteEventSimulator(cfg, strategy=DispatchStrategy.STRATEGY_G_ADAPTIVE, record_events=False)
     res = sim.run()
     return {
-        "orders_generated": res.orders_generated,
-        "orders_delivered": res.orders_delivered,
-        "completion_rate_eligible": res.completion_rate_eligible,
-        "mean_delivery_mins": res.mean_delivery_mins,
-        "mean_delivery_quality": res.mean_delivery_quality,
-        "quality_violations": res.quality_violations,
-        "ortools_invocations": res.ortools_invocations,
-        "ortools_ms": res.ortools_ms,
+        "orders_generated": res["orders_generated"],
+        "orders_delivered": res["orders_delivered"],
+        "completion_rate_eligible": res["completion_rate_eligible"],
+        "mean_delivery_mins": res["mean_delivery_mins"],
+        "mean_delivery_quality": res["mean_delivery_quality"],
+        "quality_violations": res["quality_violations"],
+        "ortools_invocations": res["ortools_invocations"],
+        "ortools_ms": res["ortools_ms"],
         "ortools_fallback_count": getattr(sim, "ortools_fallback_count", 0),
-        "wall_clock_ms": res.wall_clock_ms,
+        "wall_clock_ms": res["wall_clock_ms"],
         "phase10_baseline_wall_ms": 36381.698,
     }
 
