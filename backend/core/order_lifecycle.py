@@ -182,7 +182,7 @@ class CustomerLifecycleOrchestrator:
             rest = catalogue_service.get_restaurant(restaurant_id)
             if rest is None:
                 raise ValueError(f"Unknown restaurant_id: {restaurant_id}")
-            menu = getattr(rest, "menu", []) or []
+            menu = catalogue_service.get_menu(restaurant_id) or []
             chosen = None
             if menu_item_id:
                 chosen = next((m for m in menu if m.item_id == menu_item_id), None)
