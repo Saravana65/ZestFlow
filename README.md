@@ -1,50 +1,105 @@
-# ZestFlow
+# ZestFlow 3.0 — AI-Powered Logistics Optimization & Fleet Command Platform
 
-ZestFlow simulates campus food delivery with a student ordering experience and an engineering dashboard. It addresses costly duplicate trips, class-time handover windows, changing ETAs, and ratings that can hide recent changes in food quality.
+ZestFlow began on **22 December 2026** as a hackathon prototype simulating campus food delivery with a student ordering experience and an engineering dashboard. **ZestFlow 3.0** (`engineering/zestflow-3`) upgrades that foundation through a structured **12-phase engineering roadmap** into a distributed, Kubernetes-orchestrated logistics optimization platform.
 
-**Release status** · The synchronized local customer-to-dashboard checkout passed. HOLD for the complete scripted hackathon recording until the remaining Connected Mode rehearsal and dashboard test gate are addressed. [Release recheck](docs/final-submission/benchmarks/RELEASE_RECHECK.md) · [Known limitations](docs/final-submission/KNOWN_LIMITATIONS.md)
+> **Scope & Honesty Note:** All machine learning models (`Random Forest`, `XGBoost`) and discrete-event simulation benchmarks are trained and evaluated on deterministic synthetic Hyderabad-bounded data rather than live production GPS/traffic feeds. Original hackathon deployments on Vercel and Render remain preserved and unmodified.
 
-## Product and system
+---
 
-- Campus Food Pooling compares eligible shared trips with dedicated plans; ZestFlow 3.0 Phases 3–11D (`engineering/zestflow-3`) add Bidirectional/Yen/ALT routing, workload-aware SciPy/educational Hungarian allocation, Haversine DBSCAN clustering, debounced Google OR-Tools CVRPTW-PDP batching, quality-aware freshness/thermal optimization, synthetic-trained Random Forest/XGBoost ETA & delay-risk prediction, a discrete-event logistics simulator, `/command-centre` Fleet Command Centre on PostgreSQL 16.4 + PostGIS 3.4.3, persistent PostgreSQL scrypt/JWT RBAC (`0009`/`0010`), Redis `7.4.2` distributed rate limiting/caching/Pub/Sub/simulation lifecycle, Kubernetes (`k3d` / Helm chart `infrastructure/helm/zestflow3/`) orchestration, and Prometheus/Grafana/OpenTelemetry-Jaeger observability (`245` passed, `16` skipped backend + `88` frontend tests passing).
-- Timely Ordering uses Reverse KOT to calculate kitchen release from the requested arrival.
-- Dynamic ETA recomputes remaining work using preparation, travel and stop state.
-- Adaptive routing chooses A* or GBFS by active zone load, with Dijkstra as a reference; ZestFlow 3.0 Phase 3 (`engineering/zestflow-3`) adds Bidirectional Dijkstra/A*, Yen's K-shortest paths, ALT landmark routing, multi-objective/FIFO time-dependent cost models, and PostGIS road-network snapping.
-- Live-Pulse weights eligible reviews over a rolling 48-hour window.
+## Before-vs-After Comparison (Hackathon -> ZestFlow 3.0)
 
-The customer app uses Expo, React Native Web and TypeScript. The engineering interface uses React and Vite. FastAPI supports the simulation and customer APIs, with SQLite compatibility retained and PostgreSQL 16.4 + PostGIS 3.4.3 persistence, Alembic migrations, and GiST spatial queries verified in ZestFlow 3.0 Phase 2 (`engineering/zestflow-3`). MapLibre, OpenStreetMap and OpenFreeMap are used for browser mapping where available.
+| Capability | Original Hackathon (22 Dec 2026) | ZestFlow 3.0 (`engineering/zestflow-3`) |
+| :--- | :--- | :--- |
+| **Database** | SQLite (`aiosqlite`) | **PostgreSQL 16.4 + PostGIS 3.4.3** (`asyncpg`, `GeoAlchemy2`, 10 Alembic revisions, GiST spatial index) + SQLite compatibility |
+| **Distributed State** | In-process dictionaries | **Redis 7.4.2** (sliding-window rate limiting, caching, Pub/Sub WebSocket fan-out, cross-replica simulation leases) |
+| **Graph Routing** | Basic A*, Dijkstra, GBFS | Directed `RoadGraph` + **Dijkstra, A*, Bidirectional Dijkstra/A*, ALT landmarks, Yen's K-shortest paths** |
+| **Rider Allocation** | Greedy nearest-rider | **Global Hungarian** (`scipy.optimize.linear_sum_assignment` & pure-Python $O(n^3)$) + shared transactional locks |
+| **Order Batching** | Heuristic Campus Pooling | **Haversine DBSCAN clustering** + debounced **Google OR-Tools CVRPTW-PDP** + **2-Opt TSP** |
+| **Food Quality** | Static threshold checks | **11 thermal & freshness decay profiles** integrated into batching & simulation |
+| **ETA & Delay Risk** | Rule-based heuristics | **Random Forest & XGBoost** (`3.016m` synthetic MAE) + conformal intervals + SHA-256 verification + rule fallback |
+| **Simulation** | Single-loop live demo | **Discrete-Event Logistics Simulator** (10 scenarios, 7+ dispatch strategies, pause/resume/cancel/replay) |
+| **Frontend** | Customer app + original dashboard | Preserved customer app & original dashboard + **`/command-centre` Fleet Command Centre** |
+| **Security** | Unauthenticated demo routes | Persistent PostgreSQL **scrypt + JWT RBAC** (`0009`/`0010`), rate limiting, `X-Scrape-Token` |
+| **Deployment & Ops** | Single process | **Docker**, **Docker Compose**, **Kubernetes (`k3d`)**, **Helm**, **Prometheus**, **8 Grafana dashboards**, **Jaeger OTLP**, **Trivy** |
 
-![Local shared simulation architecture](docs/final-submission/diagrams/01-system.png)
+---
 
-[Architecture and editable diagrams](docs/final-submission/SYSTEM_ARCHITECTURE.md) · [Technical implementation and formulas](docs/final-submission/TECHNICAL_DOCUMENTATION.md) · [API compatibility matrix](API_COMPATIBILITY_MATRIX.md)
+## System Architecture
 
-## Try the release
-
-The synchronized demo runs locally. Install the locked dependencies, start the single engine with its two listeners, and start both UIs as shown in the [recording checklist](docs/final-submission/DEMO_CHECKLIST.md).
-
-```powershell
-python -m pip install -r backend/requirements.txt
-npm.cmd ci --prefix frontend-mobile
-npm.cmd ci --prefix frontend
-python docs/benchmarks/shared_demo.py
+```mermaid
+flowchart TB
+  Client["Customer App & Fleet Command Centre"] -->|"HTTP / WS"| Ingress["Traefik Ingress"]
+  Ingress -->|"Round-Robin"| API1["FastAPI Replica 1"]
+  Ingress -->|"Round-Robin"| API2["FastAPI Replica 2"]
+  API1 -->|"asyncpg + GeoAlchemy2"| PG["PostgreSQL 16.4 + PostGIS 3.4.3"]
+  API2 -->|"asyncpg + GeoAlchemy2"| PG
+  API1 <-->|"Cache / Rate Limit / PubSub / Locks"| Redis["Redis 7.4.2"]
+  API2 <-->|"Cache / Rate Limit / PubSub / Locks"| Redis
+  Prom["Prometheus v2.55.1"] -->|"Scrape /metrics"| API1
+  Prom -->|"Scrape /metrics"| API2
+  Grafana["Grafana 11.3.0"] -->|"PromQL"| Prom
+  API1 -->|"OTLP HTTP :4318"| Jaeger["Jaeger 1.62.0"]
+  API2 -->|"OTLP HTTP :4318"| Jaeger
 ```
 
-Once the local UIs are running, use [Connected Mode](http://localhost:8092/connected), [Simulation Lab](http://localhost:5173/) and [backend health](http://localhost:8293/health). The public [Connected customer](https://frontend-mobile-ten.vercel.app/), [static Demo](https://zestflow-campus-web-18d.vercel.app/) and [original engineering site](https://zestflow-frontend-lovat.vercel.app/) are available as independent previews. Their hosted backends do not share an engine.
+12 detailed Mermaid architecture diagrams are available in [ARCHITECTURE_DIAGRAMS.md](docs/zestflow3/phase12/ARCHITECTURE_DIAGRAMS.md).
 
-## Benchmark highlights
+---
 
-| Controlled result | Measurement |
-|---|---|
-| A* against Dijkstra | Same measured path cost with 10.0% fewer explored nodes in the paired 100-query batch |
-| GBFS | 1,255 explored nodes against Dijkstra’s 6,545, with 13.9% higher total path cost |
-| Three hot meals at one gate | 3 → 1 dispatched riders, ₹39.05 → ₹16.85 modeled cost per student, 12 → 13.5 minutes mean delivery |
-| Reverse KOT and delay | Normal arrival 2.75 minutes early, delayed arrival 5.25 minutes late |
-| Live-Pulse fixtures | Synthetic decline scored 1.33 and recovery scored 4.67 |
+## Verified Benchmarks (Synthetic Workloads)
 
-These are simulation results. [Complete results and evidence](docs/final-submission/ENGINEERING_RESULTS.md) · [Business impact and feasibility](docs/final-submission/BUSINESS_IMPACT.md)
+| Subsystem | Scale / Workload | Measured Result |
+| :--- | :--- | :--- |
+| **PostGIS Spatial Query** | `100,000` synthetic points | **89.29x** speedup with GiST index |
+| **Graph Routing** | Up to `50,000` nodes | Benchmarked Dijkstra, A*, Bidir A*, ALT, Yen |
+| **Hungarian Allocation** | Up to `250 x 250` matrix | `scipy.optimize.linear_sum_assignment` vs pure-Python $O(n^3)$ |
+| **ML Batch Inference** | `1,000` predictions | **175.02 ms** vectorized (`3.016m` synthetic XGBoost MAE) |
+| **DES Fleet Scaling** | `10,000` synthetic orders | `BASELINE_B_NEAREST`: `38,622` events in `6.27s` |
+| **API Throughput** | `c=50` concurrent clients | **421.3 RPS** |
+| **WebSocket Fan-Out** | `50` live Ingress clients | **250/250** events (`1.0` ratio, `0` duplicates, `0` console errors) |
+| **K8s Pod Failover** | Live `k3d` termination | **11.06s** backend recovery (`6/6` HTTP `200`); **10.03s** Redis restart |
+| **Observability Overhead** | `300` samples | **+0.0288 ms/req** median overhead |
 
-## Submission and team
+---
 
-[Abstract](docs/final-submission/PROJECT_ABSTRACT.md) · [Innovation summary](docs/final-submission/INNOVATION_SUMMARY.md) · [Team contributions](docs/final-submission/TEAM_CONTRIBUTIONS.md) · [Final submission checklist](docs/final-submission/FINAL_SUBMISSION_CHECKLIST.md)
+## Fleet Command Centre & Observability Screenshots
 
-Historical release and benchmark reports are retained. Read [Phase 18G verification](RELEASE_18G_RESULTS.md) for test details and browser evidence.
+- **Fleet Command Centre (`1920x1080`):** [p11d_command_centre_1920.png](artifacts/phase11d/p11d_command_centre_1920.png)
+- **Grafana (`01 Fleet API Overview`):** [p11d_grafana_overview.png](artifacts/phase11d/p11d_grafana_overview.png)
+- **Jaeger OpenTelemetry Traces:** [p11d_jaeger_traces.png](artifacts/phase11d/p11d_jaeger_traces.png)
+
+---
+
+## Quick Start
+
+### 1. Local Development & Docker Compose
+```bash
+docker compose -f docker-compose.zestflow3.yml up -d
+cd backend
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+DATABASE_BACKEND=postgresql alembic upgrade head
+uvicorn main:app --host 127.0.0.1 --port 8000
+```
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+### 2. Kubernetes (`k3d`) & Helm (`infrastructure/helm/zestflow3/`)
+See the full step-by-step instructions in [DEPLOYMENT_GUIDE.md](docs/zestflow3/phase12/DEPLOYMENT_GUIDE.md).
+
+### 3. Testing
+- **Backend:** `cd backend && .venv/bin/pytest -q --cov=core --cov=database --cov=security` (`245 passed, 16 skipped`)
+- **Frontend:** `cd frontend && npm run test -- --run && npx tsc --noEmit && npm run build` (`88 passed` across `15` files)
+
+---
+
+## Documentation, Portfolio & Credits
+- **Phase 12 Documentation Suite:** [docs/zestflow3/phase12/](docs/zestflow3/phase12/FINAL_COMPLETION_REPORT.md)
+- **Roadmap:** [ENGINEERING_ROADMAP.md](docs/zestflow3/ENGINEERING_ROADMAP.md)
+- **CV & Interview Prep:** [CV_PROJECT_DESCRIPTION.md](docs/zestflow3/phase12/CV_PROJECT_DESCRIPTION.md) · [TECHNICAL_INTERVIEW_GUIDE.md](docs/zestflow3/phase12/TECHNICAL_INTERVIEW_GUIDE.md)
+- **Demonstrations (Local MP4 Artifacts):** `ZestFlow_3_Before_vs_After.mp4` and `ZestFlow_3_Portfolio_Showcase.mp4` (recorded locally from live applications).
+- **Original Hackathon Previews (Preserved):** [Connected customer](https://frontend-mobile-ten.vercel.app/) · [Static Demo](https://zestflow-campus-web-18d.vercel.app/) · [Original engineering site](https://zestflow-frontend-lovat.vercel.app/)
+- **Credits:** Original hackathon prototype built collaboratively with co-developers (22 Dec 2026); Phases 1–12 (`engineering/zestflow-3`) independently engineered, benchmarked, containerized, and documented by Saravana.
