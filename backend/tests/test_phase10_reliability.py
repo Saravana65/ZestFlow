@@ -51,7 +51,7 @@ def test_property_allocation_and_batching_invariants() -> None:
     assert len(assigned_riders) == len(set(assigned_riders))
     assert len(assigned_orders) == len(set(assigned_orders))
 
-    b_riders = [BatchRider(f"BR{i}", 17.51, 78.62, capacity=2) for i in range(3)]
+    b_riders = [BatchRider(f"BR{i}", 17.51, 78.62, 2) for i in range(3)]
     b_orders = [BatchOrder(f"BO{j}", 17.512, 78.622, 17.52, 78.63, prep_ready_mins=1.0, deadline_mins=45.0) for j in range(5)]
     bres = optimize_batches(b_riders, b_orders, strategy=BatchingStrategy.GREEDY_BATCHING, max_orders_per_batch=2)
     for rt in bres.routes:
