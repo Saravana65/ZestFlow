@@ -70,7 +70,8 @@ class ConnectionManager:
                             continue
                         if eid:
                             self._seen_event_ids.append(eid)
-                        await self._local_broadcast(data)
+                        inner = data.get("payload") if isinstance(data.get("payload"), dict) else data
+                        await self._local_broadcast(inner)
                 except asyncio.CancelledError:
                     break
                 except Exception as exc:
@@ -167,9 +168,9 @@ class ConnectionManager:
         )
 
     async def broadcast(self, payload: dict[str, Any]) -> None:
-        eid = str(payload.get("_event_id") or uuid.uuid4().hex)
-        enriched = {**payload, "_event_id": eid, "_origin_replica": self._replica_id}
+        eid = str(uuid.uuid4().hex)
         self._seen_event_ids.append(eid)
-        await self._local_broadcast(enriched)
+        await self._local_broadcast(payload)
         if self._redis_service is not None and getattr(self._redis_service, "enabled", False):
-            await self._redis_service.publish_json(self._pubsub_channel, enriched)
+            envelope = {"_event_id": eid, "_origin_replica": self._replica_id, "payload": payload}
+            await self._redis_service.publish_json(self._pubsub_channel, envelope)
