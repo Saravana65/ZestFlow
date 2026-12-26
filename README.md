@@ -90,9 +90,11 @@ npm run dev
 ### 2. Kubernetes (`k3d`) & Helm (`infrastructure/helm/zestflow3/`)
 See the full step-by-step instructions in [DEPLOYMENT_GUIDE.md](docs/zestflow3/phase12/DEPLOYMENT_GUIDE.md).
 
-### 3. Testing
-- **Backend:** `cd backend && .venv/bin/pytest -q --cov=core --cov=database --cov=security` (`245 passed, 16 skipped`)
+### 3. One-Command Demo Launcher & Testing
+- **Demo Launcher:** `./scripts/demo_launcher.sh` (Linux/macOS) or `.\scripts\demo_launcher.ps1` (Windows PowerShell); stop with `--stop` / `-Stop`.
+- **Backend:** `cd backend && .venv/bin/pytest -q --cov=core --cov=database --cov=security` (`247 passed, 16 skipped`)
 - **Frontend:** `cd frontend && npm run test -- --run && npx tsc --noEmit && npm run build` (`88 passed` across `15` files)
+- **Mobile:** `cd frontend-mobile && npx tsc --noEmit && npm test -- --watchAll=false` (`248 passed` across `46` suites)
 
 ---
 
@@ -100,6 +102,6 @@ See the full step-by-step instructions in [DEPLOYMENT_GUIDE.md](docs/zestflow3/p
 - **Phase 12 Documentation Suite:** [docs/zestflow3/phase12/](docs/zestflow3/phase12/FINAL_COMPLETION_REPORT.md)
 - **Roadmap:** [ENGINEERING_ROADMAP.md](docs/zestflow3/ENGINEERING_ROADMAP.md)
 - **CV & Interview Prep:** [CV_PROJECT_DESCRIPTION.md](docs/zestflow3/phase12/CV_PROJECT_DESCRIPTION.md) · [TECHNICAL_INTERVIEW_GUIDE.md](docs/zestflow3/phase12/TECHNICAL_INTERVIEW_GUIDE.md)
-- **Demonstrations (Local MP4 Artifacts):** `ZestFlow_3_Before_vs_After.mp4` and `ZestFlow_3_Portfolio_Showcase.mp4` (recorded locally from live applications).
+- **Demonstrations (Local MP4 Artifacts):** `ZestFlow_3_Before_vs_After_Final.mp4` (`6m 09s`, 1080p) and `ZestFlow_3_Portfolio_Showcase_Final.mp4` (`70.1s`, 1080p) stored locally in `video_deliverables/final_out/`.
 - **Original Hackathon Previews (Preserved):** [Connected customer](https://frontend-mobile-ten.vercel.app/) · [Static Demo](https://zestflow-campus-web-18d.vercel.app/) · [Original engineering site](https://zestflow-frontend-lovat.vercel.app/)
 - **Credits:** Original hackathon prototype built collaboratively with co-developers (22 Dec 2026); Phases 1–12 (`engineering/zestflow-3`) independently engineered, benchmarked, containerized, and documented by Saravana.
