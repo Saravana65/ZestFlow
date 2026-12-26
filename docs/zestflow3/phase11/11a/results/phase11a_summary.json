@@ -1,0 +1,148 @@
+{
+  "timestamp_utc": "2026-12-26T03:01:31.519498+00:00",
+  "git_sha": "59ca0414f4d167a46596697da7b9aa02b038c619",
+  "hungarian_optimization": {
+    "matrix_comparison": [
+      {
+        "size": "50x50",
+        "educational_ms": 3.398,
+        "scipy_ms": 0.329,
+        "speedup": 10.3,
+        "cost_diff": 0.0
+      },
+      {
+        "size": "100x100",
+        "educational_ms": 16.684,
+        "scipy_ms": 1.168,
+        "speedup": 14.3,
+        "cost_diff": 0.0
+      },
+      {
+        "size": "250x250",
+        "educational_ms": 121.217,
+        "scipy_ms": 6.897,
+        "speedup": 17.6,
+        "cost_diff": 0.0
+      }
+    ],
+    "des_5000_accelerated_hungarian": {
+      "orders_generated": 5796,
+      "orders_delivered": 2996,
+      "completion_rate_eligible": 0.5313,
+      "events_processed": 20600,
+      "wall_clock_ms": 13767.156,
+      "events_per_sec": 1496.3,
+      "hungarian_invocations": 105,
+      "hungarian_ms": 12374.16,
+      "peak_memory_kib": 5418.43,
+      "phase10_baseline_wall_ms": 8819886.662
+    }
+  },
+  "ortools_optimization": {
+    "orders_generated": 566,
+    "orders_delivered": 476,
+    "completion_rate_eligible": 0.8623,
+    "mean_delivery_mins": 31.484,
+    "mean_delivery_quality": 0.7455,
+    "quality_violations": 67,
+    "ortools_invocations": 55,
+    "ortools_ms": 14396.41,
+    "ortools_fallback_count": 10,
+    "wall_clock_ms": 18415.851,
+    "phase10_baseline_wall_ms": 36381.698
+  },
+  "api_scalability": [
+    {
+      "category": "lightweight_read",
+      "path": "/health/live",
+      "concurrency": 20,
+      "requests": 60,
+      "rps": 356.7,
+      "errors": 0,
+      "median_ms": 37.282,
+      "p95_ms": 88.166,
+      "p99_ms": 99.944
+    },
+    {
+      "category": "postgres_query",
+      "path": "/des/runs?limit=10",
+      "concurrency": 10,
+      "requests": 30,
+      "rps": 170.4,
+      "errors": 0,
+      "median_ms": 47.965,
+      "p95_ms": 93.733,
+      "p99_ms": 101.891
+    },
+    {
+      "category": "routing_compute",
+      "path": "/routing/compute",
+      "concurrency": 5,
+      "requests": 15,
+      "rps": 302.4,
+      "errors": 0,
+      "median_ms": 11.376,
+      "p95_ms": 25.58,
+      "p99_ms": 25.58
+    },
+    {
+      "category": "ml_inference",
+      "path": "/ml/predict-eta",
+      "concurrency": 5,
+      "requests": 15,
+      "rps": 7.9,
+      "errors": 14,
+      "median_ms": 267.126,
+      "p95_ms": 1895.645,
+      "p99_ms": 1895.645
+    },
+    {
+      "category": "allocation_preview",
+      "path": "/allocation/preview",
+      "concurrency": 5,
+      "requests": 15,
+      "rps": 244.9,
+      "errors": 0,
+      "median_ms": 9.777,
+      "p95_ms": 41.159,
+      "p99_ms": 41.159
+    },
+    {
+      "category": "batching_preview",
+      "path": "/batching/preview",
+      "concurrency": 5,
+      "requests": 15,
+      "rps": 309.7,
+      "errors": 0,
+      "median_ms": 13.317,
+      "p95_ms": 23.672,
+      "p99_ms": 23.672
+    }
+  ],
+  "ws_sustained_delivery": [
+    {
+      "target_clients": 10,
+      "connected_and_received_initial": 10,
+      "errors": 0,
+      "connect_and_deliver_ms": 26.78
+    },
+    {
+      "target_clients": 25,
+      "connected_and_received_initial": 25,
+      "errors": 0,
+      "connect_and_deliver_ms": 43.88
+    },
+    {
+      "target_clients": 50,
+      "connected_and_received_initial": 50,
+      "errors": 0,
+      "connect_and_deliver_ms": 118.03
+    },
+    {
+      "target_clients": 100,
+      "connected_and_received_initial": 100,
+      "errors": 0,
+      "connect_and_deliver_ms": 184.4
+    }
+  ]
+}
