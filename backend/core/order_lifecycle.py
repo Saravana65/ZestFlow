@@ -204,28 +204,23 @@ class CustomerLifecycleOrchestrator:
             with start_span("order_lifecycle.ml_predict", {"order_id": order_id}):
                 t_ml = time.perf_counter()
                 ml_inference_service.load()
-                prep_res = ml_inference_service.predict_prep(
-                    restaurant_id=restaurant_id,
-                    item_count=1,
-                    kitchen_load=0.45,
-                    hour_of_day=13,
-                    day_of_week=2,
-                )
-                eta_res = ml_inference_service.predict_eta(
-                    distance_km=2.8,
-                    est_prep_mins=float(prep_res.get("predicted_prep_mins", 12.0)),
-                    food_category=food_cat,
-                    hour_of_day=13,
-                    traffic_factor=1.15,
-                    weather_severity=0.1,
+                ml_res = ml_inference_service.predict_single(
+                    {
+                        "road_distance_km": 2.8,
+                        "estimated_prep_mins": 12.0,
+                        "food_category": food_cat,
+                        "hour_of_day": 13,
+                        "traffic_factor": 1.15,
+                        "weather_severity": 0.1,
+                    }
                 )
                 metrics_registry.record_ml_prediction(
-                    str(eta_res.get("model_used", "rule_based")),
+                    str(getattr(ml_res, "prediction_source", "rule_based")),
                     (time.perf_counter() - t_ml) * 1000.0,
-                    batch_size=2,
+                    batch_size=1,
                 )
-            pred_prep = float(prep_res.get("predicted_prep_mins", 12.0))
-            pred_eta = float(eta_res.get("predicted_eta_mins", 20.0))
+            pred_prep = float(getattr(ml_res, "predicted_prep_mins", 12.0))
+            pred_eta = float(getattr(ml_res, "predicted_eta_mins", 20.0))
             trace.append({"step": "4_5_ml_prep_eta", "prep_mins": pred_prep, "eta_mins": pred_eta})
 
             active_peers = [
