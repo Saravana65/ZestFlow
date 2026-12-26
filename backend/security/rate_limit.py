@@ -102,3 +102,65 @@ def classify_request_policy(path: str) -> RateLimitPolicy:
     if path.startswith("/des"):
         return DEFAULT_POLICIES["des"]
     return DEFAULT_POLICIES["general"]
+
+
+_LUA_SLIDING_WINDOW = """
+local key = KEYS[1]
+local now_ms = tonumber(ARGV[1])
+local window_ms = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+local cutoff = now_ms - window_ms
+redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
+local count = redis.call('ZCARD', key)
+if count >= limit then
+  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+  local retry_ms = window_ms
+  if oldest[2] ~= nil then
+    retry_ms = math.max(1000, tonumber(oldest[2]) + window_ms - now_ms)
+  end
+  return {0, 0, math.ceil(retry_ms / 1000)}
+end
+redis.call('ZADD', key, now_ms, member)
+redis.call('PEXPIRE', key, window_ms + 1000)
+return {1, math.max(0, limit - (count + 1)), 0}
+"""
+
+
+class RedisRateLimiterBackend(RateLimiterBackend):
+    """Atomic Redis sliding-window rate limiter with tight in-memory outage fallback."""
+
+    is_distributed: bool = True
+
+    def __init__(self, redis_service: object) -> None:
+        self.redis_service = redis_service
+        self._fallback = InMemorySlidingWindowRateLimiter()
+        self.outage_fallback_count: int = 0
+        self._seq: int = 0
+
+    def check(self, key: str, policy: RateLimitPolicy) -> RateLimitDecision:
+        return self._fallback.check(key, policy)
+
+    async def check_async(self, key: str, policy: RateLimitPolicy) -> RateLimitDecision:
+        client = getattr(self.redis_service, "client", None)
+        if not getattr(self.redis_service, "enabled", False) or client is None:
+            self.outage_fallback_count += 1
+            tight_policy = RateLimitPolicy(policy.name, max(1, policy.max_requests // 2), policy.window_seconds)
+            return self._fallback.check(key, tight_policy)
+        try:
+            self._seq += 1
+            now_ms = int(time.time() * 1000)
+            rkey = self.redis_service.key("ratelimit", policy.name, key)
+            member = f"{now_ms}:{self._seq}"
+            res = await client.eval(_LUA_SLIDING_WINDOW, 1, rkey, now_ms, policy.window_seconds * 1000, policy.max_requests, member)
+            allowed = bool(int(res[0]) == 1)
+            remaining = int(res[1])
+            retry_after = int(res[2])
+            return RateLimitDecision(allowed=allowed, limit=policy.max_requests, remaining=remaining, retry_after_seconds=retry_after)
+        except Exception:
+            self.outage_fallback_count += 1
+            tight_policy = RateLimitPolicy(policy.name, max(1, policy.max_requests // 2), policy.window_seconds)
+            return self._fallback.check(key, tight_policy)
+
+    def reset(self) -> None:
+        self._fallback.reset()

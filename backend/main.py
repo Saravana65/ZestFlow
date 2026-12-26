@@ -330,20 +330,59 @@ engine = SimulationEngine(
     ),
 )
 from config import settings, validate_production_settings
+from database.auth_repository import AuthRepository
 from security.auth import AuthContext, AuthService, Role, ROLE_PERMISSIONS, build_auth_dependency
 from security.observability import metrics_registry
-from security.rate_limit import InMemorySlidingWindowRateLimiter, classify_request_policy
+from security.rate_limit import InMemorySlidingWindowRateLimiter, RedisRateLimiterBackend, classify_request_policy
+from services.redis_client import RedisService
+from services.sim_coordinator import SimCoordinator
 
 validate_production_settings(settings)
+auth_repo = AuthRepository()
 auth_service = AuthService(
     secret_key=settings.jwt_secret_key,
     environment=settings.environment,
     access_ttl_seconds=settings.jwt_access_ttl_seconds,
     refresh_ttl_seconds=settings.jwt_refresh_ttl_seconds,
 )
-rate_limiter = InMemorySlidingWindowRateLimiter()
+redis_service = RedisService(
+    redis_url=settings.redis_url,
+    environment=settings.environment,
+    enabled=settings.redis_enabled,
+    socket_timeout=settings.redis_socket_timeout_seconds,
+)
+sim_coordinator = SimCoordinator(
+    replica_id=settings.replica_id,
+    redis_service=redis_service,
+    pg_engine_manager=pg_engine_manager,
+)
+rate_limiter = (
+    RedisRateLimiterBackend(redis_service)
+    if settings.redis_enabled
+    else InMemorySlidingWindowRateLimiter()
+)
+_ml_semaphore = asyncio.Semaphore(4)
 _require_any_auth = build_auth_dependency(lambda: auth_service, required=True)
 _optional_auth = build_auth_dependency(lambda: auth_service, required=False)
+
+
+async def _authorize_operational_request(
+    request: Request,
+    allowed_roles: tuple[Role, ...],
+) -> Optional[AuthContext]:
+    auth_hdr = request.headers.get("authorization")
+    if auth_hdr and auth_hdr.lower().startswith("bearer "):
+        tok = auth_hdr.split(" ", 1)[1].strip()
+        ctx = await auth_service.verify_access_token_async(tok, pg_engine_manager, auth_repo)
+        if ctx.role not in allowed_roles and ctx.role != Role.ENGINEERING_ADMIN:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Role {ctx.role.value} is not permitted")
+        return ctx
+    admin_hdr = request.headers.get("x-admin-key")
+    if admin_hdr and settings.admin_api_key and hmac.compare_digest(admin_hdr.strip(), settings.admin_api_key):
+        return None
+    if settings.auth_enforced:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    return None
 
 manager = ConnectionManager(
     send_timeout_seconds=settings.websocket_send_timeout_seconds,
@@ -434,6 +473,12 @@ async def lifespan(_: FastAPI):
     await cache_manager.initialize()
     await review_repository.initialize()
     await schedule_repository.initialize()
+    await redis_service.initialize()
+    await auth_service.seed_dev_users_pg(pg_engine_manager, auth_repo)
+    from core.ml_inference import ml_inference_service
+    ml_inference_service.load()
+    manager.attach_redis(redis_service, settings.replica_id, redis_service.key("events", "ws"))
+    await manager.start_pubsub_listener()
     task = _ensure_single_simulation_task()
     env_task = _ensure_single_env_task()
     try:
@@ -445,6 +490,7 @@ async def lifespan(_: FastAPI):
                 with suppress(asyncio.CancelledError):
                     await t
         await manager.close_all()
+        await redis_service.close()
         await tomtom_provider.aclose()
         await weather_provider.aclose()
         await gemini_client.aclose()
@@ -483,7 +529,10 @@ async def _phase11a_security_and_observability_middleware(request: Request, call
     if settings.rate_limit_enabled:
         client_host = request.client.host if request.client else "unknown"
         policy = classify_request_policy(request.url.path)
-        decision = rate_limiter.check(client_host, policy)
+        if isinstance(rate_limiter, RedisRateLimiterBackend):
+            decision = await rate_limiter.check_async(client_host, policy)
+        else:
+            decision = rate_limiter.check(client_host, policy)
         if not decision.allowed:
             metrics_registry.record_rate_limit(policy.name)
             return JSONResponse(
@@ -2299,7 +2348,8 @@ async def get_routing_graph_info():
 
 
 @app.post("/routing/compute")
-async def compute_phase3_route(payload: dict[str, Any]):
+async def compute_phase3_route(payload: dict[str, Any], request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from core.advanced_routing import (
         ALTIndex,
         RoutingObjective,
@@ -2539,7 +2589,8 @@ async def allocation_preview(payload: dict[str, Any]):
 
 
 @app.post("/allocation/execute")
-async def allocation_execute(payload: dict[str, Any]):
+async def allocation_execute(payload: dict[str, Any], request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from database.allocation_repository import AllocationRepository, DuplicateActiveAssignmentError
 
     _, _, _, _, res = _run_allocation_from_payload(payload)
@@ -2720,7 +2771,8 @@ async def batching_preview(payload: dict[str, Any]):
 
 
 @app.post("/batching/execute")
-async def batching_execute(payload: dict[str, Any]):
+async def batching_execute(payload: dict[str, Any], request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from database.batching_repository import BatchingRepository, DuplicateBatchAssignmentError
 
     res = await asyncio.to_thread(_run_batching_sync, payload)
@@ -2837,7 +2889,8 @@ async def quality_assess_preview(payload: dict[str, Any]):
 
 
 @app.post("/quality/assess-execute")
-async def quality_assess_execute(payload: dict[str, Any]):
+async def quality_assess_execute(payload: dict[str, Any], request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from database.quality_repository import QualityRepository
 
     try:
@@ -2991,17 +3044,30 @@ class MLPredictBatchRequest(_PydanticBaseModel):
 
 
 @app.post("/ml/predict-eta")
-async def ml_predict_eta(req: MLPredictETARequest):
+async def ml_predict_eta(req: MLPredictETARequest, request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from dataclasses import asdict
     from core.ml_inference import ETAPredictionMode, ml_inference_service
     from database.ml_repository import MLRepository
 
     feat = req.model_dump(exclude={"order_id", "mode", "persist"})
     mode = ETAPredictionMode(req.mode)
-    res = await asyncio.to_thread(ml_inference_service.predict_single, feat, mode=mode)
+    cache_k = None
+    if not req.persist and redis_service.enabled:
+        cache_k = redis_service.cache_key("eta", "v1", {"mode": req.mode, **feat})
+        cached = await redis_service.get_json(cache_k)
+        if cached is not None:
+            cached["cache_hit"] = True
+            return cached
+
+    async with _ml_semaphore:
+        res = await asyncio.to_thread(ml_inference_service.predict_single, feat, mode=mode)
     out = asdict(res)
     out["order_id"] = req.order_id
     out["persisted"] = False
+    out["cache_hit"] = False
+    if cache_k is not None:
+        await redis_service.set_json(cache_k, out, ttl_seconds=settings.redis_cache_ttl_seconds)
 
     if req.persist and pg_engine_manager is not None:
         repo = MLRepository(pg_engine_manager.engine)
@@ -3165,7 +3231,8 @@ async def des_list_scenarios():
 
 
 @app.post("/des/run")
-async def des_run_simulation(req: DESRunRequest):
+async def des_run_simulation(req: DESRunRequest, request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from dataclasses import asdict
     import uuid
     from core.des_simulator import (
@@ -3221,7 +3288,8 @@ async def des_run_simulation(req: DESRunRequest):
 
 
 @app.post("/des/compare")
-async def des_compare_strategies(req: DESCompareRequest):
+async def des_compare_strategies(req: DESCompareRequest, request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from core.des_simulator import SCENARIO_LIBRARY, DispatchStrategy, run_monte_carlo_comparison
 
     if req.scenario_id not in SCENARIO_LIBRARY:
@@ -3238,7 +3306,8 @@ async def des_compare_strategies(req: DESCompareRequest):
 
 
 @app.get("/des/runs")
-async def des_list_runs(limit: int = Query(default=20, ge=1, le=100)):
+async def des_list_runs(request: Request, limit: int = Query(default=20, ge=1, le=100)):
+    await _authorize_operational_request(request, (Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from database.des_repository import DESRepository
 
     if pg_engine_manager is None:
@@ -3296,20 +3365,30 @@ async def des_system_health():
         except Exception:
             pg_ok = False
 
+    redis_ok = await redis_service.ping() if redis_service.enabled else False
     return {
         "api_status": "ok",
+        "replica_id": settings.replica_id,
+        "uptime_seconds": round(time.time() - metrics_registry.start_time, 2),
         "database_backend": "postgresql" if pg_engine_manager is not None else "sqlite",
         "postgres_connected": pg_ok,
+        "redis_enabled": redis_service.enabled,
+        "redis_connected": redis_ok,
+        "cache_hits": redis_service.cache_hits,
+        "cache_misses": redis_service.cache_misses,
+        "cache_errors": redis_service.cache_errors,
+        "pubsub_published": redis_service.pubsub_published,
+        "rate_limiter_distributed": getattr(rate_limiter, "is_distributed", False),
+        "rate_limit_outage_fallbacks": getattr(rate_limiter, "outage_fallback_count", 0),
         "ml": ml_inference_service.health_summary(),
         "websocket_clients": len(getattr(manager, "active_connections", [])),
         "active_des_runs": len(_ACTIVE_DES_SIMS),
-        "redis_enabled": False,
-        "redis_decision": "deferred_in_process_ttl_cache_sufficient",
     }
 
 
 @app.post("/des/start")
-async def des_start_background_simulation(req: DESRunRequest):
+async def des_start_background_simulation(req: DESRunRequest, request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from dataclasses import asdict
     import uuid
     from core.des_simulator import SCENARIO_LIBRARY, DiscreteEventSimulator, DispatchStrategy, ScenarioConfig, SimLifecycleState
@@ -3334,6 +3413,14 @@ async def des_start_background_simulation(req: DESRunRequest):
     sim = DiscreteEventSimulator(cfg, strategy=strat, record_events=True, speed_multiplier=req.speed_multiplier)
     sim.initialize_once()
     _ACTIVE_DES_SIMS[run_id] = sim
+    await sim_coordinator.register_job(
+        run_id=run_id,
+        scenario_id=cfg.scenario_id,
+        strategy=strat.value,
+        seed=cfg.seed,
+        status=sim.lifecycle_state.value,
+        idempotency_key=request.headers.get("idempotency-key"),
+    )
 
     async def _bg_runner() -> None:
         try:
@@ -3357,21 +3444,26 @@ async def des_start_background_simulation(req: DESRunRequest):
                     metrics=metrics,
                     events=sim.event_log,
                 )
+            await sim_coordinator.update_status(run_id, sim.lifecycle_state.value)
             await manager.broadcast({"type": "des_simulation_completed", "run_id": run_id, **sim.status_snapshot()})
         except Exception as exc:
             sim.lifecycle_state = SimLifecycleState.FAILED
+            await sim_coordinator.update_status(run_id, SimLifecycleState.FAILED.value)
             await manager.broadcast({"type": "des_simulation_failed", "run_id": run_id, "error": str(exc)})
 
     asyncio.create_task(_bg_runner())
-    return {"run_id": run_id, "status": sim.status_snapshot()}
+    return {"run_id": run_id, "owner_replica": settings.replica_id, "status": sim.status_snapshot()}
 
 
 @app.get("/des/runs/{run_id}/status")
 async def des_run_status(run_id: str):
     sim = _ACTIVE_DES_SIMS.get(run_id)
-    if sim is None:
-        raise HTTPException(status_code=404, detail=f"No active simulation for run_id: {run_id}")
-    return {"run_id": run_id, **sim.status_snapshot()}
+    if sim is not None:
+        return {"run_id": run_id, "owner_replica": settings.replica_id, **sim.status_snapshot()}
+    coord = await sim_coordinator.get_status(run_id)
+    if coord is not None:
+        return {"run_id": run_id, "cross_instance": True, **coord}
+    raise HTTPException(status_code=404, detail=f"No active simulation for run_id: {run_id}")
 
 
 @app.post("/des/runs/{run_id}/pause")
@@ -3415,7 +3507,8 @@ async def des_cancel_run(run_id: str):
 
 
 @app.get("/des/benchmarks")
-async def des_phase10_benchmarks():
+async def des_phase10_benchmarks(request: Request):
+    await _authorize_operational_request(request, (Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     import json
     from pathlib import Path
 
@@ -3447,12 +3540,12 @@ class AuthLogoutRequest(_PydanticBaseModel):
 
 @app.post("/auth/login")
 async def auth_login(payload: AuthLoginRequest):
-    return auth_service.authenticate(payload.email, payload.password)
+    return await auth_service.authenticate_async(payload.email, payload.password, pg_engine_manager, auth_repo)
 
 
 @app.post("/auth/refresh")
 async def auth_refresh(payload: AuthRefreshRequest):
-    return auth_service.refresh(payload.refresh_token)
+    return await auth_service.refresh_async(payload.refresh_token, pg_engine_manager, auth_repo)
 
 
 @app.post("/auth/logout")
@@ -3463,12 +3556,21 @@ async def auth_logout(
     access_tok = None
     if authorization and authorization.lower().startswith("bearer "):
         access_tok = authorization.split(" ", 1)[1].strip()
-    auth_service.logout(access_token=access_tok, refresh_token=payload.refresh_token)
+    await auth_service.logout_async(
+        access_token=access_tok,
+        refresh_token=payload.refresh_token,
+        pg_engine_manager=pg_engine_manager,
+        auth_repo=auth_repo,
+    )
     return {"status": "logged_out"}
 
 
 @app.get("/auth/me")
-async def auth_me(ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
+async def auth_me(authorization: Optional[str] = Header(default=None)):
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    tok = authorization.split(" ", 1)[1].strip()
+    ctx = await auth_service.verify_access_token_async(tok, pg_engine_manager, auth_repo)
     return {
         "user_id": ctx.user_id,
         "role": ctx.role.value,
@@ -3512,11 +3614,15 @@ async def health_ready():
                 await session.execute(__import__("sqlalchemy").text("SELECT 1"))
         except Exception:
             db_ok = False
+    redis_ok = await redis_service.ping() if redis_service.enabled else True
     if not db_ok:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database unavailable")
     return {
-        "status": "ready",
+        "status": "ready" if redis_ok else "degraded",
+        "replica_id": settings.replica_id,
         "database_backend": "postgresql" if pg_engine_manager is not None else "sqlite",
+        "redis_enabled": redis_service.enabled,
+        "redis_connected": await redis_service.ping() if redis_service.enabled else False,
         "environment": settings.environment,
     }
 

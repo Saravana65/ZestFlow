@@ -19,3 +19,4 @@ scipy
 scikit-learn
 xgboost
 joblib
+redis[hiredis]

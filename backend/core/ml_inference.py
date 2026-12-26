@@ -6,6 +6,7 @@ from enum import Enum
 import json
 import math
 from pathlib import Path
+import threading
 import time
 from typing import Any, Optional
 
@@ -48,6 +49,7 @@ class MLInferenceService:
 
     def __init__(self, artifact_dir: Path | None = None) -> None:
         self.artifact_dir = artifact_dir or DEFAULT_ARTIFACT_DIR
+        self._load_lock = threading.Lock()
         self._loaded = False
         self._registry: dict[str, Any] = {}
         self._prep = None
@@ -76,34 +78,39 @@ class MLInferenceService:
     def load(self, force: bool = False) -> bool:
         if self._loaded and not force:
             return self._load_error is None
-        self._loaded = True
-        reg_path = self.artifact_dir / "registry.json"
-        if not reg_path.exists():
-            self._load_error = "registry.json not found; using rule-based fallback"
-            return False
-        try:
-            self._registry = json.loads(reg_path.read_text(encoding="utf-8"))
-            self._prep = joblib.load(self._verify_artifact("preprocessor"))
-            self._rf_eta = joblib.load(self._verify_artifact("rf_eta"))
+        with self._load_lock:
+            if self._loaded and not force:
+                return self._load_error is None
+            reg_path = self.artifact_dir / "registry.json"
+            if not reg_path.exists():
+                self._load_error = "registry.json not found; using rule-based fallback"
+                self._loaded = True
+                return False
+            try:
+                self._registry = json.loads(reg_path.read_text(encoding="utf-8"))
+                self._prep = joblib.load(self._verify_artifact("preprocessor"))
+                self._rf_eta = joblib.load(self._verify_artifact("rf_eta"))
 
-            xgb_eta = xgb.XGBRegressor()
-            xgb_eta.load_model(self._verify_artifact("xgb_eta"))
-            self._xgb_eta = xgb_eta
+                xgb_eta = xgb.XGBRegressor()
+                xgb_eta.load_model(self._verify_artifact("xgb_eta"))
+                self._xgb_eta = xgb_eta
 
-            xgb_prep = xgb.XGBRegressor()
-            xgb_prep.load_model(self._verify_artifact("xgb_prep"))
-            self._xgb_prep = xgb_prep
+                xgb_prep = xgb.XGBRegressor()
+                xgb_prep.load_model(self._verify_artifact("xgb_prep"))
+                self._xgb_prep = xgb_prep
 
-            xgb_delay = xgb.XGBClassifier()
-            xgb_delay.load_model(self._verify_artifact("xgb_delay"))
-            self._xgb_delay = xgb_delay
+                xgb_delay = xgb.XGBClassifier()
+                xgb_delay.load_model(self._verify_artifact("xgb_delay"))
+                self._xgb_delay = xgb_delay
 
-            self._load_error = None
-            return True
-        except Exception as exc:
-            self._load_error = str(exc)
-            self._prep = None
-            return False
+                self._load_error = None
+                self._loaded = True
+                return True
+            except Exception as exc:
+                self._load_error = str(exc)
+                self._prep = None
+                self._loaded = True
+                return False
 
     @staticmethod
     def _rule_based_eta(row: dict[str, Any]) -> float:

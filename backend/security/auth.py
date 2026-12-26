@@ -328,6 +328,103 @@ class AuthService:
             auth_method="jwt",
         )
 
+    async def seed_dev_users_pg(self, pg_engine_manager: Any, auth_repo: Any) -> None:
+        if pg_engine_manager is None or self.environment not in ("development", "testing"):
+            return
+        async with pg_engine_manager.session() as session:
+            for user in self._users_by_id.values():
+                await auth_repo.upsert_user(
+                    session,
+                    user_id=user.user_id,
+                    email=user.email,
+                    password_hash=user.password_hash,
+                    role=user.role.value,
+                    entity_id=user.entity_id,
+                )
+
+    async def authenticate_async(self, email: str, password: str, pg_engine_manager: Any = None, auth_repo: Any = None) -> dict[str, Any]:
+        if pg_engine_manager is None or auth_repo is None:
+            return self.authenticate(email, password)
+        norm_email = email.strip().lower()
+        async with pg_engine_manager.session() as session:
+            row = await auth_repo.get_user_by_email(session, norm_email)
+            if row is None:
+                verify_password(password, "scrypt$16384$8$1$" + ("00" * 16) + "$" + ("00" * 32))
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+            if not row["is_active"] or not verify_password(password, row["password_hash"]):
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+            user = UserRecord(
+                user_id=row["user_id"],
+                email=row["email"],
+                password_hash=row["password_hash"],
+                role=Role(row["role"]),
+                entity_id=row["entity_id"],
+                is_active=bool(row["is_active"]),
+            )
+            pair = self._issue_token_pair(user)
+            p_ref = decode_jwt_token(pair["refresh_token"], secret_key=self.secret_key, expected_type="refresh")
+            await auth_repo.create_refresh_token(session, jti=str(p_ref["jti"]), user_id=user.user_id, expires_at=int(p_ref["exp"]))
+            return pair
+
+    async def refresh_async(self, refresh_token: str, pg_engine_manager: Any = None, auth_repo: Any = None) -> dict[str, Any]:
+        if pg_engine_manager is None or auth_repo is None:
+            return self.refresh(refresh_token)
+        try:
+            payload = decode_jwt_token(refresh_token, secret_key=self.secret_key, expected_type="refresh")
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+        old_jti = str(payload.get("jti", ""))
+        new_jti = uuid.uuid4().hex
+        new_exp = int(datetime.now(timezone.utc).timestamp()) + self.refresh_ttl_seconds
+        async with pg_engine_manager.session() as session:
+            uid = await auth_repo.rotate_refresh_token(session, old_jti=old_jti, new_jti=new_jti, new_expires_at=new_exp)
+            if uid is None:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token revoked or unknown")
+            row = await auth_repo.get_user_by_id(session, uid)
+            if row is None or not row["is_active"]:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account inactive")
+            role = Role(row["role"])
+            access_tok, _, access_exp = create_jwt_token(
+                subject=uid, role=role, secret_key=self.secret_key, token_type="access", ttl_seconds=self.access_ttl_seconds, entity_id=row["entity_id"]
+            )
+            refresh_tok, _, _ = create_jwt_token(
+                subject=uid, role=role, secret_key=self.secret_key, token_type="refresh", ttl_seconds=self.refresh_ttl_seconds, entity_id=row["entity_id"], jti=new_jti
+            )
+            return {
+                "access_token": access_tok,
+                "refresh_token": refresh_tok,
+                "token_type": "bearer",
+                "expires_in": self.access_ttl_seconds,
+                "expires_at": access_exp,
+                "user": {"user_id": uid, "email": row["email"], "role": role.value, "entity_id": row["entity_id"]},
+            }
+
+    async def logout_async(self, *, access_token: str | None = None, refresh_token: str | None = None, pg_engine_manager: Any = None, auth_repo: Any = None) -> None:
+        self.logout(access_token=access_token, refresh_token=refresh_token)
+        if pg_engine_manager is None or auth_repo is None:
+            return
+        async with pg_engine_manager.session() as session:
+            if access_token:
+                try:
+                    p = decode_jwt_token(access_token, secret_key=self.secret_key, expected_type="access")
+                    await auth_repo.revoke_access_token(session, jti=str(p.get("jti", "")), expires_at=int(p.get("exp", 0)))
+                except ValueError:
+                    pass
+            if refresh_token:
+                try:
+                    p = decode_jwt_token(refresh_token, secret_key=self.secret_key, expected_type="refresh")
+                    await auth_repo.revoke_refresh_token(session, str(p.get("jti", "")))
+                except ValueError:
+                    pass
+
+    async def verify_access_token_async(self, token: str, pg_engine_manager: Any = None, auth_repo: Any = None) -> AuthContext:
+        ctx = self.verify_access_token(token)
+        if pg_engine_manager is not None and auth_repo is not None:
+            async with pg_engine_manager.session() as session:
+                if await auth_repo.is_access_token_revoked(session, ctx.jti):
+                    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Access token revoked")
+        return ctx
+
 
 def build_auth_dependency(get_auth_service: Callable[[], AuthService], *, allowed_roles: tuple[Role, ...] | None = None, required: bool = True):
     """Create a FastAPI dependency enforcing JWT/RBAC authorization."""

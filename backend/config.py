@@ -136,6 +136,11 @@ class Settings:
     ws_max_connections: int = 200
     ws_max_message_bytes: int = 65_536
     debug: bool = False
+    redis_enabled: bool = False
+    redis_url: str = ""
+    redis_socket_timeout_seconds: float = 2.0
+    redis_cache_ttl_seconds: int = 300
+    replica_id: str = "replica-local"
     timezone: tzinfo = IST_TZ
 
     @property
@@ -292,6 +297,11 @@ def load_settings() -> Settings:
         ws_max_connections=max(10, int(os.getenv("WS_MAX_CONNECTIONS", "200"))),
         ws_max_message_bytes=max(1024, int(os.getenv("WS_MAX_MESSAGE_BYTES", "65536"))),
         debug=_parse_bool(os.getenv("ZESTFLOW_DEBUG"), False),
+        redis_enabled=_parse_bool(os.getenv("REDIS_ENABLED"), bool(os.getenv("REDIS_URL", "").strip())),
+        redis_url=os.getenv("REDIS_URL", "").strip(),
+        redis_socket_timeout_seconds=max(0.2, float(os.getenv("REDIS_SOCKET_TIMEOUT_SECONDS", "2.0"))),
+        redis_cache_ttl_seconds=max(10, int(os.getenv("REDIS_CACHE_TTL_SECONDS", "300"))),
+        replica_id=(os.getenv("REPLICA_ID", "").strip() or os.getenv("HOSTNAME", "replica-local").strip() or "replica-local"),
     )
 
 

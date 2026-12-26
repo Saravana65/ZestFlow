@@ -79,6 +79,18 @@ export function CommandCentrePage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Phase 11B Session Authentication state (no embedded credentials)
+  const [authToken, setAuthToken] = useState<string | null>(() => sessionStorage.getItem('zf_access_token'));
+  const [refreshToken, setRefreshToken] = useState<string | null>(() => sessionStorage.getItem('zf_refresh_token'));
+  const [authUser, setAuthUser] = useState<{ email: string; role: string } | null>(() => {
+    const raw = sessionStorage.getItem('zf_auth_user');
+    return raw ? (JSON.parse(raw) as { email: string; role: string }) : null;
+  });
+  const [showLogin, setShowLogin] = useState(false);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+
   // Live WebSocket state
   const [wsConnected, setWsConnected] = useState(false);
   const [wsMessages, setWsMessages] = useState<Array<{ id: string; type: string; summary: string }>>([]);
@@ -109,17 +121,90 @@ export function CommandCentrePage() {
   const [mlCategory, setMlCategory] = useState('PIZZA');
   const [mlPred, setMlPred] = useState<Record<string, unknown> | null>(null);
 
+  const authFetch = useCallback(
+    async (url: string, init: RequestInit = {}): Promise<Response> => {
+      const headers = new Headers(init.headers);
+      if (authToken) headers.set('Authorization', `Bearer ${authToken}`);
+      let res = await fetch(url, { ...init, headers });
+      if (res.status === 401 && refreshToken) {
+        const rRes = await fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+        if (rRes.ok) {
+          const rj = (await rRes.json()) as { access_token: string; refresh_token: string; user: { email: string; role: string } };
+          setAuthToken(rj.access_token);
+          setRefreshToken(rj.refresh_token);
+          setAuthUser(rj.user);
+          sessionStorage.setItem('zf_access_token', rj.access_token);
+          sessionStorage.setItem('zf_refresh_token', rj.refresh_token);
+          sessionStorage.setItem('zf_auth_user', JSON.stringify(rj.user));
+          headers.set('Authorization', `Bearer ${rj.access_token}`);
+          res = await fetch(url, { ...init, headers });
+        }
+      }
+      return res;
+    },
+    [authToken, refreshToken],
+  );
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    try {
+      const res = await fetch(`${API_BASE}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+      });
+      if (!res.ok) {
+        setAuthError('Invalid credentials');
+        return;
+      }
+      const data = (await res.json()) as { access_token: string; refresh_token: string; user: { email: string; role: string } };
+      setAuthToken(data.access_token);
+      setRefreshToken(data.refresh_token);
+      setAuthUser(data.user);
+      sessionStorage.setItem('zf_access_token', data.access_token);
+      sessionStorage.setItem('zf_refresh_token', data.refresh_token);
+      sessionStorage.setItem('zf_auth_user', JSON.stringify(data.user));
+      setLoginPassword('');
+      setShowLogin(false);
+    } catch {
+      setAuthError('Authentication service unreachable');
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await authFetch(`${API_BASE}/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+    } catch {
+      // ignore network error on logout
+    }
+    setAuthToken(null);
+    setRefreshToken(null);
+    setAuthUser(null);
+    sessionStorage.removeItem('zf_access_token');
+    sessionStorage.removeItem('zf_refresh_token');
+    sessionStorage.removeItem('zf_auth_user');
+  };
+
   const loadDashboardData = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
       const [hRes, sRes, rRes, mRes, qRes, bRes] = await Promise.all([
-        fetch(`${API_BASE}/des/health`),
-        fetch(`${API_BASE}/des/scenarios`),
-        fetch(`${API_BASE}/des/runs?limit=15`),
-        fetch(`${API_BASE}/ml/models/comparison`),
-        fetch(`${API_BASE}/quality/profiles`),
-        fetch(`${API_BASE}/des/benchmarks`),
+        authFetch(`${API_BASE}/des/health`),
+        authFetch(`${API_BASE}/des/scenarios`),
+        authFetch(`${API_BASE}/des/runs?limit=15`),
+        authFetch(`${API_BASE}/ml/models/comparison`),
+        authFetch(`${API_BASE}/quality/profiles`),
+        authFetch(`${API_BASE}/des/benchmarks`),
       ]);
       if (hRes.ok) setHealth(await hRes.json());
       if (sRes.ok) {
@@ -144,7 +229,7 @@ export function CommandCentrePage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [authFetch]);
 
   useEffect(() => {
     void loadDashboardData();
@@ -155,7 +240,8 @@ export function CommandCentrePage() {
     let ws: WebSocket | null = null;
     let alive = true;
     try {
-      ws = new WebSocket(`${WS_BASE}/ws/simulation`);
+      const wsUrl = authToken ? `${WS_BASE}/ws/simulation?token=${encodeURIComponent(authToken)}` : `${WS_BASE}/ws/simulation`;
+      ws = new WebSocket(wsUrl);
       ws.onopen = () => {
         if (alive) setWsConnected(true);
       };
@@ -400,8 +486,34 @@ export function CommandCentrePage() {
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
+          {authUser ? (
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20"
+            >
+              {authUser.role} • Logout
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowLogin((v) => !v)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              Sign In
+            </button>
+          )}
         </div>
       </header>
+
+      {showLogin && (
+        <form onSubmit={(e) => void handleLoginSubmit(e)} className="border-b border-slate-800 bg-slate-900/90 px-6 py-3 flex flex-wrap items-center gap-3">
+          <input type="email" required placeholder="Operator email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100" />
+          <input type="password" required placeholder="Password" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100" />
+          <button type="submit" className="rounded bg-cyan-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-cyan-400">Login</button>
+          {authError && <span className="text-xs text-rose-400">{authError}</span>}
+        </form>
+      )}
 
       <nav aria-label="Command Centre Sections" className="flex flex-wrap gap-1 border-b border-slate-800 bg-slate-900/50 px-6 py-2">
         {(
@@ -844,24 +956,36 @@ export function CommandCentrePage() {
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
                 <Server className="h-4 w-4 text-emerald-400" />
-                System Observability &amp; Cache Decision
+                Distributed System Observability
               </h2>
               <div className="space-y-2 text-xs">
+                <div className="flex justify-between border-b border-slate-800/70 py-1.5">
+                  <span className="text-slate-400">Replica ID &amp; Uptime</span>
+                  <span className="font-mono text-slate-200">{String(health?.replica_id || 'replica-local')} ({String(health?.uptime_seconds ?? 0)}s)</span>
+                </div>
                 <div className="flex justify-between border-b border-slate-800/70 py-1.5">
                   <span className="text-slate-400">API &amp; PostgreSQL</span>
                   <span className="inline-flex items-center gap-1 text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" /> {String(health?.api_status || 'unknown')} / {health?.postgres_connected ? 'connected' : 'offline'}</span>
                 </div>
                 <div className="flex justify-between border-b border-slate-800/70 py-1.5">
+                  <span className="text-slate-400">Redis &amp; Distributed Rate Limiter</span>
+                  <span className={health?.redis_connected ? 'text-emerald-300' : 'text-amber-300'}>
+                    {health?.redis_connected ? 'Connected' : (health?.redis_enabled ? 'Unavailable (Fallback)' : 'Disabled (Single-Instance)')}
+                    {' • '}
+                    {health?.rate_limiter_distributed ? 'Distributed' : 'In-Memory'}
+                  </span>
+                </div>
+                <div className="flex justify-between border-b border-slate-800/70 py-1.5">
+                  <span className="text-slate-400">Redis Cache Hits / Misses / PubSub</span>
+                  <span className="tabular-nums">{String(health?.cache_hits ?? 0)} / {String(health?.cache_misses ?? 0)} / {String(health?.pubsub_published ?? 0)}</span>
+                </div>
+                <div className="flex justify-between border-b border-slate-800/70 py-1.5">
                   <span className="text-slate-400">Active ML Model</span>
                   <span className="inline-flex items-center gap-1 text-cyan-300"><Cpu className="h-3.5 w-3.5" /> {String(mlHealth.selected_eta_algorithm || 'rule_based')} ({String(mlHealth.model_version || 'v1')})</span>
                 </div>
-                <div className="flex justify-between border-b border-slate-800/70 py-1.5">
-                  <span className="text-slate-400">Redis Cache</span>
-                  <span className="text-amber-300">Deferred (in-process TTL cache sufficient)</span>
-                </div>
                 <div className="flex justify-between py-1.5">
-                  <span className="text-slate-400">Connected WebSockets</span>
-                  <span className="tabular-nums">{String(health?.websocket_clients ?? 0)}</span>
+                  <span className="text-slate-400">WebSockets / Active Sim Jobs</span>
+                  <span className="tabular-nums">{String(health?.websocket_clients ?? 0)} / {String(health?.active_des_runs ?? 0)}</span>
                 </div>
               </div>
             </div>
