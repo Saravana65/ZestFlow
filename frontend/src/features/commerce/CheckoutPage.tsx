@@ -9,6 +9,7 @@ import {
 } from '../../services/commerceApi';
 import { useCartStore } from '../../store/cartStore';
 import { useCustomerAuthStore } from '../../store/customerAuthStore';
+import { useLocationStore } from '../../store/locationStore';
 
 interface CheckoutPageProps {
   onNavigate: (path: string) => void;
@@ -18,19 +19,14 @@ export function CheckoutPage({ onNavigate }: CheckoutPageProps) {
   const { restaurantId, restaurantName, items, deliveryMode, promoCode, setDeliveryMode, clearCart } =
     useCartStore();
   const { token, email, setSession } = useCustomerAuthStore();
+  const activeAddress = useLocationStore((s) => s.activeAddress);
+  const setActiveAddress = useLocationStore((s) => s.setActiveAddress);
+  const setSelectorOpen = useLocationStore((s) => s.setSelectorOpen);
 
   const [addresses, setAddresses] = useState<
     Array<{ address_id: string; label: string; display_address: string; lat: number; lon: number }>
-  >([
-    {
-      address_id: 'ADDR_LOC_HOSTEL_GATE_2',
-      label: 'Boys Hostel Gate 2',
-      display_address: 'Hostel Gate 2, Campus Zone, Cheeryal, Keesara',
-      lat: 17.523,
-      lon: 78.6338,
-    },
-  ]);
-  const [selectedAddressId, setSelectedAddressId] = useState('ADDR_LOC_HOSTEL_GATE_2');
+  >([]);
+  const [selectedAddressId, setSelectedAddressId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'COD_SIMULATED' | 'DIGITAL_SIMULATED'>(
     'DIGITAL_SIMULATED',
   );
@@ -44,14 +40,23 @@ export function CheckoutPage({ onNavigate }: CheckoutPageProps) {
     if (!token) return;
     void fetchCustomerAddresses(token)
       .then((res) => {
-        const firstAddr = res.addresses[0];
-        if (firstAddr) {
-          setAddresses(res.addresses);
-          setSelectedAddressId(firstAddr.address_id);
+        setAddresses(res.addresses);
+        if (!activeAddress && res.addresses[0]) {
+          setSelectedAddressId(res.addresses[0].address_id);
         }
       })
       .catch(() => {});
-  }, [token]);
+  }, [token, activeAddress]);
+
+  const effectiveAddr = activeAddress
+    ? {
+        address_id: activeAddress.id,
+        label: activeAddress.label,
+        display_address: activeAddress.display_address,
+        lat: activeAddress.lat,
+        lon: activeAddress.lon,
+      }
+    : addresses.find((a) => a.address_id === selectedAddressId) || null;
 
   useEffect(() => {
     if (!restaurantId || items.length === 0) return;
@@ -66,10 +71,14 @@ export function CheckoutPage({ onNavigate }: CheckoutPageProps) {
       })),
       delivery_mode: deliveryMode,
       ...(promoCode ? { promo_code: promoCode } : {}),
+      ...(effectiveAddr ? { destination_lat: effectiveAddr.lat, destination_lon: effectiveAddr.lon } : {}),
     })
-      .then((r) => setPricing(r.pricing))
+      .then((r) => {
+        setPricing(r.pricing);
+        setErr(null);
+      })
       .catch((e) => setErr(e instanceof Error ? e.message : 'Unable to quote order'));
-  }, [restaurantId, items, deliveryMode, promoCode]);
+  }, [restaurantId, items, deliveryMode, promoCode, effectiveAddr?.lat, effectiveAddr?.lon]);
 
   if (!restaurantId || items.length === 0) {
     return (
@@ -107,9 +116,10 @@ export function CheckoutPage({ onNavigate }: CheckoutPageProps) {
       setErr('Please sign in first (you can use One-Click Demo Customer Sign-In below).');
       return;
     }
-    const addr = addresses.find((a) => a.address_id === selectedAddressId) || addresses[0];
+    const addr = effectiveAddr;
     if (!addr) {
-      setErr('Please select or add a delivery address.');
+      setErr('Please select a delivery location before placing your order.');
+      setSelectorOpen(true);
       return;
     }
     setPlacing(true);
@@ -182,27 +192,62 @@ export function CheckoutPage({ onNavigate }: CheckoutPageProps) {
         )}
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-          <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-            <MapPin className="h-4 w-4 text-[#FC8019]" />
-            1. Delivery Location
-          </h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {addresses.map((a) => (
-              <button
-                key={a.address_id}
-                type="button"
-                onClick={() => setSelectedAddressId(a.address_id)}
-                className={`rounded-xl border p-3 text-left transition ${
-                  selectedAddressId === a.address_id
-                    ? 'border-[#FC8019] bg-orange-50/60'
-                    : 'border-slate-200 hover:border-slate-300'
-                }`}
-              >
-                <p className="text-sm font-semibold text-slate-900">{a.label}</p>
-                <p className="mt-0.5 text-xs text-slate-500">{a.display_address}</p>
-              </button>
-            ))}
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <MapPin className="h-4 w-4 text-[#FC8019]" />
+              1. Delivery Location
+            </h2>
+            <button
+              type="button"
+              onClick={() => setSelectorOpen(true)}
+              className="text-xs font-semibold text-[#FC8019] hover:underline"
+            >
+              {effectiveAddr ? 'Change Location' : 'Select Location'}
+            </button>
           </div>
+          {effectiveAddr ? (
+            <div className="rounded-xl border border-[#FC8019] bg-orange-50/60 p-3">
+              <p className="text-sm font-semibold text-slate-900">{effectiveAddr.label}</p>
+              <p className="mt-0.5 text-xs text-slate-600">{effectiveAddr.display_address}</p>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSelectorOpen(true)}
+              className="w-full rounded-xl border border-dashed border-[#FC8019] bg-orange-50/40 p-4 text-left text-xs font-semibold text-[#B85400] hover:bg-orange-50"
+            >
+              No delivery location selected yet. Click to search, detect GPS, or pin on map.
+            </button>
+          )}
+          {addresses.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {addresses.map((a) => (
+                <button
+                  key={a.address_id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedAddressId(a.address_id);
+                    setActiveAddress({
+                      id: a.address_id,
+                      label: a.label,
+                      display_address: a.display_address,
+                      lat: a.lat,
+                      lon: a.lon,
+                      source: 'saved',
+                    });
+                  }}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    effectiveAddr?.address_id === a.address_id
+                      ? 'border-[#FC8019] bg-orange-50/60'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <p className="text-sm font-semibold text-slate-900">{a.label}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{a.display_address}</p>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">

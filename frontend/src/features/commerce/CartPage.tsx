@@ -3,6 +3,7 @@ import { ArrowRight, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import { SafeImage } from '../../components/SafeImage';
 import { quoteCommerceCart, type CartQuotePricing } from '../../services/commerceApi';
 import { useCartStore } from '../../store/cartStore';
+import { useLocationStore } from '../../store/locationStore';
 
 interface CartPageProps {
   onNavigate: (path: string) => void;
@@ -20,6 +21,7 @@ export function CartPage({ onNavigate }: CartPageProps) {
     clearCart,
     setPromoCode,
   } = useCartStore();
+  const activeAddress = useLocationStore((s) => s.activeAddress);
 
   const [pricing, setPricing] = useState<CartQuotePricing | null>(null);
   const [quoteErr, setQuoteErr] = useState<string | null>(null);
@@ -42,6 +44,7 @@ export function CartPage({ onNavigate }: CartPageProps) {
       })),
       delivery_mode: deliveryMode,
       ...(promoCode ? { promo_code: promoCode } : {}),
+      ...(activeAddress ? { destination_lat: activeAddress.lat, destination_lon: activeAddress.lon } : {}),
     })
       .then((res) => {
         if (!cancelled) {
@@ -55,7 +58,7 @@ export function CartPage({ onNavigate }: CartPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [restaurantId, items, deliveryMode, promoCode]);
+  }, [restaurantId, items, deliveryMode, promoCode, activeAddress]);
 
   if (!restaurantId || items.length === 0) {
     return (

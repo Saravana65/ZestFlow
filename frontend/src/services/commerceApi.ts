@@ -13,6 +13,10 @@ export interface CommerceRestaurant {
   estimated_kpt_mins: number;
   estimated_delivery_mins: number;
   delivery_distance_km: number;
+  delivery_fee_paise?: number;
+  delivery_fee_inr?: number;
+  serviceable?: boolean;
+  serviceability_reason?: string | null;
   operating_hours: string;
   price_for_two_paise: number;
   price_for_two_inr: number;
@@ -171,23 +175,36 @@ export async function fetchCommerceRestaurants(params?: {
   cuisine?: string;
   dietary?: string;
   veg_only?: boolean;
+  lat?: number;
+  lon?: number;
 }): Promise<{ restaurants: CommerceRestaurant[]; total: number }> {
   const qs = new URLSearchParams();
   if (params?.search) qs.set('search', params.search);
   if (params?.cuisine) qs.set('cuisine', params.cuisine);
   if (params?.dietary && params.dietary !== 'ALL') qs.set('dietary', params.dietary);
   if (params?.veg_only) qs.set('veg_only', 'true');
+  if (typeof params?.lat === 'number') qs.set('lat', String(params.lat));
+  if (typeof params?.lon === 'number') qs.set('lon', String(params.lon));
   const q = qs.toString();
   return reqJson(`/commerce/restaurants${q ? `?${q}` : ''}`);
 }
 
-export async function fetchCommerceRestaurantDetail(restaurantId: string): Promise<{
+export async function fetchCommerceRestaurantDetail(
+  restaurantId: string,
+  coords?: { lat: number; lon: number },
+): Promise<{
   restaurant: CommerceRestaurant;
   menu: CommerceMenuItem[];
   categories: string[];
   total_items: number;
 }> {
-  return reqJson(`/commerce/restaurants/${encodeURIComponent(restaurantId)}`);
+  const qs = new URLSearchParams();
+  if (coords) {
+    qs.set('lat', String(coords.lat));
+    qs.set('lon', String(coords.lon));
+  }
+  const q = qs.toString();
+  return reqJson(`/commerce/restaurants/${encodeURIComponent(restaurantId)}${q ? `?${q}` : ''}`);
 }
 
 export async function fetchCommerceCategories(): Promise<{
@@ -207,7 +224,16 @@ export async function quoteCommerceCart(payload: {
   }>;
   delivery_mode: string;
   promo_code?: string;
-}): Promise<{ restaurant_id: string; restaurant_name: string; pricing: CartQuotePricing }> {
+  destination_lat?: number;
+  destination_lon?: number;
+}): Promise<{
+  restaurant_id: string;
+  restaurant_name: string;
+  pricing: CartQuotePricing;
+  delivery_distance_km?: number;
+  estimated_delivery_mins?: number;
+  serviceable?: boolean;
+}> {
   return reqJson('/commerce/cart/quote', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -287,16 +313,18 @@ export async function cancelUnifiedOrder(token: string, orderId: string): Promis
   });
 }
 
+export interface CustomerAddress {
+  address_id: string;
+  label: string;
+  display_address: string;
+  lat: number;
+  lon: number;
+  campus_zone_id: string;
+  is_default: boolean;
+}
+
 export async function fetchCustomerAddresses(token: string): Promise<{
-  addresses: Array<{
-    address_id: string;
-    label: string;
-    display_address: string;
-    lat: number;
-    lon: number;
-    campus_zone_id: string;
-    is_default: boolean;
-  }>;
+  addresses: CustomerAddress[];
 }> {
   return reqJson('/commerce/addresses', { headers: { Authorization: `Bearer ${token}` } });
 }
@@ -304,7 +332,7 @@ export async function fetchCustomerAddresses(token: string): Promise<{
 export async function addCustomerAddress(
   token: string,
   payload: { label: string; display_address: string; lat: number; lon: number; is_default?: boolean },
-) {
+): Promise<CustomerAddress> {
   return reqJson('/commerce/addresses', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },

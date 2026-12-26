@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CartReplaceModal } from '../src/features/commerce/CartReplaceModal';
 import { CustomerHomePage } from '../src/features/commerce/CustomerHomePage';
+import { LocationSelectorModal } from '../src/components/LocationSelectorModal';
 import * as commerceApi from '../src/services/commerceApi';
+import * as apiClient from '../src/services/apiClient';
 import { useCartStore } from '../src/store/cartStore';
+import { useLocationStore } from '../src/store/locationStore';
 
 describe('Phase 13 Unified Commerce Cart Store & Replace Modal', () => {
   afterEach(() => {
@@ -140,5 +143,47 @@ describe('Phase 13 Unified Commerce Cart Store & Replace Modal', () => {
     expect(screen.queryByText(/No restaurants matched your filters/i)).not.toBeInTheDocument();
     expect(screen.queryByText('All Cuisines (0)')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Retry/i })).toBeInTheDocument();
+  });
+
+  it('does not auto-default to Hostel Gate 2 and lets user pick a landmark in LocationSelectorModal', async () => {
+    localStorage.clear();
+    useLocationStore.setState({
+      locations: [],
+      selectedLocationId: '',
+      activeAddress: null,
+      selectorOpen: false,
+      loading: false,
+      error: null,
+    });
+    vi.spyOn(apiClient, 'fetchLocations').mockResolvedValueOnce({
+      locations: [
+        {
+          location_id: 'LOC_HOSTEL_GATE_2',
+          name: 'Hostel Gate 2',
+          gate_name: 'Hostel Gate 2',
+          location_type: 'HOSTEL',
+          display_address: 'Hostel Gate 2, Campus Zone',
+          campus_zone_id: 'ZONE_HOSTEL',
+          coords: [17.523, 78.6338],
+          aliases: [],
+        },
+      ],
+      total: 1,
+    });
+
+    await useLocationStore.getState().loadLocations();
+    expect(useLocationStore.getState().selectedLocationId).toBe('');
+    expect(useLocationStore.getState().activeAddress).toBeNull();
+
+    act(() => {
+      useLocationStore.getState().setSelectorOpen(true);
+    });
+    render(<LocationSelectorModal />);
+    expect(screen.getByText('Select Delivery Location')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Use Current Location/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Hostel Gate 2/i }));
+    expect(useLocationStore.getState().activeAddress?.label).toBe('Hostel Gate 2');
+    expect(useLocationStore.getState().selectorOpen).toBe(false);
   });
 });

@@ -30,9 +30,8 @@ export function AppHeader({
   onToggleMobileMenu,
   onOpenDevTools,
 }: AppHeaderProps) {
-  const locations = useLocationStore((state) => state.locations);
-  const selectedLocationId = useLocationStore((state) => state.selectedLocationId);
-  const setSelectedLocationId = useLocationStore((state) => state.setSelectedLocationId);
+  const activeAddress = useLocationStore((state) => state.activeAddress);
+  const setSelectorOpen = useLocationStore((state) => state.setSelectorOpen);
   const cartCount = useCartStore((state) =>
     state.items.reduce((acc, item) => acc + item.quantity, 0),
   );
@@ -269,30 +268,18 @@ export function AppHeader({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden md:flex items-center gap-1.5 rounded-full border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-1.5">
+          <button
+            type="button"
+            onClick={() => setSelectorOpen(true)}
+            aria-label="Select delivery location"
+            data-testid="header-location-button"
+            className="hidden md:flex items-center gap-1.5 rounded-full border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-1.5 text-xs font-medium text-[#171717] hover:border-[#FC8019] hover:bg-orange-50/60"
+          >
             <MapPin className="h-3.5 w-3.5 text-[#FC8019] shrink-0" aria-hidden="true" />
-            <label htmlFor="header-location-select" className="sr-only">
-              Campus delivery location
-            </label>
-            <select
-              id="header-location-select"
-              value={selectedLocationId}
-              onChange={(e) => {
-                setSelectedLocationId(e.target.value);
-              }}
-              className="max-w-[170px] bg-transparent text-xs font-medium text-[#171717] focus:outline-none"
-            >
-              {locations.length === 0 ? (
-                <option value="">Select campus gate</option>
-              ) : (
-                locations.map((loc) => (
-                  <option key={loc.location_id} value={loc.location_id}>
-                    {loc.gate_name}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
+            <span className="max-w-[170px] truncate">
+              {activeAddress ? activeAddress.label : 'Select delivery location'}
+            </span>
+          </button>
 
           <button
             type="button"

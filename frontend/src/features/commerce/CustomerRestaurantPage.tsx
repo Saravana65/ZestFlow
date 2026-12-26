@@ -7,6 +7,7 @@ import {
   type CommerceRestaurant,
 } from '../../services/commerceApi';
 import { useCartStore } from '../../store/cartStore';
+import { useLocationStore } from '../../store/locationStore';
 
 interface CustomerRestaurantPageProps {
   restaurantId: string;
@@ -29,11 +30,15 @@ export function CustomerRestaurantPage({ restaurantId, onNavigate }: CustomerRes
   const [instructions, setInstructions] = useState('');
 
   const { restaurantId: cartRestId, items: cartItems, addItem, updateQuantity } = useCartStore();
+  const activeAddress = useLocationStore((s) => s.activeAddress);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    void fetchCommerceRestaurantDetail(restaurantId)
+    void fetchCommerceRestaurantDetail(
+      restaurantId,
+      activeAddress ? { lat: activeAddress.lat, lon: activeAddress.lon } : undefined,
+    )
       .then((res) => {
         if (!cancelled) {
           setRestaurant(res.restaurant);
@@ -51,7 +56,7 @@ export function CustomerRestaurantPage({ restaurantId, onNavigate }: CustomerRes
     return () => {
       cancelled = true;
     };
-  }, [restaurantId]);
+  }, [restaurantId, activeAddress]);
 
   const filteredMenu = useMemo(() => {
     const q = dishSearch.trim().toLowerCase();

@@ -56,9 +56,8 @@ function classifyHomeError(e: unknown): HomeErrorState {
 
 export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerHomePageProps) {
   const { token } = useCustomerAuthStore();
-  const locations = useLocationStore((s) => s.locations);
-  const selectedLocationId = useLocationStore((s) => s.selectedLocationId);
-  const setSelectedLocationId = useLocationStore((s) => s.setSelectedLocationId);
+  const activeAddress = useLocationStore((s) => s.activeAddress);
+  const setSelectorOpen = useLocationStore((s) => s.setSelectorOpen);
 
   const [restaurants, setRestaurants] = useState<CommerceRestaurant[]>([]);
   const [categories, setCategories] = useState<Array<{ name: string; item_count: number }>>([]);
@@ -101,6 +100,7 @@ export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerH
       ...(search.trim() ? { search: search.trim() } : {}),
       ...(cuisine ? { cuisine } : {}),
       ...(dietary !== 'ALL' ? { dietary } : {}),
+      ...(activeAddress ? { lat: activeAddress.lat, lon: activeAddress.lon } : {}),
     })
       .then((r) => {
         if (!cancelled) {
@@ -120,7 +120,7 @@ export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerH
     return () => {
       cancelled = true;
     };
-  }, [search, cuisine, dietary, retryToken]);
+  }, [search, cuisine, dietary, retryToken, activeAddress]);
 
   const handleFav = async (e: React.MouseEvent, rid: string) => {
     e.stopPropagation();
@@ -155,23 +155,14 @@ export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerH
               Order multiple dishes, customize variants, schedule for class breaks, or pool with nearby students.
             </p>
           </div>
-          {locations.length > 0 && (
-            <div className="flex items-center gap-2 rounded-2xl bg-white/10 px-3 py-2 text-xs">
-              <MapPin className="h-4 w-4 text-[#FC8019]" />
-              <select
-                aria-label="Delivery location"
-                value={selectedLocationId}
-                onChange={(e) => setSelectedLocationId(e.target.value)}
-                className="bg-transparent text-white focus:outline-none"
-              >
-                {locations.map((l) => (
-                  <option key={l.location_id} value={l.location_id} className="text-slate-900">
-                    {l.gate_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => setSelectorOpen(true)}
+            className="flex items-center gap-2 rounded-2xl bg-white/15 px-3.5 py-2 text-xs font-medium text-white hover:bg-white/25 transition"
+          >
+            <MapPin className="h-4 w-4 text-[#FC8019]" />
+            <span>{activeAddress ? activeAddress.label : 'Select delivery location'}</span>
+          </button>
         </div>
 
         <div className="mt-5 flex flex-wrap gap-3">
@@ -346,7 +337,17 @@ export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerH
                       <Clock className="h-3.5 w-3.5 text-slate-400" />
                       {r.estimated_delivery_mins} mins • {r.delivery_distance_km} km
                     </span>
-                    <span className="font-semibold">₹{r.price_for_two_inr} for two</span>
+                    <span className="font-semibold">
+                      {r.serviceable === false ? (
+                        <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-700">
+                          Out of range
+                        </span>
+                      ) : typeof r.delivery_fee_inr === 'number' ? (
+                        `₹${r.delivery_fee_inr} fee • ₹${r.price_for_two_inr} for two`
+                      ) : (
+                        `₹${r.price_for_two_inr} for two`
+                      )}
+                    </span>
                   </div>
                 </div>
               </div>

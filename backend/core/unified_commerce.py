@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -35,6 +36,45 @@ def _get_road_network():
     if _ROAD_NETWORK is None:
         _ROAD_NETWORK = build_hyderabad_campus_road_network()
     return _ROAD_NETWORK
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return round(2.0 * r * math.asin(min(1.0, math.sqrt(a))), 2)
+
+
+def _delivery_metrics_for_coords(
+    rest_lat: float,
+    rest_lon: float,
+    kpt_mins: int,
+    ref_lat: float,
+    ref_lon: float,
+) -> dict[str, Any]:
+    dist_km = _haversine_km(rest_lat, rest_lon, ref_lat, ref_lon)
+    max_serviceable_km = 15.0
+    serviceable = dist_km <= max_serviceable_km
+    if dist_km <= 1.5:
+        fee_paise = 1500
+    elif dist_km <= 4.0:
+        fee_paise = 2500
+    elif dist_km <= 8.0:
+        fee_paise = 3500
+    else:
+        fee_paise = 4900
+    travel_mins = max(6, round(dist_km * 4.5))
+    eta_mins = int(kpt_mins + travel_mins)
+    return {
+        "delivery_distance_km": dist_km,
+        "estimated_delivery_mins": eta_mins,
+        "delivery_fee_paise": fee_paise,
+        "delivery_fee_inr": round(fee_paise / 100.0, 2),
+        "serviceable": serviceable,
+        "serviceability_reason": None if serviceable else f"Outside {int(max_serviceable_km)} km delivery radius ({dist_km} km away)",
+    }
 
 
 class CartValidationError(ValueError):
@@ -168,8 +208,10 @@ class UnifiedCommerceService:
                 if not (match_r or match_m):
                     continue
             d_dict = r.to_dict(ref_lat=ref_lat, ref_lon=ref_lon)
+            d_dict.update(_delivery_metrics_for_coords(r.lat, r.lon, r.estimated_kpt_mins, ref_lat, ref_lon))
             d_dict["menu_count"] = len(r_items)
             out.append(d_dict)
+        out.sort(key=lambda x: (not x["serviceable"], x["delivery_distance_km"], x["restaurant_id"]))
         return out
 
     def get_restaurant_detail(
@@ -184,8 +226,10 @@ class UnifiedCommerceService:
             return None
         items = [m.to_dict() for m in EXPANDED_MENU_ITEMS if m.restaurant_id == r.restaurant_id]
         categories = sorted({m["category"] for m in items})
+        r_dict = r.to_dict(ref_lat=ref_lat, ref_lon=ref_lon)
+        r_dict.update(_delivery_metrics_for_coords(r.lat, r.lon, r.estimated_kpt_mins, ref_lat, ref_lon))
         return {
-            "restaurant": r.to_dict(ref_lat=ref_lat, ref_lon=ref_lon),
+            "restaurant": r_dict,
             "menu": items,
             "categories": categories,
             "total_items": len(items),
@@ -204,6 +248,8 @@ class UnifiedCommerceService:
         items: list[dict[str, Any]],
         delivery_mode: str = "IMMEDIATE",
         promo_code: Optional[str] = None,
+        destination_lat: Optional[float] = None,
+        destination_lon: Optional[float] = None,
     ) -> dict[str, Any]:
         rest = EXPANDED_RESTAURANT_MAP.get((restaurant_id or "").strip())
         if rest is None:
@@ -292,12 +338,28 @@ class UnifiedCommerceService:
         elif mode == "POOLED":
             discount_paise = min(1500, subtotal_paise)
 
-        if subtotal_paise >= 29900:
+        if destination_lat is not None and destination_lon is not None:
+            metrics = _delivery_metrics_for_coords(
+                rest.lat, rest.lon, rest.estimated_kpt_mins, float(destination_lat), float(destination_lon)
+            )
+            if not metrics["serviceable"]:
+                raise CartValidationError(
+                    metrics["serviceability_reason"] or "Selected address is outside delivery range"
+                )
+            base_fee_paise = int(metrics["delivery_fee_paise"])
+            dist_km = float(metrics["delivery_distance_km"])
+            est_mins = int(metrics["estimated_delivery_mins"])
+        else:
+            base_fee_paise = 2500
+            dist_km = 1.5
+            est_mins = int(rest.estimated_kpt_mins + 8)
+
+        if subtotal_paise >= 29900 and dist_km <= 8.0:
             delivery_fee_paise = 0
         elif mode == "POOLED":
-            delivery_fee_paise = 1500
+            delivery_fee_paise = max(1000, base_fee_paise - 1000)
         else:
-            delivery_fee_paise = 2500
+            delivery_fee_paise = base_fee_paise
 
         platform_fee_paise = 500
         taxable = max(0, subtotal_paise - discount_paise)
@@ -309,6 +371,9 @@ class UnifiedCommerceService:
             "restaurant_name": rest.name,
             "delivery_mode": mode,
             "promo_code": promo or None,
+            "delivery_distance_km": dist_km,
+            "estimated_delivery_mins": est_mins,
+            "serviceable": True,
             "items": normalized_lines,
             "pricing": {
                 "subtotal_paise": subtotal_paise,
@@ -381,6 +446,8 @@ class UnifiedCommerceService:
                 items=items,
                 delivery_mode=delivery_mode,
                 promo_code=promo_code,
+                destination_lat=destination_lat,
+                destination_lon=destination_lon,
             )
             rest = EXPANDED_RESTAURANT_MAP[quote["restaurant_id"]]
             order_id = f"ZFO-{uuid.uuid4().hex[:8].upper()}"

@@ -39,8 +39,10 @@ export class ConnectedCatalogueRepository {
   public async getRestaurants(
     signal?: AbortSignal,
     baseUrlOverride?: string,
+    coords?: { lat: number; lon: number },
   ): Promise<Restaurant[]> {
-    const res = await apiClient.get<BackendRestaurantsListResponse>('/restaurants', {
+    const qs = coords ? `?lat=${encodeURIComponent(String(coords.lat))}&lon=${encodeURIComponent(String(coords.lon))}` : '';
+    const res = await apiClient.get<BackendRestaurantsListResponse>(`/restaurants${qs}`, {
       signal,
       validate: validateRestaurantsListResponse,
       baseUrlOverride,
@@ -52,9 +54,11 @@ export class ConnectedCatalogueRepository {
     restaurantId: string,
     signal?: AbortSignal,
     baseUrlOverride?: string,
+    coords?: { lat: number; lon: number },
   ): Promise<ConnectedRestaurantDetail> {
+    const qs = coords ? `?lat=${encodeURIComponent(String(coords.lat))}&lon=${encodeURIComponent(String(coords.lon))}` : '';
     const res = await apiClient.get<BackendRestaurantDetailResponse>(
-      `/restaurants/${encodeURIComponent(restaurantId)}`,
+      `/restaurants/${encodeURIComponent(restaurantId)}${qs}`,
       {
         signal,
         validate: validateRestaurantDetailResponse,

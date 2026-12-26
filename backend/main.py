@@ -3888,6 +3888,8 @@ class CartQuoteRequest(BaseModel):
     items: list[CartQuoteItemInput]
     delivery_mode: str = "IMMEDIATE"
     promo_code: Optional[str] = None
+    destination_lat: Optional[float] = None
+    destination_lon: Optional[float] = None
 
 
 class UnifiedOrderCreateRequest(BaseModel):
@@ -3960,33 +3962,48 @@ async def commerce_list_restaurants(
     cuisine: Optional[str] = None,
     dietary: Optional[str] = None,
     veg_only: Optional[bool] = None,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
     ref_lat: float = 17.5230,
     ref_lon: float = 78.6338,
 ):
     from core.unified_commerce import unified_commerce_service
 
     await unified_commerce_service.ensure_pg_seeded(pg_engine_manager)
+    effective_lat = lat if lat is not None else ref_lat
+    effective_lon = lon if lon is not None else ref_lon
     rows = unified_commerce_service.list_restaurants(
         search=search,
         cuisine=cuisine,
         dietary=dietary,
         veg_only=veg_only,
-        ref_lat=ref_lat,
-        ref_lon=ref_lon,
+        ref_lat=effective_lat,
+        ref_lon=effective_lon,
     )
-    return {"restaurants": rows, "total": len(rows), "is_demo_catalogue": True}
+    return {
+        "restaurants": rows,
+        "total": len(rows),
+        "reference_coords": [effective_lat, effective_lon],
+        "is_demo_catalogue": True,
+    }
 
 
 @app.get("/commerce/restaurants/{restaurant_id}")
 async def commerce_get_restaurant(
     restaurant_id: str,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
     ref_lat: float = 17.5230,
     ref_lon: float = 78.6338,
 ):
     from core.unified_commerce import unified_commerce_service
 
     await unified_commerce_service.ensure_pg_seeded(pg_engine_manager)
-    detail = unified_commerce_service.get_restaurant_detail(restaurant_id, ref_lat=ref_lat, ref_lon=ref_lon)
+    effective_lat = lat if lat is not None else ref_lat
+    effective_lon = lon if lon is not None else ref_lon
+    detail = unified_commerce_service.get_restaurant_detail(
+        restaurant_id, ref_lat=effective_lat, ref_lon=effective_lon
+    )
     if detail is None:
         raise HTTPException(status_code=404, detail="Restaurant not found")
     return detail
@@ -4009,6 +4026,8 @@ async def commerce_quote_cart(payload: CartQuoteRequest):
             items=[i.model_dump() for i in payload.items],
             delivery_mode=payload.delivery_mode,
             promo_code=payload.promo_code,
+            destination_lat=payload.destination_lat,
+            destination_lon=payload.destination_lon,
         )
     except CartValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

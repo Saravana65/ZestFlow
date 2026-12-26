@@ -6,6 +6,7 @@ import { AppSidebar } from '../components/AppSidebar';
 import { DevToolsDrawer } from '../components/DevToolsDrawer';
 import { MobileBottomNav } from '../components/MobileBottomNav';
 import { CartReplaceModal } from '../features/commerce/CartReplaceModal';
+import { LocationSelectorModal } from '../components/LocationSelectorModal';
 import { useRouter } from '../hooks/useRouter';
 import { useSimulationConnection } from '../hooks/useSimulationConnection';
 import { useLocationStore } from '../store/locationStore';
@@ -197,6 +198,7 @@ export function App() {
 
         <MobileBottomNav currentRoute={route} onNavigate={navigate} />
         <CartReplaceModal />
+        <LocationSelectorModal />
 
         {import.meta.env.DEV && (
           <DevToolsDrawer
