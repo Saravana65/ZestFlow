@@ -3610,7 +3610,7 @@ async def health_ready():
     db_ok = True
     if pg_engine_manager is not None:
         try:
-            async with pg_engine_manager.session() as session:
+            async with pg_engine_manager.session_factory() as session:
                 await session.execute(__import__("sqlalchemy").text("SELECT 1"))
         except Exception:
             db_ok = False

@@ -30,7 +30,7 @@ class SimCoordinator:
         now_ts = int(time.time())
         lease_exp = now_ts + lease_seconds
         if self.pg is not None:
-            async with self.pg.session() as session:
+            async with self.pg.session_factory() as session:
                 if idempotency_key:
                     existing = await session.execute(
                         text("SELECT run_id, status, owner_replica FROM zf_sim_jobs WHERE idempotency_key = :ik"),
@@ -85,7 +85,7 @@ class SimCoordinator:
 
     async def update_status(self, run_id: str, status: str, *, checkpoint: Optional[dict[str, Any]] = None) -> None:
         if self.pg is not None:
-            async with self.pg.session() as session:
+            async with self.pg.session_factory() as session:
                 await session.execute(
                     text(
                         """
@@ -112,7 +112,7 @@ class SimCoordinator:
             except Exception:
                 pass
         if self.pg is not None:
-            async with self.pg.session() as session:
+            async with self.pg.session_factory() as session:
                 res = await session.execute(
                     text("SELECT run_id, scenario_id, strategy, status, owner_replica, lease_expires_at FROM zf_sim_jobs WHERE run_id = :rid"),
                     {"rid": run_id},
