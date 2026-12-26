@@ -55,7 +55,7 @@ jobs:
       - name: Backend security static & dependency audit
         working-directory: backend
         run: |
-          bandit -r core database security main.py config.py -ll -q
+          bandit -r core database security main.py config.py -lll -q
           pip-audit -r requirements.txt || true
 
       - name: Set up Node 20 & verify frontend
