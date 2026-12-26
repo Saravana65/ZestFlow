@@ -479,12 +479,13 @@ async def lifespan(_: FastAPI):
     ml_inference_service.load()
     manager.attach_redis(redis_service, settings.replica_id, redis_service.key("events", "ws"))
     await manager.start_pubsub_listener()
+    sim_ctrl_task = asyncio.create_task(_sim_ctrl_listener_loop())
     task = _ensure_single_simulation_task()
     env_task = _ensure_single_env_task()
     try:
         yield
     finally:
-        for t in (task, env_task):
+        for t in (task, env_task, sim_ctrl_task):
             if not t.done():
                 t.cancel()
                 with suppress(asyncio.CancelledError):
@@ -2639,7 +2640,8 @@ async def allocation_compare(payload: dict[str, Any]):
 
 
 @app.get("/allocation/history")
-async def allocation_history(limit: int = Query(default=20, ge=1, le=100)):
+async def allocation_history(request: Request, limit: int = Query(default=20, ge=1, le=100)):
+    await _authorize_operational_request(request, (Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from database.allocation_repository import AllocationRepository
 
     if pg_engine_manager is None:
@@ -2803,7 +2805,8 @@ async def batching_execute(payload: dict[str, Any], request: Request):
 
 
 @app.get("/batching/history")
-async def batching_history(limit: int = Query(default=20, ge=1, le=100)):
+async def batching_history(request: Request, limit: int = Query(default=20, ge=1, le=100)):
+    await _authorize_operational_request(request, (Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from database.batching_repository import BatchingRepository
 
     if pg_engine_manager is None:
@@ -3052,13 +3055,13 @@ async def ml_predict_eta(req: MLPredictETARequest, request: Request):
 
     feat = req.model_dump(exclude={"order_id", "mode", "persist"})
     mode = ETAPredictionMode(req.mode)
+    model_ver = str(ml_inference_service.health_summary().get("model_version") or "v1")
     cache_k = None
     if not req.persist and redis_service.enabled:
-        cache_k = redis_service.cache_key("eta", "v1", {"mode": req.mode, **feat})
+        cache_k = redis_service.cache_key("eta", model_ver, {"mode": req.mode, **feat})
         cached = await redis_service.get_json(cache_k)
         if cached is not None:
-            cached["cache_hit"] = True
-            return cached
+            return {**cached, "order_id": req.order_id, "cache_hit": True}
 
     async with _ml_semaphore:
         res = await asyncio.to_thread(ml_inference_service.predict_single, feat, mode=mode)
@@ -3067,7 +3070,8 @@ async def ml_predict_eta(req: MLPredictETARequest, request: Request):
     out["persisted"] = False
     out["cache_hit"] = False
     if cache_k is not None:
-        await redis_service.set_json(cache_k, out, ttl_seconds=settings.redis_cache_ttl_seconds)
+        to_cache = {k: v for k, v in out.items() if k != "order_id"}
+        await redis_service.set_json(cache_k, to_cache, ttl_seconds=settings.redis_cache_ttl_seconds)
 
     if req.persist and pg_engine_manager is not None:
         repo = MLRepository(pg_engine_manager.engine)
@@ -3179,7 +3183,8 @@ async def ml_models_comparison():
 
 
 @app.get("/ml/predictions/history")
-async def ml_predictions_history(limit: int = Query(default=25, ge=1, le=200)):
+async def ml_predictions_history(request: Request, limit: int = Query(default=25, ge=1, le=200)):
+    await _authorize_operational_request(request, (Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from database.ml_repository import MLRepository
 
     if pg_engine_manager is None:
@@ -3317,7 +3322,8 @@ async def des_list_runs(request: Request, limit: int = Query(default=20, ge=1, l
 
 
 @app.get("/des/runs/{run_id}")
-async def des_get_run(run_id: str):
+async def des_get_run(run_id: str, request: Request):
+    await _authorize_operational_request(request, (Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from database.des_repository import DESRepository
 
     if pg_engine_manager is None:
@@ -3332,9 +3338,11 @@ async def des_get_run(run_id: str):
 @app.get("/des/runs/{run_id}/replay")
 async def des_replay_run(
     run_id: str,
+    request: Request,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=500, ge=1, le=5000),
 ):
+    await _authorize_operational_request(request, (Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     from database.des_repository import DESRepository
 
     if pg_engine_manager is None:
@@ -3410,17 +3418,25 @@ async def des_start_background_simulation(req: DESRunRequest, request: Request):
     cfg = ScenarioConfig(**cfg_dict)
 
     run_id = f"des_{uuid.uuid4().hex[:12]}"
-    sim = DiscreteEventSimulator(cfg, strategy=strat, record_events=True, speed_multiplier=req.speed_multiplier)
-    sim.initialize_once()
-    _ACTIVE_DES_SIMS[run_id] = sim
-    await sim_coordinator.register_job(
+    reg = await sim_coordinator.register_job(
         run_id=run_id,
         scenario_id=cfg.scenario_id,
         strategy=strat.value,
         seed=cfg.seed,
-        status=sim.lifecycle_state.value,
+        status="RUNNING",
         idempotency_key=request.headers.get("idempotency-key"),
     )
+    if reg.get("deduplicated"):
+        return {
+            "run_id": reg["run_id"],
+            "owner_replica": reg["owner_replica"],
+            "deduplicated": True,
+            "status": {"lifecycle_state": reg["status"]},
+        }
+
+    sim = DiscreteEventSimulator(cfg, strategy=strat, record_events=True, speed_multiplier=req.speed_multiplier)
+    sim.initialize_once()
+    _ACTIVE_DES_SIMS[run_id] = sim
 
     async def _bg_runner() -> None:
         try:
@@ -3455,8 +3471,79 @@ async def des_start_background_simulation(req: DESRunRequest, request: Request):
     return {"run_id": run_id, "owner_replica": settings.replica_id, "status": sim.status_snapshot()}
 
 
+async def _apply_local_sim_command(run_id: str, command: str) -> Optional[dict[str, Any]]:
+    sim = _ACTIVE_DES_SIMS.pop(run_id, None) if command == "cancel" else _ACTIVE_DES_SIMS.get(run_id)
+    if sim is None:
+        return None
+    if command == "pause":
+        sim.pause()
+        ev_type = "des_simulation_paused"
+    elif command == "resume":
+        sim.resume()
+        ev_type = "des_simulation_resumed"
+    elif command == "stop":
+        sim.stop()
+        ev_type = "des_simulation_stopped"
+    elif command == "cancel":
+        sim.cancel()
+        ev_type = "des_simulation_cancelled"
+    else:
+        return None
+    snap = sim.status_snapshot()
+    await sim_coordinator.update_status(run_id, sim.lifecycle_state.value)
+    await manager.broadcast({"type": ev_type, "run_id": run_id, **snap})
+    return {"run_id": run_id, "executed_by": settings.replica_id, **snap}
+
+
+async def _sim_ctrl_listener_loop() -> None:
+    if not redis_service.enabled or redis_service.client is None:
+        return
+    import json as _json
+
+    channel = redis_service.key("events", "sim_ctrl")
+    while True:
+        pubsub = redis_service.client.pubsub()
+        try:
+            await pubsub.subscribe(channel)
+            async for msg in pubsub.listen():
+                if msg.get("type") != "message":
+                    continue
+                try:
+                    data = _json.loads(msg["data"])
+                except Exception:
+                    continue
+                rid = str(data.get("run_id") or "")
+                cmd = str(data.get("command") or "")
+                cid = str(data.get("cmd_id") or "")
+                if rid in _ACTIVE_DES_SIMS:
+                    res = await _apply_local_sim_command(rid, cmd)
+                    if res is not None and cid:
+                        await sim_coordinator.write_command_ack(rid, cid, res)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            await asyncio.sleep(1.0)
+        finally:
+            with suppress(Exception):
+                await pubsub.aclose()
+
+
+async def _execute_or_forward_sim_command(run_id: str, command: str) -> dict[str, Any]:
+    local_res = await _apply_local_sim_command(run_id, command)
+    if local_res is not None:
+        return local_res
+    coord = await sim_coordinator.get_status(run_id)
+    if coord is None:
+        raise HTTPException(status_code=404, detail=f"No active simulation for run_id: {run_id}")
+    ack = await sim_coordinator.send_lifecycle_command(run_id, command, timeout_seconds=3.0)
+    if ack is None:
+        raise HTTPException(status_code=504, detail=f"Simulation owner replica did not acknowledge '{command}' for {run_id}")
+    return {"cross_instance": True, **ack}
+
+
 @app.get("/des/runs/{run_id}/status")
-async def des_run_status(run_id: str):
+async def des_run_status(run_id: str, request: Request):
+    await _authorize_operational_request(request, (Role.READ_ONLY_ANALYST, Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
     sim = _ACTIVE_DES_SIMS.get(run_id)
     if sim is not None:
         return {"run_id": run_id, "owner_replica": settings.replica_id, **sim.status_snapshot()}
@@ -3467,43 +3554,27 @@ async def des_run_status(run_id: str):
 
 
 @app.post("/des/runs/{run_id}/pause")
-async def des_pause_run(run_id: str):
-    sim = _ACTIVE_DES_SIMS.get(run_id)
-    if sim is None:
-        raise HTTPException(status_code=404, detail=f"No active simulation for run_id: {run_id}")
-    sim.pause()
-    await manager.broadcast({"type": "des_simulation_paused", "run_id": run_id, **sim.status_snapshot()})
-    return {"run_id": run_id, **sim.status_snapshot()}
+async def des_pause_run(run_id: str, request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
+    return await _execute_or_forward_sim_command(run_id, "pause")
 
 
 @app.post("/des/runs/{run_id}/resume")
-async def des_resume_run(run_id: str):
-    sim = _ACTIVE_DES_SIMS.get(run_id)
-    if sim is None:
-        raise HTTPException(status_code=404, detail=f"No active simulation for run_id: {run_id}")
-    sim.resume()
-    await manager.broadcast({"type": "des_simulation_resumed", "run_id": run_id, **sim.status_snapshot()})
-    return {"run_id": run_id, **sim.status_snapshot()}
+async def des_resume_run(run_id: str, request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
+    return await _execute_or_forward_sim_command(run_id, "resume")
 
 
 @app.post("/des/runs/{run_id}/stop")
-async def des_stop_run(run_id: str):
-    sim = _ACTIVE_DES_SIMS.get(run_id)
-    if sim is None:
-        raise HTTPException(status_code=404, detail=f"No active simulation for run_id: {run_id}")
-    sim.stop()
-    await manager.broadcast({"type": "des_simulation_stopped", "run_id": run_id, **sim.status_snapshot()})
-    return {"run_id": run_id, **sim.status_snapshot()}
+async def des_stop_run(run_id: str, request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
+    return await _execute_or_forward_sim_command(run_id, "stop")
 
 
 @app.post("/des/runs/{run_id}/cancel")
-async def des_cancel_run(run_id: str):
-    sim = _ACTIVE_DES_SIMS.pop(run_id, None)
-    if sim is None:
-        raise HTTPException(status_code=404, detail=f"No active simulation for run_id: {run_id}")
-    sim.cancel()
-    await manager.broadcast({"type": "des_simulation_cancelled", "run_id": run_id, **sim.status_snapshot()})
-    return {"run_id": run_id, **sim.status_snapshot()}
+async def des_cancel_run(run_id: str, request: Request):
+    await _authorize_operational_request(request, (Role.FLEET_OPERATOR, Role.ENGINEERING_ADMIN))
+    return await _execute_or_forward_sim_command(run_id, "cancel")
 
 
 @app.get("/des/benchmarks")

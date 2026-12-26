@@ -85,7 +85,10 @@ jobs:
           npx tsc --noEmit
           npm run build
 
-      - name: Verify production Docker builds
+      - name: Verify production Docker builds & Helm chart
         run: |
           docker build -f backend/Dockerfile.zestflow3 -t zestflow3-backend:ci ./backend
           docker build -f frontend/Dockerfile.zestflow3 -t zestflow3-frontend:ci ./frontend
+          curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+          helm lint infrastructure/helm/zestflow3
+          helm template zestflow3 infrastructure/helm/zestflow3 -n zestflow3 -f infrastructure/helm/zestflow3/values-test.yaml >/dev/null

@@ -1,0 +1,66 @@
+environment: development
+appVersion: "3.0.0-p11c"
+frontendOrigins: "http://127.0.0.1:8080,http://localhost:8080"
+
+backend:
+  replicas: 2
+  image:
+    repository: zestflow3-backend
+    tag: p11c
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "384Mi"
+    limits:
+      cpu: "750m"
+      memory: "900Mi"
+
+frontend:
+  replicas: 1
+  image:
+    repository: zestflow3-frontend
+    tag: p11c
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "64Mi"
+    limits:
+      cpu: "250m"
+      memory: "256Mi"
+
+postgres:
+  image: postgis/postgis:16-3.4
+  storageSize: 1Gi
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "256Mi"
+    limits:
+      cpu: "500m"
+      memory: "768Mi"
+
+redis:
+  image: redis:7.4.2-alpine
+  maxMemory: "256mb"
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "64Mi"
+    limits:
+      cpu: "250m"
+      memory: "300Mi"
+
+ingress:
+  enabled: true
+  className: traefik
+
+secrets:
+  create: true
+  postgresUser: "zestflow"
+  postgresPassword: "CHANGE_ME_VIA_HELM_SET"
+  postgresDb: "zestflow3"
+  redisPassword: "CHANGE_ME_VIA_HELM_SET"
+  jwtSecretKey: "CHANGE_ME_32_PLUS_CHAR_SECRET_VIA_SET"
+  adminApiKey: "CHANGE_ME_16_CHAR_KEY"

@@ -1,0 +1,6 @@
+environment: testing
+frontendOrigins: "http://127.0.0.1:8080"
+backend:
+  replicas: 2
+postgres:
+  storageSize: 512Mi

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: zestflow3
+description: ZestFlow 3.0 Kubernetes deployment chart (FastAPI replicas, React frontend, PostgreSQL/PostGIS, Redis)
+type: application
+version: 0.1.0
+appVersion: "3.0.0-p11c"

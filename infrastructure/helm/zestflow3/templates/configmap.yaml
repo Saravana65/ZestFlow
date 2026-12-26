@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+  namespace: {{ .Release.Namespace }}
+data:
+  ZESTFLOW_ENV: {{ .Values.environment | quote }}
+  ZESTFLOW_DEBUG: "false"
+  DATABASE_BACKEND: "postgresql"
+  REDIS_ENABLED: "true"
+  RATE_LIMIT_ENABLED: "true"
+  FRONTEND_ORIGINS: {{ .Values.frontendOrigins | quote }}
+  APP_VERSION: {{ .Values.appVersion | quote }}

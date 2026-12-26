@@ -64,7 +64,9 @@ const STRATEGIES = [
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ||
-  'http://localhost:8000';
+  (typeof window !== 'undefined' && window.location.port === '8080'
+    ? window.location.origin
+    : 'http://localhost:8000');
 
 const WS_BASE = API_BASE.replace(/^http/, 'ws');
 

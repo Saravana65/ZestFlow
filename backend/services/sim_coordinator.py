@@ -1,9 +1,11 @@
 """Distributed simulation job coordination across backend replicas (PostgreSQL + Redis)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any, Optional
+import uuid
 
 from sqlalchemy import text
 
@@ -127,3 +129,48 @@ class SimCoordinator:
             return False
         channel = self.redis.key("events", "sim_ctrl")
         return await self.redis.publish_json(channel, {"run_id": run_id, "command": command, "source_replica": self.replica_id})
+
+    async def send_lifecycle_command(self, run_id: str, command: str, *, timeout_seconds: float = 3.0) -> Optional[dict[str, Any]]:
+        """Send a durable cross-replica lifecycle command and await owner ACK."""
+        if self.redis is None or not self.redis.enabled or self.redis.client is None:
+            return None
+        cmd_id = uuid.uuid4().hex[:12]
+        cmd_key = self.redis.key("sim", run_id, f"cmd:{cmd_id}")
+        ack_key = self.redis.key("sim", run_id, f"ack:{cmd_id}")
+        payload = {"cmd_id": cmd_id, "run_id": run_id, "command": command, "source_replica": self.replica_id}
+        await self.redis.client.set(cmd_key, json.dumps(payload), ex=60)
+        await self.redis.publish_json(self.redis.key("events", "sim_ctrl"), payload)
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            raw_ack = await self.redis.client.get(ack_key)
+            if raw_ack is not None:
+                return json.loads(raw_ack)
+            await asyncio.sleep(0.05)
+        return None
+
+    async def write_command_ack(self, run_id: str, cmd_id: str, result: dict[str, Any]) -> None:
+        if self.redis is None or not self.redis.enabled or self.redis.client is None or not cmd_id:
+            return
+        ack_key = self.redis.key("sim", run_id, f"ack:{cmd_id}")
+        await self.redis.client.set(ack_key, json.dumps(result), ex=60)
+
+    async def expire_stale_jobs(self) -> int:
+        """Transition expired RUNNING/PAUSED jobs to INTERRUPTED so abandoned runs do not stay RUNNING."""
+        if self.pg is None:
+            return 0
+        now_ts = int(time.time())
+        async with self.pg.session_factory() as session:
+            res = await session.execute(
+                text(
+                    """
+                    UPDATE zf_sim_jobs
+                    SET status = 'INTERRUPTED', updated_at = NOW()
+                    WHERE status IN ('RUNNING', 'PAUSED')
+                      AND lease_expires_at IS NOT NULL
+                      AND lease_expires_at < :now
+                    """
+                ),
+                {"now": now_ts},
+            )
+            await session.commit()
+            return int(res.rowcount or 0)

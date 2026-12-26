@@ -1,0 +1,13 @@
+environment: development
+frontendOrigins: "http://127.0.0.1:8080,http://localhost:8080"
+backend:
+  replicas: 2
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "320Mi"
+    limits:
+      cpu: "750m"
+      memory: "800Mi"
+postgres:
+  storageSize: 1Gi

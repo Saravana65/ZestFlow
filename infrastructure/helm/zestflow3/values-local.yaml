@@ -1,0 +1,6 @@
+environment: development
+frontendOrigins: "http://127.0.0.1:8080,http://localhost:8080"
+backend:
+  replicas: 2
+postgres:
+  storageSize: 1Gi

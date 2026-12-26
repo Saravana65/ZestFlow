@@ -35,6 +35,8 @@ class ConnectionManager:
         self._pubsub_channel: str = "zf:dev:events:ws"
         self._pubsub_task: asyncio.Task[None] | None = None
         self._seen_event_ids: deque[str] = deque(maxlen=2000)
+        self._event_seq: int = 0
+        self._replay_ring: deque[dict[str, Any]] = deque(maxlen=200)
 
     def attach_redis(self, redis_service: Any, replica_id: str, channel: str) -> None:
         self._redis_service = redis_service
@@ -169,8 +171,13 @@ class ConnectionManager:
 
     async def broadcast(self, payload: dict[str, Any]) -> None:
         eid = str(uuid.uuid4().hex)
+        self._event_seq += 1
         self._seen_event_ids.append(eid)
+        self._replay_ring.append({"seq": self._event_seq, "event_id": eid, "payload": payload})
         await self._local_broadcast(payload)
         if self._redis_service is not None and getattr(self._redis_service, "enabled", False):
             envelope = {"_event_id": eid, "_origin_replica": self._replica_id, "payload": payload}
             await self._redis_service.publish_json(self._pubsub_channel, envelope)
+
+    def get_recent_events(self, since_seq: int = 0) -> list[dict[str, Any]]:
+        return [item for item in self._replay_ring if item["seq"] > since_seq]
