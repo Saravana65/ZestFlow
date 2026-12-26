@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Clock, Heart, MapPin, Search, Sparkles, Star } from 'lucide-react';
+import { AlertTriangle, Clock, Heart, MapPin, RefreshCw, Search, Sparkles, Star } from 'lucide-react';
 import { SafeImage } from '../../components/SafeImage';
 import {
+  CommerceApiError,
   fetchCommerceCategories,
   fetchCommerceRestaurants,
   fetchCustomerFavorites,
@@ -14,6 +15,43 @@ import { useLocationStore } from '../../store/locationStore';
 interface CustomerHomePageProps {
   initialMode?: 'home' | 'restaurants' | 'search';
   onNavigate: (path: string) => void;
+}
+
+type HomeErrorState = {
+  kind: 'backend_unavailable' | 'version_mismatch' | 'api_error';
+  title: string;
+  message: string;
+};
+
+function classifyHomeError(e: unknown): HomeErrorState {
+  if (e instanceof CommerceApiError) {
+    if (e.isNetworkError || e.status === 502 || e.status === 503 || e.status === 504) {
+      return {
+        kind: 'backend_unavailable',
+        title: 'Backend unavailable',
+        message:
+          'Unable to reach the ZestFlow 3.0 backend API. Ensure the backend server is running and click Retry.',
+      };
+    }
+    if (e.status === 404) {
+      return {
+        kind: 'version_mismatch',
+        title: 'Backend version mismatch',
+        message:
+          'The running backend returned HTTP 404 for /commerce/restaurants. A stale backend version may be running on port 8000 — restart it with the latest ZestFlow 3.0 backend.',
+      };
+    }
+    return {
+      kind: 'api_error',
+      title: `API error (HTTP ${e.status || 500})`,
+      message: e.message || 'Failed to load restaurant catalogue.',
+    };
+  }
+  return {
+    kind: 'api_error',
+    title: 'API error',
+    message: e instanceof Error ? e.message : 'Unable to load restaurants',
+  };
 }
 
 export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerHomePageProps) {
@@ -29,13 +67,26 @@ export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerH
   const [cuisine, setCuisine] = useState('');
   const [dietary, setDietary] = useState<'ALL' | 'VEG' | 'VEGAN' | 'NON_VEG'>('ALL');
   const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<HomeErrorState | null>(null);
+  const [categoryErr, setCategoryErr] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
+    setCategoryErr(null);
     void fetchCommerceCategories()
-      .then((r) => setCategories(r.categories))
-      .catch(() => {});
-  }, []);
+      .then((r) => {
+        if (!cancelled) setCategories(r.categories);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setCategoryErr(e instanceof Error ? e.message : 'Failed to load categories');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [retryToken]);
 
   useEffect(() => {
     if (token) {
@@ -58,7 +109,10 @@ export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerH
         }
       })
       .catch((e) => {
-        if (!cancelled) setErr(e instanceof Error ? e.message : 'Unable to load restaurants');
+        if (!cancelled) {
+          setRestaurants([]);
+          setErr(classifyHomeError(e));
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -66,7 +120,7 @@ export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerH
     return () => {
       cancelled = true;
     };
-  }, [search, cuisine, dietary]);
+  }, [search, cuisine, dietary, retryToken]);
 
   const handleFav = async (e: React.MouseEvent, rid: string) => {
     e.stopPropagation();
@@ -181,7 +235,7 @@ export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerH
               : 'border-slate-200 bg-white text-slate-600'
           }`}
         >
-          All Cuisines ({restaurants.length})
+          {loading || err ? 'All Cuisines' : `All Cuisines (${restaurants.length})`}
         </button>
         {categories.map((c) => (
           <button
@@ -199,7 +253,19 @@ export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerH
         ))}
       </section>
 
-      {err && <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{err}</div>}
+      {categoryErr && !err && (
+        <div className="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <span>Unable to load cuisine categories: {categoryErr}</span>
+          <button
+            type="button"
+            onClick={() => setRetryToken((t) => t + 1)}
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-800 hover:bg-amber-100"
+          >
+            <RefreshCw className="h-3 w-3" />
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Restaurant Grid */}
       {loading ? (
@@ -208,9 +274,30 @@ export function CustomerHomePage({ initialMode = 'home', onNavigate }: CustomerH
             <div key={i} className="h-64 animate-pulse rounded-2xl bg-slate-200/70" />
           ))}
         </div>
+      ) : err ? (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center space-y-3"
+        >
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-red-100 text-red-600">
+            <AlertTriangle className="h-5 w-5" />
+          </div>
+          <h2 className="text-base font-bold text-red-900">{err.title}</h2>
+          <p className="mx-auto max-w-lg text-xs text-red-700">{err.message}</p>
+          <button
+            type="button"
+            onClick={() => setRetryToken((t) => t + 1)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </button>
+        </div>
       ) : restaurants.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          No restaurants matched your filters. Try clearing your search or dietary filter.
+          {search.trim() || cuisine || dietary !== 'ALL'
+            ? 'No restaurants matched your filters. Try clearing your search or dietary filter.'
+            : 'The restaurant catalogue is currently empty.'}
         </div>
       ) : (
         <section className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

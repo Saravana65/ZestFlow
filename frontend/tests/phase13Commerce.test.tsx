@@ -1,9 +1,15 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CartReplaceModal } from '../src/features/commerce/CartReplaceModal';
+import { CustomerHomePage } from '../src/features/commerce/CustomerHomePage';
+import * as commerceApi from '../src/services/commerceApi';
 import { useCartStore } from '../src/store/cartStore';
 
 describe('Phase 13 Unified Commerce Cart Store & Replace Modal', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   beforeEach(() => {
     localStorage.clear();
     useCartStore.getState().clearCart();
@@ -116,5 +122,23 @@ describe('Phase 13 Unified Commerce Cart Store & Replace Modal', () => {
     expect(useCartStore.getState().restaurantId).toBe('REST_ZF_02');
     expect(useCartStore.getState().items).toHaveLength(1);
     expect(useCartStore.getState().items[0]?.name).toBe('Masala Dosa');
+  });
+
+  it('distinguishes backend version mismatch (404) and network errors from empty search results', async () => {
+    vi.spyOn(commerceApi, 'fetchCommerceCategories').mockRejectedValueOnce(
+      new commerceApi.CommerceApiError('Not Found', 404, false),
+    );
+    vi.spyOn(commerceApi, 'fetchCommerceRestaurants').mockRejectedValueOnce(
+      new commerceApi.CommerceApiError('Not Found', 404, false),
+    );
+
+    render(<CustomerHomePage onNavigate={() => {}} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Backend version mismatch')).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/No restaurants matched your filters/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('All Cuisines (0)')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Retry/i })).toBeInTheDocument();
   });
 });

@@ -3948,7 +3948,9 @@ async def auth_register(payload: AuthRegisterRequest):
         )
     from core.unified_commerce import unified_commerce_service
 
-    unified_commerce_service.update_profile(cust_id, {"full_name": payload.full_name})
+    await unified_commerce_service.update_profile(
+        cust_id, {"full_name": payload.full_name}, pg_engine_manager=pg_engine_manager
+    )
     return await auth_service.authenticate_async(email_norm, payload.password, pg_engine_manager, auth_repo)
 
 
@@ -4099,7 +4101,9 @@ async def commerce_cancel_order(order_id: str, ctx: AuthContext = _FastAPIDepend
 async def commerce_get_profile(ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
     from core.unified_commerce import unified_commerce_service
 
-    return unified_commerce_service.get_profile(ctx.entity_id or ctx.user_id)
+    return await unified_commerce_service.get_profile(
+        ctx.entity_id or ctx.user_id, pg_engine_manager=pg_engine_manager
+    )
 
 
 @app.post("/commerce/profile")
@@ -4109,14 +4113,22 @@ async def commerce_update_profile(
 ):
     from core.unified_commerce import unified_commerce_service
 
-    return unified_commerce_service.update_profile(ctx.entity_id or ctx.user_id, payload.model_dump())
+    return await unified_commerce_service.update_profile(
+        ctx.entity_id or ctx.user_id,
+        payload.model_dump(),
+        pg_engine_manager=pg_engine_manager,
+    )
 
 
 @app.get("/commerce/addresses")
 async def commerce_list_addresses(ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
     from core.unified_commerce import unified_commerce_service
 
-    return {"addresses": unified_commerce_service.list_addresses(ctx.entity_id or ctx.user_id)}
+    return {
+        "addresses": await unified_commerce_service.list_addresses(
+            ctx.entity_id or ctx.user_id, pg_engine_manager=pg_engine_manager
+        )
+    }
 
 
 @app.post("/commerce/addresses")
@@ -4126,14 +4138,22 @@ async def commerce_add_address(
 ):
     from core.unified_commerce import unified_commerce_service
 
-    return unified_commerce_service.add_address(ctx.entity_id or ctx.user_id, payload.model_dump())
+    return await unified_commerce_service.add_address(
+        ctx.entity_id or ctx.user_id,
+        payload.model_dump(),
+        pg_engine_manager=pg_engine_manager,
+    )
 
 
 @app.get("/commerce/favorites")
 async def commerce_list_favorites(ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
     from core.unified_commerce import unified_commerce_service
 
-    return {"favorites": unified_commerce_service.list_favorites(ctx.entity_id or ctx.user_id)}
+    return {
+        "favorites": await unified_commerce_service.list_favorites(
+            ctx.entity_id or ctx.user_id, pg_engine_manager=pg_engine_manager
+        )
+    }
 
 
 @app.post("/commerce/favorites/{restaurant_id}")
@@ -4143,4 +4163,8 @@ async def commerce_toggle_favorite(
 ):
     from core.unified_commerce import unified_commerce_service
 
-    return unified_commerce_service.toggle_favorite(ctx.entity_id or ctx.user_id, restaurant_id)
+    return await unified_commerce_service.toggle_favorite(
+        ctx.entity_id or ctx.user_id,
+        restaurant_id,
+        pg_engine_manager=pg_engine_manager,
+    )

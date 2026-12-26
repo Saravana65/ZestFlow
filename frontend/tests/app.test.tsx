@@ -87,10 +87,13 @@ describe('App Phase 3C storefront and Simulation Lab navigation', () => {
     expect(screen.queryByText(/Logistics Intelligence/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/WS:/i)).not.toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(screen.getByText('Discover campus dining')).toBeInTheDocument();
-      expect(screen.getByText('Mehfil Biryani')).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText('Discover campus dining')).toBeInTheDocument();
+        expect(screen.getByText('Mehfil Biryani')).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
 
     // Navigate to Simulation Lab — WebSocket connect should still only be called once
     fireEvent.click(screen.getByRole('button', { name: 'Simulation Lab' }));

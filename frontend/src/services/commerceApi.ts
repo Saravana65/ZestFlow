@@ -120,24 +120,48 @@ export interface UnifiedOrderDoc {
   created_at_epoch: number;
 }
 
+export class CommerceApiError extends Error {
+  status: number;
+  isNetworkError: boolean;
+
+  constructor(message: string, status = 0, isNetworkError = false) {
+    super(message);
+    this.name = 'CommerceApiError';
+    this.status = status;
+    this.isNetworkError = isNetworkError;
+  }
+}
+
 async function reqJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init?.headers || {}),
+      },
+    });
+  } catch (err) {
+    throw new CommerceApiError(
+      err instanceof Error ? err.message : 'Backend server is unreachable',
+      0,
+      true,
+    );
+  }
   const text = await res.text();
   let data: unknown = null;
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error(`Invalid response from ${path}`);
+    if (!res.ok) {
+      throw new CommerceApiError(`HTTP ${res.status} from ${path}`, res.status, false);
+    }
+    throw new CommerceApiError(`Invalid response from ${path}`, res.status, false);
   }
   if (!res.ok) {
     const detail = (data as { detail?: string })?.detail || `HTTP ${res.status}`;
-    throw new Error(detail);
+    throw new CommerceApiError(detail, res.status, false);
   }
   return data as T;
 }

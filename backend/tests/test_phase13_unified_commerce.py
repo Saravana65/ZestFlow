@@ -178,3 +178,45 @@ def test_unified_multi_item_order_lifecycle_scheduled_pooling_and_authz():
     fav = client.post("/api/commerce/favorites/REST_MEHFIL", headers=nhdr)
     assert fav.status_code == 200
     assert fav.json()["is_favorite"] is True
+
+
+def test_rider_locks_never_reuse_occupied_riders(client):
+    from core.unified_commerce import unified_commerce_service
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "customer@zestflow.local", "password": "CustDev#2026"},
+    )
+    assert login.status_code == 200
+    hdr = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    menu = client.get("/api/commerce/restaurants/REST_MEHFIL").json()["menu"]
+    item_id = menu[0]["item_id"]
+
+    # Occupy all 4 candidate riders
+    unified_commerce_service._rider_locks = {
+        "R-ZF-101": "ZFO-LOCK-1",
+        "R-ZF-102": "ZFO-LOCK-2",
+        "R-ZF-103": "ZFO-LOCK-3",
+        "R-ZF-104": "ZFO-LOCK-4",
+    }
+    try:
+        res = client.post(
+            "/api/commerce/orders",
+            json={
+                "restaurant_id": "REST_MEHFIL",
+                "items": [{"item_id": item_id, "quantity": 1}],
+                "destination_lat": 17.5200,
+                "destination_lon": 78.6300,
+                "destination_label": "Hostel Gate 2",
+                "delivery_mode": "IMMEDIATE",
+                "payment_method": "COD_SIMULATED",
+            },
+            headers=hdr,
+        )
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["logistics"]["assigned_rider_id"] is None
+        assert data["logistics"]["strategy_selected"] == "QUEUED_NO_AVAILABLE_RIDER"
+    finally:
+        unified_commerce_service._rider_locks.clear()

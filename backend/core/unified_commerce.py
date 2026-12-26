@@ -431,9 +431,27 @@ class UnifiedCommerceService:
                 AllocationRider(rider_id="R-ZF-103", lat=17.5140, lon=78.6245, available=True),
                 AllocationRider(rider_id="R-ZF-104", lat=17.5205, lon=78.6315, available=True),
             ]
-            unlocked = [r for r in candidate_pool if r.rider_id not in self._rider_locks] or candidate_pool
+            locked_riders = set(self._rider_locks.keys())
+            if pg_engine_manager is not None:
+                async with pg_engine_manager.engine.connect() as conn:
+                    has_tbl = (await conn.execute(text("SELECT to_regclass('public.unified_orders')"))).scalar()
+                    if has_tbl is not None:
+                        rrows = (
+                            await conn.execute(
+                                text(
+                                    "SELECT DISTINCT assigned_rider_id FROM unified_orders "
+                                    "WHERE assigned_rider_id IS NOT NULL "
+                                    "AND status IN ('CONFIRMED', 'PREPARING', 'OUT_FOR_DELIVERY')"
+                                )
+                            )
+                        ).all()
+                        locked_riders.update(str(r[0]) for r in rrows if r[0])
 
-            if pooling_eligible and active_peers:
+            unlocked = [r for r in candidate_pool if r.rider_id not in locked_riders]
+
+            if not unlocked:
+                strategy_selected = "QUEUED_NO_AVAILABLE_RIDER"
+            elif pooling_eligible and active_peers:
                 pts = [
                     ClusterableOrder(
                         order_id=o["order_id"],
@@ -471,7 +489,7 @@ class UnifiedCommerceService:
                         batch_id = getattr(vrp_res.routes[0], "batch_id", f"BATCH-{uuid.uuid4().hex[:6].upper()}")
                         strategy_selected = "DBSCAN_OR_TOOLS_BATCH"
 
-            if not assigned_rider_id:
+            if unlocked and not assigned_rider_id:
                 alloc_res = allocate_riders(
                     unlocked,
                     [
@@ -721,21 +739,21 @@ class UnifiedCommerceService:
             return doc
 
     async def get_order(self, order_id: str, *, pg_engine_manager: Any = None) -> Optional[dict[str, Any]]:
-        if order_id in self._orders:
-            return self._orders[order_id]
         if pg_engine_manager is not None:
             async with pg_engine_manager.engine.connect() as conn:
-                row = (
-                    await conn.execute(
-                        text("SELECT payload_json FROM unified_orders WHERE order_id = :oid"),
-                        {"oid": order_id},
-                    )
-                ).first()
-                if row is not None:
-                    doc = json.loads(row[0])
-                    self._orders[order_id] = doc
-                    return doc
-        return None
+                has_tbl = (await conn.execute(text("SELECT to_regclass('public.unified_orders')"))).scalar()
+                if has_tbl is not None:
+                    row = (
+                        await conn.execute(
+                            text("SELECT payload_json FROM unified_orders WHERE order_id = :oid"),
+                            {"oid": order_id},
+                        )
+                    ).first()
+                    if row is not None:
+                        doc = json.loads(row[0])
+                        self._orders[order_id] = doc
+                        return doc
+        return self._orders.get(order_id)
 
     async def list_orders(
         self,
@@ -761,7 +779,55 @@ class UnifiedCommerceService:
         return sorted(items, key=lambda o: o["created_at_epoch"], reverse=True)
 
     # Customer Profile, Saved Addresses & Favorites
-    def get_profile(self, customer_id: str, email: str = "") -> dict[str, Any]:
+    async def get_profile(
+        self, customer_id: str, email: str = "", *, pg_engine_manager: Any = None
+    ) -> dict[str, Any]:
+        if pg_engine_manager is not None:
+            async with pg_engine_manager.engine.begin() as conn:
+                has_tbl = (await conn.execute(text("SELECT to_regclass('public.customer_profiles')"))).scalar()
+                if has_tbl is not None:
+                    row = (
+                        await conn.execute(
+                            text(
+                                "SELECT customer_id, email, full_name, phone, dietary_preference "
+                                "FROM customer_profiles WHERE customer_id = :cid"
+                            ),
+                            {"cid": customer_id},
+                        )
+                    ).first()
+                    if row is not None:
+                        prof = {
+                            "customer_id": row[0],
+                            "email": row[1],
+                            "full_name": row[2],
+                            "phone": row[3],
+                            "dietary_preference": row[4],
+                        }
+                        self._profiles[customer_id] = prof
+                        return prof
+                    default_prof = {
+                        "customer_id": customer_id,
+                        "email": email or f"{customer_id.lower()}@zestflow.local",
+                        "full_name": "ZestFlow Campus Customer",
+                        "phone": "+91-90000-00000",
+                        "dietary_preference": "ALL",
+                    }
+                    await conn.execute(
+                        text(
+                            "INSERT INTO customer_profiles (customer_id, email, full_name, phone, dietary_preference) "
+                            "VALUES (:cid, :email, :fn, :ph, :dp) ON CONFLICT (customer_id) DO NOTHING"
+                        ),
+                        {
+                            "cid": default_prof["customer_id"],
+                            "email": default_prof["email"],
+                            "fn": default_prof["full_name"],
+                            "ph": default_prof["phone"],
+                            "dp": default_prof["dietary_preference"],
+                        },
+                    )
+                    self._profiles[customer_id] = default_prof
+                    return default_prof
+
         if customer_id not in self._profiles:
             self._profiles[customer_id] = {
                 "customer_id": customer_id,
@@ -772,14 +838,92 @@ class UnifiedCommerceService:
             }
         return self._profiles[customer_id]
 
-    def update_profile(self, customer_id: str, updates: dict[str, Any]) -> dict[str, Any]:
-        prof = self.get_profile(customer_id)
+    async def update_profile(
+        self, customer_id: str, updates: dict[str, Any], *, pg_engine_manager: Any = None
+    ) -> dict[str, Any]:
+        prof = await self.get_profile(customer_id, pg_engine_manager=pg_engine_manager)
         for k in ("full_name", "phone", "dietary_preference"):
             if k in updates and updates[k] is not None:
                 prof[k] = str(updates[k])
+        if pg_engine_manager is not None:
+            async with pg_engine_manager.engine.begin() as conn:
+                has_tbl = (await conn.execute(text("SELECT to_regclass('public.customer_profiles')"))).scalar()
+                if has_tbl is not None:
+                    await conn.execute(
+                        text(
+                            "UPDATE customer_profiles SET full_name = :fn, phone = :ph, dietary_preference = :dp "
+                            "WHERE customer_id = :cid"
+                        ),
+                        {
+                            "cid": customer_id,
+                            "fn": prof["full_name"],
+                            "ph": prof["phone"],
+                            "dp": prof["dietary_preference"],
+                        },
+                    )
         return prof
 
-    def list_addresses(self, customer_id: str) -> list[dict[str, Any]]:
+    async def list_addresses(
+        self, customer_id: str, *, pg_engine_manager: Any = None
+    ) -> list[dict[str, Any]]:
+        if pg_engine_manager is not None:
+            async with pg_engine_manager.engine.begin() as conn:
+                has_tbl = (await conn.execute(text("SELECT to_regclass('public.customer_addresses')"))).scalar()
+                if has_tbl is not None:
+                    rows = (
+                        await conn.execute(
+                            text(
+                                "SELECT address_id, label, display_address, lat, lon, campus_zone_id, is_default "
+                                "FROM customer_addresses WHERE customer_id = :cid ORDER BY is_default DESC, address_id ASC"
+                            ),
+                            {"cid": customer_id},
+                        )
+                    ).all()
+                    if rows:
+                        return [
+                            {
+                                "address_id": r[0],
+                                "label": r[1],
+                                "display_address": r[2],
+                                "lat": float(r[3]),
+                                "lon": float(r[4]),
+                                "campus_zone_id": r[5],
+                                "is_default": bool(r[6]),
+                            }
+                            for r in rows
+                        ]
+                    seeded = [
+                        {
+                            "address_id": f"ADDR_{customer_id}_{loc.location_id}",
+                            "label": loc.gate_name,
+                            "display_address": loc.display_address,
+                            "lat": loc.coords[0],
+                            "lon": loc.coords[1],
+                            "campus_zone_id": loc.campus_zone_id,
+                            "is_default": idx == 0,
+                        }
+                        for idx, loc in enumerate(CAMPUS_DELIVERY_LOCATIONS[:3])
+                    ]
+                    for a in seeded:
+                        await conn.execute(
+                            text(
+                                "INSERT INTO customer_addresses "
+                                "(address_id, customer_id, label, display_address, lat, lon, campus_zone_id, is_default) "
+                                "VALUES (:aid, :cid, :lbl, :disp, :lat, :lon, :zone, :def) ON CONFLICT (address_id) DO NOTHING"
+                            ),
+                            {
+                                "aid": a["address_id"],
+                                "cid": customer_id,
+                                "lbl": a["label"],
+                                "disp": a["display_address"],
+                                "lat": a["lat"],
+                                "lon": a["lon"],
+                                "zone": a["campus_zone_id"],
+                                "def": a["is_default"],
+                            },
+                        )
+                    return seeded
+
         if customer_id not in self._addresses:
             self._addresses[customer_id] = [
                 {
@@ -795,8 +939,10 @@ class UnifiedCommerceService:
             ]
         return self._addresses[customer_id]
 
-    def add_address(self, customer_id: str, addr: dict[str, Any]) -> dict[str, Any]:
-        addrs = self.list_addresses(customer_id)
+    async def add_address(
+        self, customer_id: str, addr: dict[str, Any], *, pg_engine_manager: Any = None
+    ) -> dict[str, Any]:
+        addrs = await self.list_addresses(customer_id, pg_engine_manager=pg_engine_manager)
         new_addr = {
             "address_id": f"ADDR_{uuid.uuid4().hex[:8].upper()}",
             "label": str(addr.get("label") or "Saved Gate"),
@@ -806,16 +952,99 @@ class UnifiedCommerceService:
             "campus_zone_id": str(addr.get("campus_zone_id") or "ZONE_ACADEMIC_CORE"),
             "is_default": bool(addr.get("is_default", False)),
         }
+        if pg_engine_manager is not None:
+            async with pg_engine_manager.engine.begin() as conn:
+                has_tbl = (await conn.execute(text("SELECT to_regclass('public.customer_addresses')"))).scalar()
+                if has_tbl is not None:
+                    if new_addr["is_default"]:
+                        await conn.execute(
+                            text("UPDATE customer_addresses SET is_default = false WHERE customer_id = :cid"),
+                            {"cid": customer_id},
+                        )
+                    await conn.execute(
+                        text(
+                            "INSERT INTO customer_addresses "
+                            "(address_id, customer_id, label, display_address, lat, lon, campus_zone_id, is_default) "
+                            "VALUES (:aid, :cid, :lbl, :disp, :lat, :lon, :zone, :def)"
+                        ),
+                        {
+                            "aid": new_addr["address_id"],
+                            "cid": customer_id,
+                            "lbl": new_addr["label"],
+                            "disp": new_addr["display_address"],
+                            "lat": new_addr["lat"],
+                            "lon": new_addr["lon"],
+                            "zone": new_addr["campus_zone_id"],
+                            "def": new_addr["is_default"],
+                        },
+                    )
+                    return new_addr
         if new_addr["is_default"]:
             for a in addrs:
                 a["is_default"] = False
         addrs.append(new_addr)
         return new_addr
 
-    def list_favorites(self, customer_id: str) -> list[str]:
+    async def list_favorites(self, customer_id: str, *, pg_engine_manager: Any = None) -> list[str]:
+        if pg_engine_manager is not None:
+            async with pg_engine_manager.engine.connect() as conn:
+                has_tbl = (await conn.execute(text("SELECT to_regclass('public.customer_favorites')"))).scalar()
+                if has_tbl is not None:
+                    rows = (
+                        await conn.execute(
+                            text("SELECT restaurant_id FROM customer_favorites WHERE customer_id = :cid ORDER BY restaurant_id"),
+                            {"cid": customer_id},
+                        )
+                    ).all()
+                    return [str(r[0]) for r in rows]
         return sorted(self._favorites.get(customer_id, set()))
 
-    def toggle_favorite(self, customer_id: str, restaurant_id: str) -> dict[str, Any]:
+    async def toggle_favorite(
+        self, customer_id: str, restaurant_id: str, *, pg_engine_manager: Any = None
+    ) -> dict[str, Any]:
+        if pg_engine_manager is not None:
+            async with pg_engine_manager.engine.begin() as conn:
+                has_tbl = (await conn.execute(text("SELECT to_regclass('public.customer_favorites')"))).scalar()
+                if has_tbl is not None:
+                    existing = (
+                        await conn.execute(
+                            text(
+                                "SELECT 1 FROM customer_favorites "
+                                "WHERE customer_id = :cid AND restaurant_id = :rid"
+                            ),
+                            {"cid": customer_id, "rid": restaurant_id},
+                        )
+                    ).first()
+                    if existing is not None:
+                        await conn.execute(
+                            text(
+                                "DELETE FROM customer_favorites "
+                                "WHERE customer_id = :cid AND restaurant_id = :rid"
+                            ),
+                            {"cid": customer_id, "rid": restaurant_id},
+                        )
+                        is_fav = False
+                    else:
+                        await conn.execute(
+                            text(
+                                "INSERT INTO customer_favorites (customer_id, restaurant_id) "
+                                "VALUES (:cid, :rid) ON CONFLICT DO NOTHING"
+                            ),
+                            {"cid": customer_id, "rid": restaurant_id},
+                        )
+                        is_fav = True
+                    rows = (
+                        await conn.execute(
+                            text("SELECT restaurant_id FROM customer_favorites WHERE customer_id = :cid ORDER BY restaurant_id"),
+                            {"cid": customer_id},
+                        )
+                    ).all()
+                    return {
+                        "restaurant_id": restaurant_id,
+                        "is_favorite": is_fav,
+                        "favorites": [str(r[0]) for r in rows],
+                    }
+
         favs = self._favorites.setdefault(customer_id, set())
         if restaurant_id in favs:
             favs.remove(restaurant_id)
