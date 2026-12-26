@@ -282,9 +282,9 @@ class CustomerLifecycleOrchestrator:
                 vrp_riders = [BatchRider(rider_id=r.rider_id, lat=r.lat, lon=r.lon, vehicle_capacity=3) for r in unlocked[:2]]
                 vrp_res = optimize_batches(vrp_riders, batch_orders, strategy=BatchingStrategy.OR_TOOLS_VRP)
                 metrics_registry.record_solver("ortools_vrp", "ok", (time.perf_counter() - t_vrp) * 1000.0)
-                if vrp_res.batches:
-                    assigned_rider_id = vrp_res.batches[0].rider_id
-                    batch_id = vrp_res.batches[0].batch_id
+                if vrp_res.routes:
+                    assigned_rider_id = vrp_res.routes[0].rider_id
+                    batch_id = getattr(vrp_res.routes[0], "batch_id", f"batch_{uuid.uuid4().hex[:6]}")
                     strategy_selected = "DBSCAN_OR_TOOLS_BATCH"
                     decision_reason = f"Pooled with {len(active_peers)} active order(s) via DBSCAN + OR-Tools CVRPTW."
                 trace.append({"step": "8_9_allocation_vrp", "strategy": strategy_selected, "rider_id": assigned_rider_id, "batch_id": batch_id})
