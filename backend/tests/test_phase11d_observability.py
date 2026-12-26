@@ -89,7 +89,8 @@ def test_metrics_endpoint_accepts_scrape_token_and_rejects_anon(monkeypatch):
     r_unauth = client.get("/metrics")
     assert r_unauth.status_code == 401
 
-    monkeypatch.setattr(main.settings, "prometheus_scrape_token", "zf-scrape-secret")
+    from dataclasses import replace
+    monkeypatch.setattr(main, "settings", replace(main.settings, prometheus_scrape_token="zf-scrape-secret"))
     r_bad = client.get("/metrics", headers={"X-Scrape-Token": "wrong"})
     assert r_bad.status_code == 401
 
