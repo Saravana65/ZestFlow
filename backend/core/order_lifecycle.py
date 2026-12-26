@@ -319,7 +319,7 @@ class CustomerLifecycleOrchestrator:
                 post_ready_wait_mins=2.0,
                 transit_mins=max(4.0, pred_eta - pred_prep),
             )
-            freshness_score = float(qual.estimated_quality_at_delivery)
+            freshness_score = float(qual.quality_at_delivery)
             trace.append({"step": "10_freshness", "freshness_score": freshness_score, "risk_level": str(qual.risk_level.value)})
 
             t_rt = time.perf_counter()
@@ -333,7 +333,7 @@ class CustomerLifecycleOrchestrator:
                 objective=RoutingObjective.FASTEST_TIME,
             )
             metrics_registry.record_solver("bidirectional_astar", "ok", (time.perf_counter() - t_rt) * 1000.0)
-            dist_km = float(route_res.total_distance_m) / 1000.0
+            dist_km = float(route_res.total_distance_meters) / 1000.0
             trace.append({"step": "11_route_compute", "algorithm": "BIDIRECTIONAL_A_STAR", "distance_km": round(dist_km, 3)})
 
             rec = LifecycleOrderRecord(
