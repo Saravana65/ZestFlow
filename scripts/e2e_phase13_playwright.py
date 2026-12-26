@@ -49,7 +49,8 @@ def run_e2e() -> dict:
         results["screenshots"].append(str(shot))
 
         # Verify 30 restaurants loaded
-        rest_cards = page.locator("button:has-text('Order Now'), div[role='button']:has-text('mins'), article, button:has-text('mins')")
+        rest_cards = page.locator("section.grid div[role='button']")
+        rest_cards.first.wait_for(timeout=15000)
         card_count = rest_cards.count()
         results["journeys"]["home_restaurant_cards_detected"] = card_count
 
@@ -64,7 +65,7 @@ def run_e2e() -> dict:
             page.wait_for_timeout(600)
 
         # 2. Open first restaurant
-        page.locator("text=Spice Garden Kitchen").first.click()
+        page.locator("section.grid div[role='button']").nth(0).click()
         page.wait_for_selector("text=ADD", timeout=15000)
         page.wait_for_timeout(800)
         shot = OUT_DIR / "02_desktop_restaurant_menu.png"
@@ -156,15 +157,15 @@ def run_e2e() -> dict:
 
         # 6. Journey 2: Restaurant switch Replace / Cancel modal
         page.goto(BASE_URL, wait_until="networkidle")
-        page.wait_for_selector("text=Spice Garden Kitchen", timeout=10000)
-        page.locator("text=Spice Garden Kitchen").first.click()
+        page.locator("section.grid div[role='button']").nth(0).wait_for(timeout=10000)
+        page.locator("section.grid div[role='button']").nth(0).click()
         page.wait_for_selector("text=ADD", timeout=10000)
         page.get_by_role("button", name="ADD", exact=True).first.click()
         page.wait_for_timeout(300)
 
         page.goto(BASE_URL, wait_until="networkidle")
-        page.wait_for_selector("text=Dosa Plaza Express", timeout=10000)
-        page.locator("text=Dosa Plaza Express").first.click()
+        page.locator("section.grid div[role='button']").nth(1).wait_for(timeout=10000)
+        page.locator("section.grid div[role='button']").nth(1).click()
         page.wait_for_selector("text=ADD", timeout=10000)
         page.get_by_role("button", name="ADD", exact=True).first.click()
         page.wait_for_selector("text=Replace cart item?", timeout=10000)
@@ -196,8 +197,8 @@ def run_e2e() -> dict:
 
         # 8. Journey 4: Campus Food Pooling checkout
         page.goto(BASE_URL, wait_until="networkidle")
-        page.wait_for_selector("text=Dosa Plaza Express", timeout=10000)
-        page.locator("text=Dosa Plaza Express").first.click()
+        page.locator("section.grid div[role='button']").nth(2).wait_for(timeout=10000)
+        page.locator("section.grid div[role='button']").nth(2).click()
         page.wait_for_selector("text=ADD", timeout=10000)
         page.get_by_role("button", name="ADD", exact=True).first.click()
         page.wait_for_timeout(300)
@@ -248,7 +249,7 @@ def run_e2e() -> dict:
         shot = OUT_DIR / "12_mobile_home.png"
         mpage.screenshot(path=str(shot), full_page=False)
         results["screenshots"].append(str(shot))
-        mpage.locator("text=Spice Garden Kitchen").first.click()
+        mpage.locator("section.grid div[role='button']").nth(0).click()
         mpage.wait_for_selector("text=ADD", timeout=10000)
         mpage.get_by_role("button", name="ADD", exact=True).first.click()
         mpage.wait_for_timeout(400)
