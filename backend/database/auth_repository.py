@@ -25,7 +25,7 @@ class AuthRepository:
                 """
                 INSERT INTO zf_users (user_id, email, password_hash, role, entity_id, is_active)
                 VALUES (:user_id, :email, :password_hash, :role, :entity_id, true)
-                ON CONFLICT (email) DO NOTHING
+                ON CONFLICT DO NOTHING
                 """
             ),
             {
