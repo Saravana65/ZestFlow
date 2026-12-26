@@ -191,8 +191,8 @@ class CustomerLifecycleOrchestrator:
             if chosen is None:
                 raise ValueError(f"No menu items found for restaurant_id: {restaurant_id}")
 
-            rest_lat = float(rest.coords.lat)
-            rest_lon = float(rest.coords.lon)
+            rest_lat = float(rest.coords[0])
+            rest_lon = float(rest.coords[1])
             food_cat = str(getattr(chosen, "category", "GENERAL") or "GENERAL").upper()
             order_id = f"lco_{uuid.uuid4().hex[:10]}"
             trace: list[dict[str, Any]] = [
