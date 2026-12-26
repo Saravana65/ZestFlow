@@ -1034,6 +1034,7 @@ class SimulationEngine:
         customer_session_id: Optional[str] = None,
         customer_checkout: bool = False,
         allow_pool: bool = True,
+        explicit_order_id: Optional[str] = None,
     ) -> dict[str, Any]:
         async with self.lock:
             resolved_route, resolved_kpt, resolved_freshness = (
@@ -1062,7 +1063,10 @@ class SimulationEngine:
                 target_dt = target_time.astimezone(self.timezone)
 
             self._order_seq += 1
-            order_id = "ORD_" + secrets.token_hex(12) if customer_checkout else f"ORD_{self._order_seq}"
+            if explicit_order_id:
+                order_id = explicit_order_id
+            else:
+                order_id = "ORD_" + secrets.token_hex(12) if customer_checkout else f"ORD_{self._order_seq}"
 
             transit_mins = (
                 sum(seg_durs_s[i] * max(1.0, env_mults[i]) for i in range(len(seg_durs_s)))

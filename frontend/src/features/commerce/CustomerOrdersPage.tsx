@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Navigation, RefreshCw, RotateCcw, ShieldAlert, Truck } from 'lucide-react';
+import { CheckCircle2, Clock, MapPinned, Navigation, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react';
 import {
-  advanceUnifiedOrder,
   cancelUnifiedOrder,
   customerLogin,
   fetchUnifiedOrder,
@@ -15,14 +14,6 @@ interface CustomerOrdersPageProps {
   selectedOrderId?: string;
   onNavigate: (path: string) => void;
 }
-
-const NEXT_STATUS: Record<string, string | null> = {
-  CONFIRMED: 'PREPARING',
-  PREPARING: 'OUT_FOR_DELIVERY',
-  OUT_FOR_DELIVERY: 'DELIVERED',
-  DELIVERED: null,
-  CANCELLED: null,
-};
 
 export function CustomerOrdersPage({ selectedOrderId, onNavigate }: CustomerOrdersPageProps) {
   const { token, setSession } = useCustomerAuthStore();
@@ -65,13 +56,6 @@ export function CustomerOrdersPage({ selectedOrderId, onNavigate }: CustomerOrde
       email: 'customer@zestflow.local',
       fullName: 'Demo Campus Customer',
     });
-  };
-
-  const handleAdvance = async (orderId: string, status: string) => {
-    if (!token) return;
-    const updated = await advanceUnifiedOrder(token, orderId, status);
-    setActiveOrder(updated);
-    setOrders((prev) => prev.map((o) => (o.order_id === updated.order_id ? updated : o)));
   };
 
   const handleCancel = async (orderId: string) => {
@@ -178,14 +162,14 @@ export function CustomerOrdersPage({ selectedOrderId, onNavigate }: CustomerOrde
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {NEXT_STATUS[activeOrder.status] && (
+                {activeOrder.status !== 'DELIVERED' && activeOrder.status !== 'CANCELLED' && (
                   <button
                     type="button"
-                    onClick={() => void handleAdvance(activeOrder.order_id, NEXT_STATUS[activeOrder.status]!)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                    onClick={() => onNavigate(`/tracking/${encodeURIComponent(activeOrder.order_id)}`)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#FC8019] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#e56e0b]"
                   >
-                    <Truck className="h-3.5 w-3.5" />
-                    Simulate -&gt; {NEXT_STATUS[activeOrder.status]}
+                    <MapPinned className="h-3.5 w-3.5" />
+                    Track Live on Map
                   </button>
                 )}
                 {activeOrder.status !== 'DELIVERED' && activeOrder.status !== 'CANCELLED' && (

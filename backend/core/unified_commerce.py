@@ -594,6 +594,21 @@ class UnifiedCommerceService:
             dst_n, _ = net.snap_coordinate(destination_lat, destination_lon)
             route_res = bidirectional_astar(net, src_n.node_id, dst_n.node_id, objective=RoutingObjective.FASTEST_TIME)
             route_km = round(float(route_res.total_distance_meters) / 1000.0, 3)
+            raw_pts = [[round(rest.lat, 6), round(rest.lon, 6)]]
+            for nid in getattr(route_res, "path_nodes", ()) or ():
+                node = net.nodes.get(nid)
+                if node is not None:
+                    raw_pts.append([round(float(node.lat), 6), round(float(node.lon), 6)])
+            raw_pts.append([round(float(destination_lat), 6), round(float(destination_lon), 6)])
+            route_coords: list[list[float]] = []
+            for pt in raw_pts:
+                if not route_coords or route_coords[-1] != pt:
+                    route_coords.append(pt)
+            if len(route_coords) < 2:
+                route_coords = [
+                    [round(rest.lat, 6), round(rest.lon, 6)],
+                    [round(float(destination_lat), 6), round(float(destination_lon), 6)],
+                ]
 
             now_ts = time.time()
             pay_status = "SIMULATED_PAID" if pm == "DIGITAL_SIMULATED" else "COD_PENDING"
@@ -629,6 +644,8 @@ class UnifiedCommerceService:
                     "predicted_eta_mins": round(pred_eta, 1),
                     "freshness_score": round(min_fresh, 4),
                     "route_distance_km": route_km,
+                    "restaurant_coords": [round(rest.lat, 6), round(rest.lon, 6)],
+                    "route_coords": route_coords,
                     "pooling_eligible": pooling_eligible,
                     "scheduled_target_iso": scheduled_target_iso,
                     "kitchen_release_iso": kitchen_release_iso,
@@ -804,6 +821,35 @@ class UnifiedCommerceService:
                     }
                 )
             return doc
+
+    def overlay_sim_order(self, doc: dict[str, Any], sim_order: Any) -> dict[str, Any]:
+        if sim_order is None:
+            return doc
+        state_val = sim_order.state.value if hasattr(sim_order.state, "value") else str(sim_order.state)
+        status_map = {
+            "SCHEDULED_HOLD": "CONFIRMED",
+            "KOT_FIRED_PREPARING": "PREPARING",
+            "READY_FOR_PICKUP": "PREPARING",
+            "PICKED_UP": "OUT_FOR_DELIVERY",
+            "OUT_FOR_DELIVERY": "OUT_FOR_DELIVERY",
+            "DELIVERED": "DELIVERED",
+            "CANCELLED": "CANCELLED",
+        }
+        mapped = status_map.get(state_val, doc.get("status", "CONFIRMED"))
+        if mapped != doc.get("status"):
+            doc["status"] = mapped
+            doc["updated_at_epoch"] = time.time()
+            tl = doc.setdefault("timeline", [])
+            if not any(t.get("status") == mapped for t in tl):
+                tl.append({"status": mapped, "timestamp": time.time(), "note": f"Simulation state: {state_val}"})
+        log = doc.setdefault("logistics", {})
+        if getattr(sim_order, "rider_id", None):
+            log["sim_rider_id"] = sim_order.rider_id
+        log["sim_state"] = state_val
+        log["kpt_remaining_mins"] = round(float(getattr(sim_order, "kpt_remaining_mins", 0.0)), 2)
+        if getattr(sim_order, "is_pooled", False):
+            log["is_pooled"] = True
+        return doc
 
     async def get_order(self, order_id: str, *, pg_engine_manager: Any = None) -> Optional[dict[str, Any]]:
         if pg_engine_manager is not None:

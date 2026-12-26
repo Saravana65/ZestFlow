@@ -152,8 +152,10 @@ def test_unified_multi_item_order_lifecycle_scheduled_pooling_and_authz():
     assert o_sched["logistics"]["kitchen_release_iso"] is not None
     assert o_sched["logistics"]["pooling_eligible"] is True
 
-    # 3. Advance o1 -> DELIVERED and cancel o_sched
-    for st in ("PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"):
+    # 3. Verify bridged into SimulationEngine, advance o1 -> DELIVERED and cancel o_sched
+    assert o1["order_id"] in main.engine.orders
+    remaining_steps = ("OUT_FOR_DELIVERY", "DELIVERED") if o1["status"] == "PREPARING" else ("PREPARING", "OUT_FOR_DELIVERY", "DELIVERED")
+    for st in remaining_steps:
         adv = client.post(
             f"/api/commerce/orders/{o1['order_id']}/advance",
             json={"target_status": st},

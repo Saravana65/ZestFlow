@@ -149,7 +149,12 @@ export function LiveTrackingPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <MapPinned className="h-5 w-5 text-[#FC8019]" aria-hidden="true" />
-          <h1 className="text-xl font-bold text-[#171717]">Live Order Tracking</h1>
+          <div>
+            <h1 className="text-xl font-bold text-[#171717]">Live Order Tracking</h1>
+            <p className="text-[11px] text-neutral-500">
+              Simulated rider movement along computed road-network route
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
@@ -254,8 +259,7 @@ export function LiveTrackingPage({
                 )}
               </div>
 
-              {resolvedOrder.is_pooled &&
-                resolvedOrder.state !== 'DELIVERED' &&
+              {resolvedOrder.state !== 'DELIVERED' &&
                 resolvedOrder.state !== 'CANCELLED' && (
                   <FreshnessIndicator
                     remainingMins={resolvedOrder.freshness_remaining_mins}
@@ -295,6 +299,29 @@ export function LiveTrackingPage({
                         : formatMinutes(resolvedOrder.live_eta_mins)}
                   </dd>
                 </div>
+
+                {assignedRider && resolvedOrder.state !== 'DELIVERED' && resolvedOrder.state !== 'CANCELLED' && (
+                  <div className="flex items-center justify-between">
+                    <dt className="text-neutral-500">Remaining Distance</dt>
+                    <dd className="font-mono text-[#171717]">
+                      {(() => {
+                        const target =
+                          assignedRider.state === 'EN_ROUTE_TO_PICKUP'
+                            ? resolvedOrder.restaurant_coords
+                            : resolvedOrder.drop_coords;
+                        const dLat = ((target[0] - assignedRider.lat) * Math.PI) / 180;
+                        const dLon = ((target[1] - assignedRider.lon) * Math.PI) / 180;
+                        const a =
+                          Math.sin(dLat / 2) ** 2 +
+                          Math.cos((assignedRider.lat * Math.PI) / 180) *
+                            Math.cos((target[0] * Math.PI) / 180) *
+                            Math.sin(dLon / 2) ** 2;
+                        const km = 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(a)));
+                        return `${km.toFixed(2)} km`;
+                      })()}
+                    </dd>
+                  </div>
+                )}
 
                 {resolvedOrder.target_time && (
                   <div className="flex items-center justify-between">

@@ -122,9 +122,6 @@ export function App() {
           />
         );
       case 'tracking':
-        if (route.orderId?.startsWith('ZFO-')) {
-          return <CustomerOrdersPage selectedOrderId={route.orderId} onNavigate={navigate} />;
-        }
         return (
           <LiveTrackingPage
             {...(route.orderId ? { initialOrderId: route.orderId } : {})}

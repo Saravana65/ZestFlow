@@ -96,6 +96,7 @@ export function CommandCentrePage() {
   // Live WebSocket state
   const [wsConnected, setWsConnected] = useState(false);
   const [wsMessages, setWsMessages] = useState<Array<{ id: string; type: string; summary: string }>>([]);
+  const [liveSimOrders, setLiveSimOrders] = useState<Array<Record<string, unknown>>>([]);
   const wsSeenRef = useRef<Set<string>>(new Set());
 
   // Simulation Lab & Background Lifecycle state
@@ -254,6 +255,9 @@ export function CommandCentrePage() {
         if (!alive) return;
         try {
           const data = JSON.parse(String(ev.data)) as Record<string, unknown>;
+          if (Array.isArray(data.orders)) {
+            setLiveSimOrders(data.orders as Array<Record<string, unknown>>);
+          }
           const mType = String(data.type || 'snapshot');
           if (!mType.startsWith('des_')) return;
           const sig = `${mType}:${String(data.run_id || '')}:${String(data.events_processed || '')}:${String(data.lifecycle_state || '')}`;
@@ -579,6 +583,45 @@ export function CommandCentrePage() {
                 sub={activeMetrics ? `Total: ${Number(activeMetrics.total_distance_km ?? 0).toFixed(1)} km` : 'Simulated road circuity'}
                 accent="cyan"
               />
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-200">
+                <Activity className="h-4 w-4 text-emerald-400" />
+                Live Operational Fleet Orders (Customer &amp; Simulation)
+              </h2>
+              {liveSimOrders.length === 0 ? (
+                <p className="text-xs text-slate-400">No active live orders in the simulation engine yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs tabular-nums">
+                    <thead className="border-b border-slate-800 text-slate-400">
+                      <tr>
+                        <th className="py-2 pr-4">Order ID</th>
+                        <th className="py-2 pr-4">Restaurant</th>
+                        <th className="py-2 pr-4">Destination</th>
+                        <th className="py-2 pr-4">Rider</th>
+                        <th className="py-2 pr-4">Live ETA</th>
+                        <th className="py-2">State</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {liveSimOrders.slice(0, 10).map((o) => (
+                        <tr key={String(o.order_id)} className="hover:bg-slate-800/30">
+                          <td className="py-2 pr-4 font-mono text-cyan-300">{String(o.order_id)}</td>
+                          <td className="py-2 pr-4 text-slate-200">{String(o.restaurant || '-')}</td>
+                          <td className="py-2 pr-4 text-slate-300">{String(o.location || '-')}</td>
+                          <td className="py-2 pr-4 font-mono text-emerald-300">{String(o.rider_id || 'Pending')}</td>
+                          <td className="py-2 pr-4 font-mono text-slate-200">
+                            {o.live_eta_mins !== undefined ? `${Number(o.live_eta_mins).toFixed(1)}m` : '-'}
+                          </td>
+                          <td className="py-2 font-semibold text-amber-300">{String(o.state || '-')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">

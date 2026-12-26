@@ -4041,7 +4041,7 @@ async def commerce_create_order(
     from core.unified_commerce import CartValidationError, unified_commerce_service
 
     try:
-        return await unified_commerce_service.create_order(
+        doc = await unified_commerce_service.create_order(
             customer_id=ctx.entity_id or ctx.user_id,
             restaurant_id=payload.restaurant_id,
             items=[i.model_dump() for i in payload.items],
@@ -4059,6 +4059,46 @@ async def commerce_create_order(
     except CartValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    # Bridge the unified commerce order into SimulationEngine for live map & 1s WS ticks
+    if doc["order_id"] not in engine.orders:
+        try:
+            target_dt = None
+            if payload.scheduled_target_iso:
+                raw_target_dt = datetime.fromisoformat(payload.scheduled_target_iso.replace("Z", "+00:00"))
+                wall_now = datetime.now(settings.timezone)
+                lead_delta = raw_target_dt - wall_now
+                if lead_delta.total_seconds() < 1200:
+                    lead_delta = timedelta(minutes=45)
+                target_dt = max(raw_target_dt, engine.sim_clock + lead_delta)
+            item_summary = ", ".join(
+                f"{line['quantity']}x {line['item_name']}" for line in doc["items"][:3]
+            )
+            if len(doc["items"]) > 3:
+                item_summary += f" (+{len(doc['items']) - 3} more)"
+            sim_res = await engine.create_order(
+                explicit_order_id=doc["order_id"],
+                restaurant=doc["restaurant_name"],
+                food_item=item_summary[:120],
+                location=doc["destination"]["label"],
+                target_time=target_dt,
+                restaurant_coords=doc["logistics"].get("restaurant_coords"),
+                drop_coords=[doc["destination"]["lat"], doc["destination"]["lon"]],
+                route_coords=doc["logistics"].get("route_coords"),
+                kpt_mins=min(10.0, max(1.0, float(doc["logistics"].get("predicted_prep_mins", 6.0)) * 0.25)),
+                freshness_limit_mins=30.0,
+                allow_pool=(doc["delivery_mode"] == "POOLED"),
+                customer_session_id=ctx.entity_id or ctx.user_id,
+            )
+            if not engine.running:
+                await engine.start()
+            unified_commerce_service.overlay_sim_order(doc, engine.orders.get(doc["order_id"]))
+            doc["logistics"]["sim_order_state"] = sim_res.get("state")
+            await manager.broadcast(engine.get_snapshot())
+        except Exception as sim_exc:
+            logger.warning("commerce_sim_bridge_warning order_id=%s err=%s", doc["order_id"], sim_exc)
+
+    return doc
+
 
 @app.get("/commerce/orders")
 async def commerce_list_orders(ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
@@ -4068,6 +4108,8 @@ async def commerce_list_orders(ctx: AuthContext = _FastAPIDepends(_require_any_a
     rows = await unified_commerce_service.list_orders(
         customer_id=cust_filter, pg_engine_manager=pg_engine_manager
     )
+    for row in rows:
+        unified_commerce_service.overlay_sim_order(row, engine.orders.get(row["order_id"]))
     return {"orders": rows, "total": len(rows)}
 
 
@@ -4080,6 +4122,7 @@ async def commerce_get_order(order_id: str, ctx: AuthContext = _FastAPIDepends(_
         raise HTTPException(status_code=404, detail="Order not found")
     if ctx.role == Role.CUSTOMER and doc["customer_id"] != (ctx.entity_id or ctx.user_id):
         raise HTTPException(status_code=403, detail="Unauthorized order access")
+    unified_commerce_service.overlay_sim_order(doc, engine.orders.get(order_id))
     return doc
 
 
@@ -4109,11 +4152,18 @@ async def commerce_advance_order(
 
 @app.post("/commerce/orders/{order_id}/cancel")
 async def commerce_cancel_order(order_id: str, ctx: AuthContext = _FastAPIDepends(_require_any_auth)):
-    return await commerce_advance_order(
+    res = await commerce_advance_order(
         order_id=order_id,
         payload=LifecycleOrderTransitionRequest(target_status="CANCELLED"),
         ctx=ctx,
     )
+    if order_id in engine.orders:
+        try:
+            await engine.cancel_order(order_id)
+            await manager.broadcast(engine.get_snapshot())
+        except Exception:
+            pass
+    return res
 
 
 @app.get("/commerce/profile")
