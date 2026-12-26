@@ -1,0 +1,209 @@
+{
+  "ws_scalability": [
+    {
+      "clients": 10,
+      "events_per_client_target": 5,
+      "total_expected_events": 50,
+      "total_received_events": 50,
+      "delivery_ratio": 1.0,
+      "clients_with_full_delivery": 10,
+      "duplicate_ticks": 0,
+      "ordering_errors": 0,
+      "failure_count": 0,
+      "sample_failure": null,
+      "median_client_recv_ms": 244.5,
+      "wall_seconds": 1.289
+    },
+    {
+      "clients": 25,
+      "events_per_client_target": 5,
+      "total_expected_events": 125,
+      "total_received_events": 125,
+      "delivery_ratio": 1.0,
+      "clients_with_full_delivery": 25,
+      "duplicate_ticks": 0,
+      "ordering_errors": 0,
+      "failure_count": 0,
+      "sample_failure": null,
+      "median_client_recv_ms": 389.14,
+      "wall_seconds": 2.02
+    },
+    {
+      "clients": 50,
+      "events_per_client_target": 5,
+      "total_expected_events": 250,
+      "total_received_events": 250,
+      "delivery_ratio": 1.0,
+      "clients_with_full_delivery": 50,
+      "duplicate_ticks": 0,
+      "ordering_errors": 0,
+      "failure_count": 0,
+      "sample_failure": null,
+      "median_client_recv_ms": 379.71,
+      "wall_seconds": 2.032
+    }
+  ],
+  "observability_overhead": {
+    "samples": 300,
+    "disabled_median_ms": 0.0001,
+    "disabled_p95_ms": 0.0002,
+    "enabled_median_ms": 0.0289,
+    "enabled_p95_ms": 0.0615,
+    "added_per_request_ms": 0.0288
+  },
+  "fault_injection": [
+    {
+      "id": "EXP-01",
+      "name": "Metrics Endpoint Auth & Scrape Token",
+      "unauth_status": 401,
+      "scrape_token_status": 200,
+      "passed": true
+    },
+    {
+      "id": "EXP-02",
+      "name": "Auth Burst Rate Limit Enforcement",
+      "total_requests": 35,
+      "http_429_count": 15,
+      "passed": true
+    },
+    {
+      "id": "EXP-03",
+      "name": "Backend Pod Termination & Rolling Recovery",
+      "deleted_pod": "zestflow3-backend-84cf5c84c4-jzmjn",
+      "health_codes_during_failover": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200
+      ],
+      "recovery_seconds": 11.06,
+      "passed": true
+    },
+    {
+      "id": "EXP-04",
+      "name": "Redis Pod Restart & Reconnection",
+      "deleted_pod": "zestflow3-redis-676456cb9f-7gjsj",
+      "during_api_status": 200,
+      "after_api_status": 200,
+      "after_redis_connected": true,
+      "recovery_seconds": 10.03,
+      "passed": true
+    },
+    {
+      "id": "EXP-05",
+      "name": "Slow WebSocket Client Isolation",
+      "healthy_clients_full": 5,
+      "passed": true
+    },
+    {
+      "id": "EXP-06",
+      "name": "PostgreSQL Readiness & Persistence Check",
+      "status_code": 200,
+      "database_backend": "postgresql",
+      "passed": true
+    },
+    {
+      "id": "EXP-07",
+      "name": "OpenTelemetry Trace Export to Jaeger",
+      "jaeger_traces_found": 5,
+      "passed": true
+    },
+    {
+      "id": "EXP-08",
+      "name": "Prometheus Targets/Rules & Grafana 8 Dashboards",
+      "targets_up": 3,
+      "rules_loaded": 6,
+      "dashboards_loaded": 8,
+      "passed": true
+    }
+  ],
+  "observability_stack": {
+    "prometheus_targets": [
+      {
+        "job": "prometheus",
+        "instance": "localhost:9090",
+        "health": "up",
+        "lastError": ""
+      },
+      {
+        "job": "zestflow-backend",
+        "instance": "10.42.0.19:8000",
+        "health": "up",
+        "lastError": ""
+      },
+      {
+        "job": "zestflow-backend",
+        "instance": "10.42.0.20:8000",
+        "health": "up",
+        "lastError": ""
+      }
+    ],
+    "prometheus_rules": [
+      {
+        "name": "ZestFlowBackendDown",
+        "state": "inactive"
+      },
+      {
+        "name": "ZestFlowHigh5xxRate",
+        "state": "inactive"
+      },
+      {
+        "name": "ZestFlowHighP95Latency",
+        "state": "inactive"
+      },
+      {
+        "name": "ZestFlowDatabaseUnhealthy",
+        "state": "inactive"
+      },
+      {
+        "name": "ZestFlowRedisDisconnected",
+        "state": "inactive"
+      },
+      {
+        "name": "ZestFlowWebSocketDrops",
+        "state": "inactive"
+      }
+    ],
+    "prometheus_up_count": 3,
+    "jaeger_services": [
+      "zestflow-backend"
+    ],
+    "jaeger_trace_count": 5,
+    "grafana_dashboards": [
+      {
+        "uid": "zf-api-overview",
+        "title": "01 Fleet API Overview"
+      },
+      {
+        "uid": "zf-routing-solvers",
+        "title": "02 Routing & Graph Solvers"
+      },
+      {
+        "uid": "zf-alloc-batch",
+        "title": "03 Rider Allocation & Batching"
+      },
+      {
+        "uid": "zf-ml-eta",
+        "title": "04 ML ETA & Inference"
+      },
+      {
+        "uid": "zf-des-sim",
+        "title": "05 DES Simulation Lifecycle"
+      },
+      {
+        "uid": "zf-pg-redis",
+        "title": "06 PostgreSQL & Redis Health"
+      },
+      {
+        "uid": "zf-ws-realtime",
+        "title": "07 WebSocket & Real-Time Delivery"
+      },
+      {
+        "uid": "zf-sec-ratelimit",
+        "title": "08 Security, Auth & Rate Limiting"
+      }
+    ]
+  }
+}
