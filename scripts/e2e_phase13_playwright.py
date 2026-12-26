@@ -253,7 +253,7 @@ def run_e2e() -> dict:
         mpage.screenshot(path=str(shot), full_page=False)
         results["screenshots"].append(str(shot))
         mpage.locator("section.grid div[role='button']").nth(0).click()
-        mpage.wait_for_selector("text=ADD", timeout=10000)
+        mpage.get_by_role("button", name="ADD", exact=True).first.wait_for(timeout=10000)
         mpage.get_by_role("button", name="ADD", exact=True).first.click()
         mpage.wait_for_timeout(400)
         mpage.get_by_test_id("header-cart-button").click()
