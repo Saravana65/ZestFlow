@@ -1,0 +1,85 @@
+{
+  "timestamp_utc": "2026-12-26T05:04:44.654848+00:00",
+  "git_sha": "36e85a085f7e9195a8139057521e8fa60f3dd1f7",
+  "cross_pod_verification": {
+    "cross_pod_auth_verified": true,
+    "cross_pod_cache_order_isolation_verified": true,
+    "duplicate_sim_idempotency_verified": true,
+    "cross_pod_lifecycle_pause_resume_cancel_verified": true
+  },
+  "ingress_benchmark": {
+    "ingress_replica_distribution": {
+      "zestflow3-backend-954c5fcfc-74qmt": 10,
+      "zestflow3-backend-954c5fcfc-26hng": 10
+    },
+    "api_benchmarks": [
+      {
+        "category": "lightweight_read",
+        "path": "/health/live",
+        "concurrency": 15,
+        "requests": 45,
+        "rps": 300.7,
+        "errors": 0,
+        "median_ms": 37.94,
+        "p95_ms": 72.81
+      },
+      {
+        "category": "postgres_query",
+        "path": "/des/runs?limit=10",
+        "concurrency": 10,
+        "requests": 30,
+        "rps": 188.6,
+        "errors": 0,
+        "median_ms": 39.561,
+        "p95_ms": 98.892
+      },
+      {
+        "category": "routing_compute",
+        "path": "/routing/compute",
+        "concurrency": 5,
+        "requests": 15,
+        "rps": 211.6,
+        "errors": 0,
+        "median_ms": 17.126,
+        "p95_ms": 36.556
+      },
+      {
+        "category": "ml_inference",
+        "path": "/ml/predict-eta",
+        "concurrency": 5,
+        "requests": 15,
+        "rps": 295.9,
+        "errors": 0,
+        "median_ms": 14.96,
+        "p95_ms": 28.185
+      },
+      {
+        "category": "allocation_preview",
+        "path": "/allocation/preview",
+        "concurrency": 5,
+        "requests": 15,
+        "rps": 182.4,
+        "errors": 0,
+        "median_ms": 26.703,
+        "p95_ms": 38.603
+      },
+      {
+        "category": "batching_preview",
+        "path": "/batching/preview",
+        "concurrency": 5,
+        "requests": 15,
+        "rps": 213.6,
+        "errors": 0,
+        "median_ms": 23.483,
+        "p95_ms": 34.512
+      }
+    ],
+    "ws_sustained_50": {
+      "target_clients": 50,
+      "connected": 50,
+      "events_received": 45,
+      "errors": 0,
+      "elapsed_ms": 487.85
+    }
+  }
+}
