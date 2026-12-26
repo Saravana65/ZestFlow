@@ -104,7 +104,7 @@ def run_e2e() -> dict:
 
         # 3. Go to Cart
         page.get_by_test_id("header-cart-button").click()
-        page.wait_for_selector("text=Your Cart", timeout=10000)
+        page.wait_for_selector("text=Ordering From", timeout=10000)
         page.wait_for_timeout(800)
         shot = OUT_DIR / "04_desktop_cart.png"
         page.screenshot(path=str(shot), full_page=False)
@@ -117,22 +117,22 @@ def run_e2e() -> dict:
             page.wait_for_timeout(400)
 
         page.reload(wait_until="networkidle")
-        page.wait_for_selector("text=Your Cart", timeout=10000)
+        page.wait_for_selector("text=Ordering From", timeout=10000)
         results["journeys"]["cart_persisted_after_reload"] = page.locator("text=Proceed to Checkout").count() > 0
 
         # 4. Checkout
         page.get_by_role("button", name="Proceed to Checkout").click()
-        page.wait_for_selector("text=Checkout", timeout=10000)
+        page.wait_for_selector("text=1. Delivery Location", timeout=10000)
         page.wait_for_timeout(600)
 
-        demo_signin = page.get_by_role("button", name="One-Click Demo Customer Sign-In")
+        demo_signin = page.get_by_role("button", name="Demo Customer Sign-In")
         if demo_signin.count() > 0:
             demo_signin.click()
             page.wait_for_timeout(1200)
 
-        digital_btn = page.get_by_role("button", name="Digital Simulated")
+        digital_btn = page.locator("button:has-text('Simulated UPI / Digital Pay')")
         if digital_btn.count() > 0:
-            digital_btn.click()
+            digital_btn.first.click()
             page.wait_for_timeout(300)
 
         shot = OUT_DIR / "05_desktop_checkout.png"
@@ -186,8 +186,8 @@ def run_e2e() -> dict:
         page.get_by_test_id("header-cart-button").click()
         page.wait_for_selector("text=Proceed to Checkout", timeout=10000)
         page.get_by_role("button", name="Proceed to Checkout").click()
-        page.wait_for_selector("text=Checkout", timeout=10000)
-        sched_btn = page.locator("button:has-text('Scheduled')")
+        page.wait_for_selector("text=1. Delivery Location", timeout=10000)
+        sched_btn = page.locator("button:has-text('Scheduled (KOT)')")
         if sched_btn.count() > 0:
             sched_btn.first.click()
             page.wait_for_timeout(400)
@@ -205,8 +205,8 @@ def run_e2e() -> dict:
         page.get_by_test_id("header-cart-button").click()
         page.wait_for_selector("text=Proceed to Checkout", timeout=10000)
         page.get_by_role("button", name="Proceed to Checkout").click()
-        page.wait_for_selector("text=Checkout", timeout=10000)
-        pool_btn = page.locator("button:has-text('Campus Food Pooling')")
+        page.wait_for_selector("text=1. Delivery Location", timeout=10000)
+        pool_btn = page.locator("button:has-text('Campus Pool')")
         if pool_btn.count() > 0:
             pool_btn.first.click()
             page.wait_for_timeout(400)
@@ -254,7 +254,7 @@ def run_e2e() -> dict:
         mpage.get_by_role("button", name="ADD", exact=True).first.click()
         mpage.wait_for_timeout(400)
         mpage.get_by_test_id("header-cart-button").click()
-        mpage.wait_for_selector("text=Your Cart", timeout=10000)
+        mpage.wait_for_selector("text=Ordering From", timeout=10000)
         mpage.wait_for_timeout(600)
         shot = OUT_DIR / "13_mobile_cart.png"
         mpage.screenshot(path=str(shot), full_page=False)
